@@ -1,0 +1,15 @@
+# the build needs the app sources only
+*
+!package.json
+!yarn.lock
+!.yarnrc.yml
+!index.html
+!vite.config.ts
+!csp.ts
+!tsconfig.json
+!tsconfig.app.json
+!tsconfig.node.json
+!public
+!src
+!scripts/csp-header.mjs
+!Caddyfile

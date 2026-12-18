@@ -40,3 +40,13 @@ repos:
         language: system
         files: ^(.*\.md|llms\.txt)$
         exclude: ^(LICENSE|CHANGELOG)\.md$
+      - id: biome
+        name: biome
+        entry: mise exec -- yarn biome check --no-errors-on-unmatched
+        language: system
+        files: \.(ts|tsx|js|mjs|json|css|html|svg)$
+      - id: hadolint
+        name: hadolint
+        entry: mise exec -- hadolint
+        language: system
+        files: ^Containerfile$

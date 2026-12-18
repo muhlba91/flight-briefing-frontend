@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Flight Briefing</title>
+  <rect width="512" height="512" rx="96" fill="#171717"/>
+  <path d="M256 80l24 144 152 80v32l-152-40-8 88 48 40v24l-64-20-64 20v-24l48-40-8-88-152 40v-32l152-80z" fill="#fafafa"/>
+</svg>

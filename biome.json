@@ -1,0 +1,95 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!src/api",
+      "!work",
+      "!.yarn",
+      "!.mise",
+      "!release-please-config.json",
+      "!renovate.json"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "linter": {
+    "domains": {
+      "react": "recommended",
+      "test": "recommended"
+    },
+    "rules": {
+      "preset": "recommended",
+      "nursery": {
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error",
+        "useReactCompiler": "error",
+        "useTailwindSortedClasses": {
+          "level": "error",
+          "fix": "safe"
+        }
+      },
+      "security": {
+        "noGlobalEval": "error",
+        "noDangerouslySetInnerHtml": "error"
+      },
+      "style": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              {
+                "group": [
+                  "radix-ui",
+                  "@radix-ui/**",
+                  "sonner",
+                  "vaul",
+                  "react-remove-scroll",
+                  "react-style-singleton",
+                  "@dnd-kit/**",
+                  "styled-components",
+                  "@emotion/**"
+                ],
+                "message": "injects styles at runtime, which the CSP forbids"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "tailwind": {
+    "stylesheet": "./src/index.css"
+  },
+  "overrides": [
+    {
+      "includes": ["src/components/ui/**", "!src/components/ui/number-field.tsx"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "noLabelWithoutControl": "off",
+            "useKeyWithClickEvents": "off",
+            "useSemanticElements": "off"
+          },
+          "suspicious": {
+            "noArrayIndexKey": "off",
+            "noDoubleEquals": "off"
+          }
+        }
+      }
+    }
+  ]
+}
