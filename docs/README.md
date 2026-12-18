@@ -1,3 +1,4 @@
 # Documentation
 
-- `development.md`: tool setup, checks and releases
+- `architecture.md`: how the app is built and why
+- `development.md`: run, test and release

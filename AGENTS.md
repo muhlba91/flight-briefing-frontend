@@ -1,6 +1,6 @@
 # Flight Briefing Frontend (Read Me First)
 
-The web frontend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. There is no application code yet.
+The web frontend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The app is a skeleton without briefing features.
 
 ## Layout
 
@@ -8,6 +8,10 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - `CONTRIBUTING.md`: CLA, checks and commit style
 - `llms.txt`: machine-readable index
 - `docs/`: documentation, indexed in `docs/README.md`
+- `src/`: the app; `components/ui` holds shadcn components, `api/` is generated
+- `api/openapi.yaml`: copy of the backend contract, refreshed with `make api`
+- `csp.ts`: the Content Security Policy; `e2e/`: its Playwright tests
+- `Containerfile`, `Caddyfile`: the image that serves the built app
 - `Makefile`, `mise.toml`: check targets and pinned tools
 - `.github/workflows/`: checks, security scans and release-please
 - `work/`: gitignored temporary working data, never committed, reviewed or linted
@@ -30,4 +34,7 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - Write in the owner's style: use the `style-write` skill, from the style guide, before creating a file or text.
 - Work on a branch; `main` takes changes through pull requests, and the owner merges; only automated dependency updates merge by themselves.
 - `make check` passes before a change is done.
+- The policy allows no `unsafe-inline` or `unsafe-eval`: add no library that injects styles or evaluates code, and no override CSS.
+- Never edit `src/api` by hand.
+- A new dependency needs the owner's approval.
 - Commit and push only when asked. Commits follow `CONTRIBUTING.md` and carry no attribution.

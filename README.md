@@ -16,7 +16,7 @@ This repository is for the web frontend of a briefing assistant for VFR (visual 
 
 ## Status
 
-There is no application code yet: the repository holds tooling and CI. The frontend is planned as a React and TypeScript single-page app.
+The app is a skeleton without briefing features: a component page, a map, a form that saves on the device, and the backend health check. It is a React and TypeScript single-page app, installable and usable offline, under a strict Content Security Policy. There is no login and no deployment yet. See `docs/architecture.md`.
 
 ---
 
@@ -26,12 +26,12 @@ There is no application code yet: the repository holds tooling and CI. The front
 
 ## Continuous Integration and Automations
 
-- GitHub Actions: lints commits, Markdown and workflows, scans for secrets, dependencies and security issues, and prepares releases
-- Renovate Bot: updates tools, hooks and actions
+- GitHub Actions: lints commits, code, Markdown, workflows and the Containerfile, tests and builds the app and the container image, scans for secrets, licenses, dependencies and security issues, and prepares releases
+- Renovate Bot: updates dependencies, tools, hooks and actions
 
 ## Development
 
-Tool versions (Node.js, Yarn, Python, pre-commit, actionlint, ShellCheck, gitleaks, rumdl) are managed with mise: run `mise trust` and `mise install` once, then use `make check`. See `docs/development.md`.
+Tool versions (Node.js, Yarn, Python, pre-commit, actionlint, ShellCheck, gitleaks, hadolint, rumdl, Trivy) are managed with mise: run `mise trust` and `mise install` once, then use `make install`, `yarn dev` and `make check`. See `docs/development.md`.
 
 ---
 
