@@ -1,0 +1,43 @@
+work/
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# secrets and local environment
+.env
+.env.*
+*.env
+.envrc
+*.pem
+*.key
+*.p12
+.tokens.json
+credentials*.json
+service-account*.json
+gcp-*-key.json
+fnox.local.toml
+.claude/settings.local.json
+
+# tooling: mise keeps only its lock files in the repository
+.mise/*
+!.mise/locks/
+mise.local.toml
+
+# node
+node_modules/
+dist/
+dev-dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.eslintcache
+*.log
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions
