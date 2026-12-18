@@ -71,7 +71,7 @@ api-check:  ## fail if src/api does not match api/openapi.yaml
 	diff -r src/api node_modules/.cache/api-check
 
 scan:  ## Trivy vulnerabilities and licenses, after make install
-	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners vuln --severity HIGH,CRITICAL --exit-code 1 .
+	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 .
 	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners license --severity UNKNOWN,HIGH,CRITICAL --exit-code 1 .
 	mkdir -p $(dir $(SBOM))
 	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --scanners license --format cyclonedx --output $(SBOM) .

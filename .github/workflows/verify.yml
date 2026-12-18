@@ -81,3 +81,190 @@ jobs:
       - run: make secrets
 
       - run: gitleaks git --redact
+
+  lint:
+    runs-on: ubuntu-latest
+    name: Lint
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - run: make install
+
+      - run: make lint-code
+
+  test:
+    runs-on: ubuntu-latest
+    name: Test
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - run: make install
+
+      - run: make typecheck
+
+      - run: make test
+
+      - run: make api-check
+
+  build:
+    runs-on: ubuntu-latest
+    name: Build
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - run: make install
+
+      - run: make build
+
+      - run: make size
+
+  csp:
+    runs-on: ubuntu-latest
+    name: CSP Test
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - run: make install
+
+      - run: yarn playwright install --with-deps chromium
+
+      - run: make build
+
+      - run: make e2e
+
+  trivy:
+    runs-on: ubuntu-latest
+    name: Trivy
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - run: make install
+
+      - name: Vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: "true"
+        with:
+          skip-setup-trivy: "true"
+          scan-type: fs
+          scanners: vuln
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          exit-code: "1"
+
+      - name: Licenses
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: "true"
+        with:
+          skip-setup-trivy: "true"
+          scan-type: fs
+          scanners: license
+          trivy-config: trivy.yaml
+          severity: UNKNOWN,HIGH,CRITICAL
+          exit-code: "1"
+
+      # dev dependencies too: the shipped code comes from them
+      - name: SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: "true"
+        with:
+          skip-setup-trivy: "true"
+          scan-type: fs
+          scanners: license
+          format: cyclonedx
+          output: sbom.cdx.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+
+      # the license scan passes a package without a detected license, this step does not
+      - name: Require a license for every installed package
+        run: node scripts/license-gate.mjs sbom.cdx.json
+
+  containerfile-lint:
+    runs-on: ubuntu-latest
+    name: Containerfile Lint
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - run: make lint-containerfile
+
+  container-build:
+    runs-on: ubuntu-latest
+    name: Container Build
+
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - run: make install
+
+      - run: yarn playwright install --with-deps chromium
+
+      - run: make image GITSHA="${GITHUB_SHA}"
+
+      - name: Run the container
+        run: >-
+          podman run --detach --name frontend --publish 127.0.0.1:8081:8080
+          --read-only --cap-drop all --cap-add NET_BIND_SERVICE --tmpfs /data --tmpfs /config
+          flight-briefing-frontend:local
+
+      - name: Wait for the container
+        run: curl --fail --silent --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 --max-time 5 --output /dev/null http://localhost:8081/
+
+      - name: Test the container
+        run: BASE_URL=http://localhost:8081 make e2e
+
+      - name: Container logs
+        if: ${{ failure() }}
+        run: podman logs frontend
