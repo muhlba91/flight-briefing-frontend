@@ -23,8 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # workflows only: javascript-typescript follows with the application code
-        language: ["actions"]
+        language: ["actions", "javascript-typescript"]
 
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
