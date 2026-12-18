@@ -1,7 +1,7 @@
 [global]
 # prose and tables are not wrapped; relative links are not checked
 disable = ["MD013", "MD057"]
-exclude = ["LICENSE.md", "CHANGELOG.md", "work", ".mise", "node_modules"]
+exclude = ["LICENSE.md", "CHANGELOG.md", "work", ".mise", "node_modules", "dist", "test-results", "playwright-report"]
 
 [MD033]
 allowed-elements = ["br", "details", "summary"]

@@ -2,24 +2,80 @@
 
 ACTIONLINT ?= actionlint
 GITLEAKS   ?= gitleaks
+HADOLINT   ?= hadolint
+NODE       ?= node
 RUMDL      ?= rumdl
+TRIVY      ?= trivy
+YARN       ?= yarn
+
+IMAGE   := flight-briefing-frontend
+VERSION ?= local
+GITSHA  ?= $(shell git rev-parse --short HEAD)
+SBOM    := node_modules/.cache/sbom.cdx.json
 
 .DEFAULT_GOAL := help
-.PHONY: help check lint lint-markdown lint-actions secrets
+.PHONY: help install check fix lint lint-code lint-markdown lint-actions lint-containerfile image typecheck test build size e2e api api-check scan secrets
 
 help:  ## list the targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
 
-check: lint secrets  ## everything a finished change must pass
+install:  ## dependencies from the lockfile
+	$(YARN) install --immutable
+
+check: lint typecheck test api-check build size e2e scan secrets  ## everything a finished change must pass
 	@echo "all checks passed"
 
-lint: lint-markdown lint-actions  ## all linters, read-only
+fix:  ## apply the safe fixes and the formatting
+	$(YARN) biome check --write .
+
+lint: lint-code lint-markdown lint-actions lint-containerfile  ## all linters, read-only
+
+lint-code:  ## Biome lint and format check (biome.json)
+	$(YARN) biome ci .
 
 lint-markdown:  ## rumdl (.rumdl.toml)
 	$(RUMDL) check . llms.txt
 
 lint-actions:  ## actionlint on the workflows
 	$(ACTIONLINT)
+
+lint-containerfile:  ## hadolint on the Containerfile
+	$(HADOLINT) Containerfile
+
+image:  ## build the container image with Podman
+	podman build --build-arg VERSION="$(VERSION)" --build-arg GITSHA="$(GITSHA)" --tag $(IMAGE):$(VERSION) --file Containerfile .
+
+typecheck:  ## TypeScript without output
+	$(YARN) typecheck
+
+test:  ## unit tests
+	$(YARN) test
+
+build:  ## production build in dist/
+	$(YARN) build
+
+size:  ## gzip sizes of dist/, after make build
+	$(YARN) size
+
+e2e:  ## CSP and offline tests on dist/, after make build
+	$(YARN) test:e2e
+
+api:  ## refresh the API contract and client, API_SPEC=<path to openapi.yaml>
+	@test -n "$(API_SPEC)" || { echo "usage: make api API_SPEC=<path to openapi.yaml>"; exit 1; }
+	cp "$(API_SPEC)" api/openapi.yaml
+	$(YARN) api:generate
+
+# the generator empties its output folder itself
+api-check:  ## fail if src/api does not match api/openapi.yaml
+	$(YARN) openapi-ts --output node_modules/.cache/api-check
+	diff -r src/api node_modules/.cache/api-check
+
+scan:  ## Trivy vulnerabilities and licenses, after make install
+	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners vuln --severity HIGH,CRITICAL --exit-code 1 .
+	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners license --severity UNKNOWN,HIGH,CRITICAL --exit-code 1 .
+	mkdir -p $(dir $(SBOM))
+	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --scanners license --format cyclonedx --output $(SBOM) .
+	$(NODE) scripts/license-gate.mjs $(SBOM)
 
 secrets:  ## gitleaks over the working tree (.gitleaks.toml)
 	$(GITLEAKS) detect --no-git --source . --redact

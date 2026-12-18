@@ -14,4 +14,4 @@ keywords = ["/users/", "/home/"]
   regexes = ['''/(?:Users|home)/(?:alice|example|runner)/''']
 
 [allowlist]
-paths = ['''^mise\.lock$''', '''^\.mise/''', '''^LICENSE\.md$''', '''^\.rumdl_cache/''', '''^work/''', '''^node_modules/''']
+paths = ['''^mise\.lock$''', '''^\.mise/''', '''^LICENSE\.md$''', '''^\.rumdl_cache/''', '''^work/''', '''^node_modules/''', '''^dist/''', '''^\.yarn/''', '''^test-results/''', '''^playwright-report/''']
