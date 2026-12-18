@@ -1,6 +1,6 @@
 # Flight Briefing Frontend
 
-> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; no application code yet.
+> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; application skeleton without briefing features.
 
 ## Start Here
 
@@ -8,4 +8,5 @@
 - [`README.md`](README.md): purpose, status, advisory notice
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): CLA, checks, commit style
 - [`docs/README.md`](docs/README.md): documentation index
-- [`docs/development.md`](docs/development.md): tool setup, checks, releases
+- [`docs/architecture.md`](docs/architecture.md): stack, Content Security Policy, API contract
+- [`docs/development.md`](docs/development.md): run, test, release
