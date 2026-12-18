@@ -7,17 +7,48 @@
   ],
   "enabledManagers": [
     "github-actions",
+    "dockerfile",
     "npm",
     "pre-commit",
     "mise"
   ],
   "packageRules": [
     {
+      "description": "bump the node image together with mise.toml",
+      "matchManagers": [
+        "dockerfile",
+        "mise"
+      ],
+      "matchDepNames": [
+        "docker.io/library/node",
+        "node"
+      ],
+      "groupName": "node"
+    },
+    {
+      "description": "bump yarn in package.json together with mise.toml",
+      "matchManagers": [
+        "npm",
+        "mise"
+      ],
+      "matchDepNames": [
+        "yarn"
+      ],
+      "groupName": "yarn"
+    },
+    {
       "description": "hold typescript on 6.0.x: tooling built on its api does not support 7 yet",
       "matchPackageNames": [
         "typescript"
       ],
       "allowedVersions": "<6.1.0"
+    },
+    {
+      "description": "no automerge for the api client generator: a 0.x minor can break",
+      "matchPackageNames": [
+        "@hey-api/openapi-ts"
+      ],
+      "automerge": false
     }
   ]
 }
