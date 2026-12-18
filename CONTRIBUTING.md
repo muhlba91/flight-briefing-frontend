@@ -6,7 +6,27 @@ Contributors sign the Contributor License Agreement (CLA) through [CLA assistant
 
 ## Checks
 
-No checks are configured yet.
+Run `mise trust` and `mise install` once, then install the hooks, which check each commit and its message:
+
+```bash
+pre-commit install
+```
+
+Run the linters and the secret scan before pushing:
+
+```bash
+make check
+```
+
+Pull requests run these checks:
+
+- commit messages (conform)
+- Markdown (rumdl)
+- workflows (actionlint, CodeQL)
+- secrets (gitleaks)
+- dependency review
+
+Release pull requests from release-please do not run these checks automatically.
 
 ## Pull Requests and Commits
 
