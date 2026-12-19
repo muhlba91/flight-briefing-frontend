@@ -10,7 +10,9 @@ for (const path of readdirSync("node_modules", { recursive: true })) {
   if (basename(path) !== "package.json") continue;
   // package roots only: node_modules/<name> or node_modules/@<scope>/<name>
   const parent = dirname(dirname(join("node_modules", path)));
-  if (basename(parent) !== "node_modules" && basename(dirname(parent)) !== "node_modules") continue;
+  const isUnscoped = basename(parent) === "node_modules";
+  const isScoped = basename(parent).startsWith("@") && basename(dirname(parent)) === "node_modules";
+  if (!isUnscoped && !isScoped) continue;
   const { name, version } = JSON.parse(readFileSync(join("node_modules", path), "utf8"));
   installed.add(`${name}@${version}`);
 }

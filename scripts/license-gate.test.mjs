@@ -11,7 +11,7 @@ let project;
 afterEach(() => rmSync(project, { recursive: true, force: true }));
 
 // runs the gate in an invented project with the given packages installed and listed
-function gate(packages, absent = []) {
+function gate(packages, absent = [], invalidFiles = []) {
   project = mkdtempSync(join(tmpdir(), "license-gate-"));
   const write = (path, content) => {
     mkdirSync(dirname(join(project, path)), { recursive: true });
@@ -19,8 +19,12 @@ function gate(packages, absent = []) {
   };
   mkdirSync(join(project, "node_modules"));
   write("package.json", JSON.stringify({ name: "fixture" }));
-  for (const { name, version } of packages) {
-    write(`node_modules/${name}/package.json`, JSON.stringify({ name, version }));
+  for (const { group, name, version } of packages) {
+    const id = group ? `${group}/${name}` : name;
+    write(`node_modules/${id}/package.json`, JSON.stringify({ name: id, version }));
+  }
+  for (const path of invalidFiles) {
+    write(path, "{invalid json");
   }
   write("sbom.json", JSON.stringify({ components: [...packages, ...absent] }));
   return spawnSync(process.execPath, [script, "sbom.json"], { cwd: project, encoding: "utf8" });
@@ -30,6 +34,18 @@ const licensed = { name: "licensed", version: "1.0.0", licenses: [{ license: { i
 
 test("passes when every package has a license", () => {
   const result = gate([licensed]);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("1 licensed packages");
+});
+
+test("fails on an installed scoped package without a license", () => {
+  const result = gate([licensed, { group: "@scope", name: "unlicensed", version: "2.0.0" }]);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("no license for\n  @scope/unlicensed@2.0.0");
+});
+
+test("ignores package.json files inside package subdirectories", () => {
+  const result = gate([licensed], [], ["node_modules/licensed/subdir/package.json"]);
   expect(result.status).toBe(0);
   expect(result.stdout).toContain("1 licensed packages");
 });

@@ -92,6 +92,7 @@ test("the form validates, saves and undoes within the policy", async ({ page, fi
   await expect(saved.getByText("Bravo Field, Cross country, 80 l")).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(saved.getByText("None yet")).toBeVisible();
+  await expect(page.getByText("Saved on this device")).toHaveCount(0);
 
   expect(findings).toEqual(clean);
 });
