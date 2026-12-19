@@ -8,13 +8,14 @@ RUMDL      ?= rumdl
 TRIVY      ?= trivy
 YARN       ?= yarn
 
-IMAGE   := flight-briefing-frontend
-VERSION ?= local
-GITSHA  ?= $(shell git rev-parse --short HEAD)
-SBOM    := node_modules/.cache/sbom.cdx.json
+IMAGE         := flight-briefing-frontend
+VERSION       ?= local
+GITSHA        ?= $(shell git rev-parse --short HEAD)
+SBOM          := node_modules/.cache/sbom.cdx.json
+IMAGE_ARCHIVE := node_modules/.cache/image.tar
 
 .DEFAULT_GOAL := help
-.PHONY: help install check fix lint lint-code lint-markdown lint-actions lint-containerfile image typecheck test build size e2e api api-check scan secrets
+.PHONY: help install check fix lint lint-code lint-markdown lint-actions lint-containerfile image image-scan typecheck test build size e2e api api-check scan secrets
 
 help:  ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -44,6 +45,14 @@ lint-containerfile:  ## hadolint on the Containerfile
 
 image:  ## build the container image with Podman
 	podman build --build-arg VERSION="$(VERSION)" --build-arg GITSHA="$(GITSHA)" --tag $(IMAGE):$(VERSION) --file Containerfile .
+
+# unmodified upstream Caddy carries non-critical OS/Go findings until upstream rebuilds, so gate on CRITICAL
+image-scan:  ## scan the built container image for critical vulnerabilities
+	mkdir -p $(dir $(IMAGE_ARCHIVE))
+	rm -f $(IMAGE_ARCHIVE)
+	podman save --format oci-archive --output $(IMAGE_ARCHIVE) $(IMAGE):$(VERSION)
+	$(TRIVY) image --input $(IMAGE_ARCHIVE) --scanners vuln --severity CRITICAL --exit-code 1
+	rm -f $(IMAGE_ARCHIVE)
 
 typecheck:  ## TypeScript without output
 	$(YARN) typecheck

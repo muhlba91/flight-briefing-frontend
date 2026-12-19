@@ -31,7 +31,7 @@ The app is a skeleton without briefing features: a component page, a map, a form
 
 ## Development
 
-Tool versions (Node.js, Yarn, Python, pre-commit, actionlint, ShellCheck, gitleaks, hadolint, rumdl, Trivy) are managed with mise: run `mise trust` and `mise install` once, then use `make install`, `yarn dev` and `make check`. See `docs/development.md`.
+Tool versions (Node.js, Yarn, Python, pre-commit, actionlint, gitleaks, hadolint, rumdl, Trivy) are managed with mise: run `mise trust` and `mise install` once, then use `make install`, `yarn dev` and `make check`. See `docs/development.md`.
 
 ---
 
