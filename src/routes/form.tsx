@@ -42,9 +42,15 @@ export function FormPage() {
     try {
       const id = await db.plans.add({ ...plan, savedAt: new Date() });
       reset();
-      toast.add({
+      const toastId = toast.add({
         title: "Saved on this device",
-        actionProps: { children: "Undo", onClick: () => void db.plans.delete(id) },
+        actionProps: {
+          children: "Undo",
+          onClick: () => {
+            void db.plans.delete(id);
+            toast.close(toastId);
+          },
+        },
       });
     } catch {
       toast.add({ title: "Could not save on this device", type: "error", timeout: 0 });
