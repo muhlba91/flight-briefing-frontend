@@ -78,8 +78,6 @@ jobs:
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
 
-      - run: make secrets
-
       - run: gitleaks git --redact
 
   lint:
@@ -87,13 +85,18 @@ jobs:
     name: Lint
 
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      # Node comes from mise; setup-node only restores the Yarn cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: yarn
 
       - run: make install
 
@@ -104,13 +107,18 @@ jobs:
     name: Test
 
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      # Node comes from mise; setup-node only restores the Yarn cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: yarn
 
       - run: make install
 
@@ -123,15 +131,23 @@ jobs:
   build:
     runs-on: ubuntu-latest
     name: Build
+    needs:
+      - lint
+      - test
 
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      # Node comes from mise; setup-node only restores the Yarn cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: yarn
 
       - run: make install
 
@@ -142,15 +158,29 @@ jobs:
   csp:
     runs-on: ubuntu-latest
     name: CSP Test
+    needs:
+      - build
 
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      # Node comes from mise; setup-node only restores the Yarn cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: yarn
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
 
       - run: make install
 
@@ -165,7 +195,7 @@ jobs:
     name: Trivy
 
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -173,38 +203,42 @@ jobs:
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
 
+      # Node comes from mise; setup-node only restores the Yarn cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: yarn
+
       - run: make install
 
-      - name: Vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_INCLUDE_DEV_DEPS: "true"
         with:
           skip-setup-trivy: "true"
+          trivy-config: trivy.yaml
           scan-type: fs
           scanners: vuln
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
 
-      - name: Licenses
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_INCLUDE_DEV_DEPS: "true"
         with:
           skip-setup-trivy: "true"
+          trivy-config: trivy.yaml
           scan-type: fs
           scanners: license
-          trivy-config: trivy.yaml
           severity: UNKNOWN,HIGH,CRITICAL
           exit-code: "1"
 
       # dev dependencies too: the shipped code comes from them
-      - name: SBOM
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_INCLUDE_DEV_DEPS: "true"
         with:
           skip-setup-trivy: "true"
+          trivy-config: trivy.yaml
           scan-type: fs
           scanners: license
           format: cyclonedx
@@ -216,15 +250,14 @@ jobs:
           path: sbom.cdx.json
 
       # the license scan passes a package without a detected license, this step does not
-      - name: Require a license for every installed package
-        run: node scripts/license-gate.mjs sbom.cdx.json
+      - run: node scripts/license-gate.mjs sbom.cdx.json
 
   containerfile-lint:
     runs-on: ubuntu-latest
     name: Containerfile Lint
 
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -237,9 +270,16 @@ jobs:
   container-build:
     runs-on: ubuntu-latest
     name: Container Build
+    needs:
+      - build
+      - containerfile-lint
+      - trivy
+    permissions:
+      contents: read
+      security-events: write
 
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
@@ -247,24 +287,69 @@ jobs:
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
 
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Containerfile
+          load: true
+          push: false
+          tags: flight-briefing-frontend:local
+          build-args: |
+            GITSHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          skip-setup-trivy: "true"
+          scan-type: image
+          image-ref: flight-briefing-frontend:local
+          scanners: vuln
+          format: sarif
+          output: trivy-image.sarif
+
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-container-image
+
+      # unmodified upstream Caddy carries non-critical OS/Go findings until upstream rebuilds, so gate on CRITICAL
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          skip-setup-trivy: "true"
+          scan-type: image
+          image-ref: flight-briefing-frontend:local
+          scanners: vuln
+          severity: CRITICAL
+          exit-code: "1"
+
+      # Node comes from mise; setup-node only restores the Yarn cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: yarn
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
       - run: make install
 
       - run: yarn playwright install --with-deps chromium
 
-      - run: make image GITSHA="${GITHUB_SHA}"
-
-      - name: Run the container
-        run: >-
-          podman run --detach --name frontend --publish 127.0.0.1:8081:8080
+      - run: >-
+          docker run --detach --name frontend --publish 127.0.0.1:8081:8080
           --read-only --cap-drop all --cap-add NET_BIND_SERVICE --tmpfs /data --tmpfs /config
           flight-briefing-frontend:local
 
-      - name: Wait for the container
-        run: curl --fail --silent --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 --max-time 5 --output /dev/null http://localhost:8081/
+      - run: curl --fail --silent --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 --max-time 5 --output /dev/null http://localhost:8081/
 
-      - name: Test the container
-        run: BASE_URL=http://localhost:8081 make e2e
+      - run: BASE_URL=http://localhost:8081 make e2e
 
-      - name: Container logs
-        if: ${{ failure() }}
-        run: podman logs frontend
+      - if: ${{ failure() }}
+        run: docker logs frontend

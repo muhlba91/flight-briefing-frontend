@@ -37,6 +37,8 @@ To try the app on a phone in the same network, run `yarn dev --host` and open th
 ```bash
 # build the image
 make image
+# scan the built image for critical vulnerabilities
+make image-scan
 # serve it on http://localhost:8081
 podman run --rm --publish 127.0.0.1:8081:8080 --read-only --cap-drop all --cap-add NET_BIND_SERVICE --tmpfs /data --tmpfs /config flight-briefing-frontend:local
 # in a second shell: the CSP, offline and server tests against the container
@@ -84,7 +86,7 @@ Check `package.json` afterwards: the command adds the dependencies a component n
 
 `make scan` and the `Trivy` job run [Trivy](https://trivy.dev) and fail on a known vulnerability of any severity, unknown included, and on any license that `trivy.yaml` does not list. Trivy passes a package without a detected license, so `scripts/license-gate.mjs` fails on an installed package without one, and if no license is read at all. A vulnerable package that a dependency pins is raised with `resolutions` in `package.json`; remove the entry once the dependency ships the fix. What cannot be fixed goes into a `.trivyignore.yaml` with its reason and an expiry date, named in the scan of the `Makefile` and the workflow.
 
-The `Trivy` job also uploads a [CycloneDX](https://cyclonedx.org) list (SBOM) of every package in `yarn.lock`, dev dependencies included, because shipped code comes from them too. It is a list of the build's packages, not of what ends up in the bundle, and it does not cover the base image.
+The `Trivy` job also uploads a [CycloneDX](https://cyclonedx.org) list (SBOM) of every package in `yarn.lock`, dev dependencies included, because shipped code comes from them too. It is a list of the build's packages, not of what ends up in the bundle, and it does not cover the base image. `make image-scan` and the `Container Build` job scan the built container image separately: `Container Build` uploads all findings as SARIF and fails on critical vulnerabilities; non-critical findings in the unmodified upstream Caddy image wait for an upstream rebuild.
 
 Trivy reads licenses from the installed packages: packages that are not installed, such as binaries for other platforms and their dependencies, are not checked.
 
