@@ -16,7 +16,7 @@
     "size": "node scripts/bundle-size.mjs"
   },
   "resolutions": {
-    "cross-spawn@npm:7.0.6": "7.1.2",
+    "cross-spawn@npm:7.0.6": "8.0.0",
     "js-yaml@npm:4.2.0": "4.3.3",
     "glob@npm:^11.0.1": "14.0.9",
     "semver@npm:7.8.4": "7.8.6"
