@@ -9,4 +9,5 @@
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): CLA, checks, commit style
 - [`docs/README.md`](docs/README.md): documentation index
 - [`docs/architecture.md`](docs/architecture.md): stack, Content Security Policy, API contract
+- [`docs/adr/`](docs/adr/): architecture decision records
 - [`docs/development.md`](docs/development.md): run, test, release

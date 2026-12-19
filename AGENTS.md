@@ -37,4 +37,6 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - The policy allows no `unsafe-inline` or `unsafe-eval`: add no library that injects styles or evaluates code, and no override CSS.
 - Never edit `src/api` by hand.
 - A new dependency needs the owner's approval.
+- Add a decision record to `docs/adr/` in the same pull request when a choice is costly to reverse and had real alternatives; most changes need none. Follow the format of the existing records.
+- Never rewrite a merged decision record: add a new one and mark the old one as superseded.
 - Commit and push only when asked. Commits follow `CONTRIBUTING.md` and carry no attribution.
