@@ -6,6 +6,8 @@
 @import "@fontsource/maple-mono/600.css";
 @import "./tokens.css";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Latin and Latin Extended subsets of Inter only, to keep the offline font precache small */
 @font-face {
   font-family: "Inter Variable";
@@ -32,6 +34,10 @@
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+@utility pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -41,8 +47,42 @@
     @apply bg-background font-sans text-foreground antialiased;
   }
 
+  button:not(:disabled):not([data-disabled]),
+  [role="button"]:not([aria-disabled="true"]):not([data-disabled]),
+  [role="tab"]:not([aria-disabled="true"]):not([data-disabled]),
+  [role="checkbox"]:not([aria-disabled="true"]):not([data-disabled]),
+  [role="radio"]:not([aria-disabled="true"]):not([data-disabled]),
+  [role="switch"]:not([aria-disabled="true"]):not([data-disabled]),
+  [role="combobox"]:not([aria-disabled="true"]):not([data-disabled]),
+  [role="option"]:not([aria-disabled="true"]):not([data-disabled]),
+  [role="menuitem"]:not([aria-disabled="true"]):not([data-disabled]),
+  select:not(:disabled),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="checkbox"]:not(:disabled) + label,
+  input[type="radio"]:not(:disabled) + label,
+  label:has(> input[type="checkbox"]:not(:disabled)),
+  label:has(> input[type="radio"]:not(:disabled)),
+  input[type="file"]:not(:disabled),
+  input[type="file"]:not(:disabled)::file-selector-button,
+  summary {
+    cursor: pointer;
+  }
+
+  /* 16px floor prevents mobile Safari zoom on focus */
+  @media (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: 1rem;
+    }
+  }
+
   /* ligatures would alter METAR groups such as /// and -> */
   .font-mono {
+    font-feature-settings:
+      "calt" 0,
+      "liga" 0;
     font-variant-ligatures: none;
   }
 

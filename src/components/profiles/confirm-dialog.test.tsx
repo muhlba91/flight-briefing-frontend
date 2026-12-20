@@ -1,0 +1,262 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, test, vi } from "vitest";
+
+import type { AircraftTypeDetail, RegistrationDetail } from "@/api";
+import type { ConfirmTarget } from "@/components/profiles/aircraft-status";
+import { ConfirmAircraftDialog } from "@/components/profiles/confirm-dialog";
+
+function renderConfirmDialog(target: ConfirmTarget) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ConfirmAircraftDialog
+        target={target}
+        onClose={vi.fn()}
+        onConfirmed={vi.fn()}
+        onReload={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+function makeRegistration(overrides?: Partial<RegistrationDetail>): RegistrationDetail {
+  return {
+    id: "reg-1",
+    registration: "OE-TST1",
+    type_id: "type-b",
+    type_code: "TYPE-B",
+    type_name: "Test Type Bravo",
+    active: false,
+    is_preferred: false,
+    current_revision: {
+      id: "reg-rev-2",
+      rev_no: 2,
+      registration: "OE-TST1",
+      type_id: "type-b",
+      type_code: "TYPE-B",
+      active: false,
+      data: {
+        weight_and_balance: {
+          empty_mass_kg: 725,
+          empty_arm_m: 2.21,
+          weighing_date: null,
+        },
+      },
+      data_hash: "reg-hash-2",
+      status: "unverified",
+      confirmed_at: null,
+      created_at: "2026-12-19T10:00:00Z",
+    },
+    last_confirmed_revision: {
+      id: "reg-rev-1",
+      rev_no: 1,
+      registration: "OE-TST1",
+      type_id: "type-a",
+      type_code: "TYPE-A",
+      active: true,
+      data: {
+        weight_and_balance: {
+          empty_mass_kg: 725,
+          empty_arm_m: 2.21,
+          weighing_date: null,
+        },
+      },
+      data_hash: "reg-hash-1",
+      status: "confirmed",
+      confirmed_at: "2026-12-18T10:05:00Z",
+      created_at: "2026-12-18T10:00:00Z",
+    },
+    diff_from_previous: [],
+    diff_from_last_confirmed: [
+      { path: "type_code", old_value: "TYPE-A", new_value: "TYPE-B" },
+      { path: "active", old_value: true, new_value: false },
+    ],
+    messages: [],
+    ...overrides,
+  };
+}
+
+function makeAircraftType(overrides?: Partial<AircraftTypeDetail>): AircraftTypeDetail {
+  return {
+    id: "type-1",
+    code: "TST-200",
+    name: "Test 200 Updated",
+    current_revision: {
+      id: "type-rev-2",
+      rev_no: 2,
+      code: "TST-200",
+      name: "Test 200 Updated",
+      data: {
+        limitations: {
+          max_demonstrated_crosswind_kt: 15,
+          mtow_kg: 1150,
+        },
+        fuel: {
+          total_l: 180,
+          unusable_l: 8,
+          usable_l: 172,
+          landing_allowance_l: null,
+        },
+        cruise_default: {
+          tas_kt: 110,
+          fuel_flow_l_h: 32,
+        },
+      },
+      data_hash: "type-hash-2",
+      status: "unverified",
+      confirmed_at: null,
+      created_at: "2026-12-19T10:00:00Z",
+    },
+    last_confirmed_revision: {
+      id: "type-rev-1",
+      rev_no: 1,
+      code: "TST-100",
+      name: "Test 100 Original",
+      data: {
+        limitations: {
+          max_demonstrated_crosswind_kt: 15,
+          mtow_kg: 1150,
+        },
+        fuel: {
+          total_l: 180,
+          unusable_l: 8,
+          usable_l: 172,
+          landing_allowance_l: null,
+        },
+        cruise_default: {
+          tas_kt: 110,
+          fuel_flow_l_h: 32,
+        },
+      },
+      data_hash: "type-hash-1",
+      status: "confirmed",
+      confirmed_at: "2026-12-18T10:05:00Z",
+      created_at: "2026-12-18T10:00:00Z",
+    },
+    diff_from_previous: [],
+    diff_from_last_confirmed: [
+      { path: "code", old_value: "TST-100", new_value: "TST-200" },
+      { path: "name", old_value: "Test 100 Original", new_value: "Test 200 Updated" },
+    ],
+    messages: [],
+    ...overrides,
+  };
+}
+
+describe("ConfirmAircraftDialog", () => {
+  test("displays registration identity fields and highlights type_code and active changes from diff_from_last_confirmed", () => {
+    const reg = makeRegistration();
+    renderConfirmDialog({ kind: "registration", item: reg });
+
+    const dialog = screen.getByRole("dialog", { name: /Review & confirm OE-TST1/i });
+    expect(
+      within(dialog).getByText(/Highlighting 2 changes since last confirmed revision \(rev 1\)/i),
+    ).toBeInTheDocument();
+
+    const identitySection = within(dialog).getByRole("region", { name: /Aircraft identity/i });
+    expect(within(identitySection).getByText("registration")).toBeInTheDocument();
+    expect(within(identitySection).getAllByText("OE-TST1").length).toBeGreaterThanOrEqual(1);
+
+    const typeCodeRow = within(identitySection).getByText("type_code").closest("tr");
+    expect(typeCodeRow).not.toBeNull();
+    expect(typeCodeRow).toHaveAttribute("data-confirm-kind", "changed");
+    if (typeCodeRow) {
+      expect(within(typeCodeRow).getByText("TYPE-A")).toBeInTheDocument();
+      expect(within(typeCodeRow).getByText(/TYPE-B/)).toBeInTheDocument();
+      expect(within(typeCodeRow).getByText(/Test Type Bravo/)).toBeInTheDocument();
+    }
+
+    const activeRow = within(identitySection).getByText("active").closest("tr");
+    expect(activeRow).not.toBeNull();
+    expect(activeRow).toHaveAttribute("data-confirm-kind", "changed");
+    if (activeRow) {
+      expect(within(activeRow).getByText("Active")).toBeInTheDocument();
+      expect(within(activeRow).getByText("Inactive")).toBeInTheDocument();
+    }
+  });
+
+  test("displays aircraft type code and name from revision snapshot and highlights identity changes", () => {
+    const type = makeAircraftType({
+      code: "PARENT-CODE",
+      name: "Parent Name",
+    });
+    renderConfirmDialog({ kind: "type", item: type });
+
+    const dialog = screen.getByRole("dialog", { name: /Review & confirm TST-200/i });
+    expect(
+      within(dialog).getByText(/Highlighting 2 changes since last confirmed revision \(rev 1\)/i),
+    ).toBeInTheDocument();
+
+    const identitySection = within(dialog).getByRole("region", { name: /Aircraft identity/i });
+
+    const codeRow = within(identitySection).getByText("code").closest("tr");
+    expect(codeRow).not.toBeNull();
+    expect(codeRow).toHaveAttribute("data-confirm-kind", "changed");
+    if (codeRow) {
+      expect(within(codeRow).getByText("TST-100")).toBeInTheDocument();
+      expect(within(codeRow).getByText("TST-200")).toBeInTheDocument();
+    }
+
+    const nameRow = within(identitySection).getByText("name").closest("tr");
+    expect(nameRow).not.toBeNull();
+    expect(nameRow).toHaveAttribute("data-confirm-kind", "changed");
+    if (nameRow) {
+      expect(within(nameRow).getByText("Test 100 Original")).toBeInTheDocument();
+      expect(within(nameRow).getByText("Test 200 Updated")).toBeInTheDocument();
+    }
+  });
+
+  test("renders null values and omitted safety-relevant optional fields as 'not set' for aircraft types", () => {
+    const type = makeAircraftType({
+      last_confirmed_revision: undefined,
+      diff_from_last_confirmed: [],
+    });
+    renderConfirmDialog({ kind: "type", item: type });
+
+    const dialog = screen.getByRole("dialog", { name: /Review & confirm TST-200/i });
+    const requiredTypePaths = [
+      "identity.icao_type_designator",
+      "identity.wtc",
+      "limitations.max_ramp_kg",
+      "limitations.max_baggage_kg",
+      "fuel.taxi_fuel_l",
+      "fuel.landing_allowance_l",
+      "fuel.fuel_density_kg_per_l",
+    ];
+
+    for (const path of requiredTypePaths) {
+      const row = within(dialog).getByText(path).closest("tr");
+      expect(row).not.toBeNull();
+      if (row) {
+        expect(within(row).getAllByText("not set").length).toBeGreaterThanOrEqual(1);
+      }
+    }
+  });
+
+  test("renders null values and omitted safety-relevant optional fields as 'not set' for registrations", () => {
+    const reg = makeRegistration();
+    renderConfirmDialog({ kind: "registration", item: reg });
+
+    const dialog = screen.getByRole("dialog", { name: /Review & confirm OE-TST1/i });
+    const requiredRegPaths = [
+      "weight_and_balance.empty_moment_kg_m",
+      "weight_and_balance.weighing_date",
+      "fuel_flow_factor_pct",
+    ];
+
+    for (const path of requiredRegPaths) {
+      const row = within(dialog).getByText(path).closest("tr");
+      expect(row).not.toBeNull();
+      if (row) {
+        expect(within(row).getAllByText("not set").length).toBeGreaterThanOrEqual(1);
+      }
+    }
+  });
+});

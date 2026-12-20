@@ -1,0 +1,333 @@
+import { useMutation } from "@tanstack/react-query";
+import { Upload } from "lucide-react";
+import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
+
+import { createImport, type ImportKind, type ImportResponse } from "@/api";
+import { MessageList } from "@/components/profiles/plausibility-messages";
+import { diffEntriesFromItems, RevisionDiff } from "@/components/profiles/revision-diff";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
+import {
+  ApiRequestError,
+  extractErrorMessage,
+  isImportResponse,
+  unwrapApiResult,
+} from "@/lib/api-client";
+
+export const MAX_IMPORT_BYTES = 1024 * 1024;
+
+const IMPORT_KINDS: ReadonlyArray<{ value: ImportKind; label: string }> = [
+  { value: "pilot", label: "Pilot profile" },
+  { value: "minima", label: "Personal minima" },
+  { value: "aircraft_type", label: "Aircraft type" },
+  { value: "registration", label: "Aircraft registration" },
+];
+
+async function readFileAsBuffer(file: File): Promise<ArrayBuffer> {
+  if (typeof file.arrayBuffer === "function") {
+    return file.arrayBuffer();
+  }
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Unexpected file reader result"));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("File read failed"));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function ImportProfileDialogBody({
+  onClose,
+  onImported,
+}: {
+  onClose: () => void;
+  onImported: () => void;
+}) {
+  const readTokenRef = useRef(0);
+  const [kind, setKind] = useState<ImportKind>("aircraft_type");
+  const [documentText, setDocumentText] = useState("");
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [importOutcome, setImportOutcome] = useState<ImportResponse | null>(null);
+  const [genericError, setGenericError] = useState<string | null>(null);
+
+  const clearLoadedDocument = () => {
+    setDocumentText("");
+    setFileName(null);
+    setImportOutcome(null);
+    setGenericError(null);
+  };
+
+  const importMutation = useMutation<ImportResponse, Error, { kind: ImportKind; document: string }>(
+    {
+      mutationFn: async (body) => unwrapApiResult(await createImport({ body })),
+      onSuccess: (response) => {
+        setImportOutcome(response);
+        setGenericError(null);
+        onImported();
+        toast.add({ title: `Imported ${response.kind} revision` });
+      },
+      onError: (error) => {
+        if (error instanceof ApiRequestError && isImportResponse(error.payload)) {
+          setImportOutcome(error.payload);
+          setGenericError(null);
+          return;
+        }
+        setImportOutcome(null);
+        setGenericError(extractErrorMessage(error, "Import failed."));
+      },
+    },
+  );
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+
+    const token = readTokenRef.current + 1;
+    readTokenRef.current = token;
+
+    if (file.size > MAX_IMPORT_BYTES) {
+      clearLoadedDocument();
+      setFileError("File exceeds the 1 MiB import limit.");
+      return;
+    }
+
+    clearLoadedDocument();
+    setFileError(null);
+
+    void readFileAsBuffer(file)
+      .then((buffer) => {
+        if (readTokenRef.current !== token) {
+          return;
+        }
+        if (buffer.byteLength > MAX_IMPORT_BYTES) {
+          clearLoadedDocument();
+          setFileError("File exceeds the 1 MiB import limit.");
+          return;
+        }
+        let decoded: string;
+        try {
+          decoded = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+        } catch {
+          clearLoadedDocument();
+          setFileError("File is not valid UTF-8 text.");
+          return;
+        }
+        setFileName(file.name);
+        setDocumentText(decoded);
+      })
+      .catch(() => {
+        if (readTokenRef.current !== token) {
+          return;
+        }
+        clearLoadedDocument();
+        setFileError("Could not read the selected file.");
+      });
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (documentText.trim().length === 0) {
+      setFileError("Paste YAML or JSON content, or select a file to import.");
+      return;
+    }
+    if (new TextEncoder().encode(documentText).byteLength > MAX_IMPORT_BYTES) {
+      setFileError("Document exceeds the 1 MiB import limit.");
+      return;
+    }
+    setFileError(null);
+    setGenericError(null);
+    importMutation.mutate({ kind, document: documentText });
+  };
+
+  const diffEntries = importOutcome ? diffEntriesFromItems(importOutcome.diff_from_previous) : [];
+
+  return (
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogHeader>
+        <DialogTitle>Import Profile YAML / JSON</DialogTitle>
+        <DialogDescription>
+          Validate and import a format_version 1 profile file. Aircraft imports always start as
+          unverified until confirmed against the POH or weighing report.
+        </DialogDescription>
+      </DialogHeader>
+
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="import-kind">Import kind</FieldLabel>
+            <Select
+              items={IMPORT_KINDS}
+              value={kind}
+              onValueChange={(value) => {
+                const match = IMPORT_KINDS.find((item) => item.value === value);
+                if (match) {
+                  setKind(match.value);
+                }
+              }}
+            >
+              <SelectTrigger id="import-kind" className="min-h-11 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {IMPORT_KINDS.map((option) => (
+                  <SelectItem key={option.value} value={option.value} className="min-h-11">
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="import-file">Upload YAML / JSON file</FieldLabel>
+            <Input
+              id="import-file"
+              type="file"
+              accept=".yaml,.yml,.json,text/yaml,application/json"
+              onChange={handleFileChange}
+              className="min-h-11 py-2"
+            />
+            {fileName ? (
+              <FieldDescription>Loaded {fileName}</FieldDescription>
+            ) : (
+              <FieldDescription>UTF-8 YAML or JSON, max 1 MiB.</FieldDescription>
+            )}
+          </Field>
+        </div>
+
+        <Field>
+          <FieldLabel htmlFor="import-document">Document text</FieldLabel>
+          <Textarea
+            id="import-document"
+            rows={8}
+            value={documentText}
+            onChange={(e) => {
+              readTokenRef.current += 1;
+              setFileError(null);
+              setGenericError(null);
+              setImportOutcome(null);
+              setDocumentText(e.target.value);
+            }}
+            placeholder={"format_version: 1\nkind: aircraft_type\n..."}
+            className="font-mono text-xs"
+          />
+        </Field>
+
+        {fileError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {fileError}
+          </p>
+        ) : null}
+
+        {genericError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {genericError}
+          </p>
+        ) : null}
+
+        {importOutcome ? (
+          <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface-subtle p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span
+                  className={
+                    importOutcome.result === "ok"
+                      ? "rounded-full border border-primary/40 bg-accent px-2.5 py-0.5 text-xs font-semibold text-accent-foreground"
+                      : "rounded-full border border-destructive/40 bg-destructive/10 px-2.5 py-0.5 text-xs font-semibold text-destructive"
+                  }
+                >
+                  {importOutcome.result === "ok" ? "Import accepted" : "Import rejected"}
+                </span>
+                {importOutcome.revision ? (
+                  <span className="font-mono text-xs font-semibold">
+                    rev {importOutcome.revision.rev_no}
+                  </span>
+                ) : null}
+                {importOutcome.revision?.status ? (
+                  <span className="rounded-full border border-dashed border-muted-foreground bg-card px-2 py-0.5 text-xs font-semibold">
+                    {importOutcome.revision.status}
+                  </span>
+                ) : null}
+              </div>
+              <span className="font-mono text-xs text-muted-foreground">
+                sha256: {importOutcome.file_sha256.slice(0, 12)}
+              </span>
+            </div>
+
+            <MessageList messages={importOutcome.messages} />
+
+            {diffEntries.length > 0 ? (
+              <RevisionDiff entries={diffEntries} title="Imported changes" />
+            ) : null}
+          </div>
+        ) : null}
+
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+            Close
+          </Button>
+          <Button
+            type="submit"
+            disabled={
+              importMutation.isPending || documentText.trim().length === 0 || Boolean(fileError)
+            }
+            className="min-h-11 gap-2 font-semibold"
+          >
+            <Upload className="size-4" aria-hidden="true" />
+            <span>{importMutation.isPending ? "Importing..." : "Validate and import"}</span>
+          </Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  );
+}
+
+export function ImportProfileDialog({
+  open,
+  onClose,
+  onImported,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onImported: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) {
+          onClose();
+        }
+      }}
+    >
+      {open ? <ImportProfileDialogBody onClose={onClose} onImported={onImported} /> : null}
+    </Dialog>
+  );
+}

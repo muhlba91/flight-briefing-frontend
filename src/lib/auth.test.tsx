@@ -1,0 +1,518 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { getSettings, type MeResponse, patchSettings } from "@/api";
+import { client } from "@/api/client.gen";
+import { getCsrfToken, setCsrfToken } from "@/lib/api-client";
+import { AuthProvider, buildLoginUrl, SessionExpiredBanner, useAuth } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { ThemeProvider } from "@/lib/theme";
+
+const TEST_ME: MeResponse = {
+  user_id: "00000000-0000-4000-8000-000000000001",
+  email: "pilot@example.test",
+  csrf_token: "test-csrf-token-123",
+  settings: {
+    display_name: "Test Pilot",
+    units: {
+      distance: "nm",
+      altitude: "ft",
+      wind: "kt",
+      mass: "kg",
+      fuel: "l",
+      temperature: "degC",
+    },
+    time_display: "utc",
+    theme: "dark",
+    preferred_registration_id: "00000000-0000-4000-8000-000000000010",
+  },
+  preferred_registration_id: "00000000-0000-4000-8000-000000000010",
+  has_unverified_aircraft: true,
+  default_seed_edition: "2026-12-01-test",
+  default_seed_valid_from: "2026-12-01",
+  default_seed_valid_to: "2026-12-28",
+  default_seed_status: "ok",
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function createTestQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, retryDelay: 0 },
+      mutations: { retry: false },
+    },
+  });
+}
+
+function AuthProbe() {
+  const auth = useAuth();
+  return (
+    <div>
+      <p data-testid="auth-status">{auth.status}</p>
+      <p data-testid="auth-error">{auth.errorMessage ?? "none"}</p>
+      <p data-testid="auth-email">{auth.user?.email ?? "none"}</p>
+      <p data-testid="auth-seed">{auth.seed.edition ?? "none"}</p>
+      <p data-testid="auth-seed-status">{auth.seed.status}</p>
+      <p data-testid="auth-unverified">{String(auth.hasUnverifiedAircraft)}</p>
+      {auth.status === "session-expired" ? <SessionExpiredBanner onSignIn={auth.login} /> : null}
+      <button
+        type="button"
+        onClick={() => {
+          auth.login();
+        }}
+      >
+        Trigger login
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void auth.logout();
+        }}
+      >
+        Trigger logout
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void auth.refresh();
+        }}
+      >
+        Trigger refresh
+      </button>
+    </div>
+  );
+}
+
+describe("buildLoginUrl", () => {
+  test("includes ?next= for safe relative paths and rejects root, login, api, and unsafe paths", () => {
+    expect(buildLoginUrl("/")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/login")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/login?error=logout_failed")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/login/foo")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/api")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/api/settings")).toBe("/api/auth/login");
+    expect(buildLoginUrl("//evil.example")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/a/..//evil.example")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/.//evil.example")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/\\evil.example")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/\t/evil.example")).toBe("/api/auth/login");
+    expect(buildLoginUrl("/profiles?tab=minima")).toBe(
+      "/api/auth/login?next=%2Fprofiles%3Ftab%3Dminima",
+    );
+  });
+});
+
+describe("AuthProvider", () => {
+  beforeEach(() => {
+    setCsrfToken(null);
+    window.localStorage.clear();
+    window.history.replaceState({}, "", "/");
+  });
+
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  test("loads authenticated session, exposes metadata, and attaches CSRF header on mutations", async () => {
+    const requests: Request[] = [];
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        requests.push(req);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(TEST_ME);
+        }
+        if (url.pathname === "/api/settings") {
+          return jsonResponse(TEST_ME.settings);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <AuthProbe />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated");
+    });
+
+    expect(screen.getByTestId("auth-email")).toHaveTextContent("pilot@example.test");
+    expect(screen.getByTestId("auth-seed")).toHaveTextContent("2026-12-01-test");
+    expect(screen.getByTestId("auth-seed-status")).toHaveTextContent("ok");
+    expect(screen.getByTestId("auth-unverified")).toHaveTextContent("true");
+    expect(getCsrfToken()).toBe("test-csrf-token-123");
+
+    await getSettings();
+    await patchSettings({ body: { time_display: "local" } });
+
+    const settingsGet = requests.find(
+      (req) =>
+        new URL(req.url, window.location.origin).pathname === "/api/settings" &&
+        req.method === "GET",
+    );
+    const settingsPatch = requests.find(
+      (req) =>
+        new URL(req.url, window.location.origin).pathname === "/api/settings" &&
+        req.method === "PATCH",
+    );
+
+    expect(settingsGet?.headers.get("X-CSRF-Token")).toBeNull();
+    expect(settingsPatch?.headers.get("X-CSRF-Token")).toBe("test-csrf-token-123");
+    expect(settingsPatch?.credentials).toBe("same-origin");
+  });
+
+  test("handles initial 401 as unauthenticated and passes current path via ?next= in login()", async () => {
+    const user = userEvent.setup();
+    const onRedirect = vi.fn();
+    window.history.replaceState({}, "", "/settings");
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({ message: "unauthorized" }, 401)),
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider onRedirect={onRedirect}>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
+    });
+    expect(getCsrfToken()).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Trigger login" }));
+    expect(onRedirect).toHaveBeenCalledWith("/api/auth/login?next=%2Fsettings");
+  });
+
+  test("distinguishes 5xx failure as error state rather than unauthenticated and recovers on retry", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => {
+        if (fail) {
+          return jsonResponse({ message: "service unavailable" }, 503);
+        }
+        return jsonResponse(TEST_ME);
+      }),
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("error");
+    });
+    expect(screen.getByTestId("auth-error")).toHaveTextContent("service unavailable");
+
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Trigger refresh" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated");
+    });
+  });
+
+  test("transitions to session-expired on subsequent 401 without discarding visible screen data", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(TEST_ME);
+        }
+        return jsonResponse({ message: "unauthorized" }, 401);
+      }),
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated");
+    });
+
+    await getSettings();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("session-expired");
+    });
+
+    expect(screen.getByTestId("auth-email")).toHaveTextContent("pilot@example.test");
+    expect(screen.getByText(/Your session expired/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  test("logout sends POST /api/auth/logout with CSRF header, clears caches, and reports serverRevoked", async () => {
+    const user = userEvent.setup();
+    const onLogoutComplete = vi.fn();
+    const logoutRequests: Request[] = [];
+
+    const clearSpy = vi.spyOn(db.plans, "clear").mockResolvedValue();
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(TEST_ME);
+        }
+        if (url.pathname === "/api/auth/logout") {
+          logoutRequests.push(req);
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(["settings"], TEST_ME.settings);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider onLogoutComplete={onLogoutComplete}>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Trigger logout" }));
+
+    await waitFor(() => {
+      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true });
+    });
+
+    expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
+    const logoutRequest = logoutRequests[0];
+    expect(logoutRequest).toBeDefined();
+    expect(logoutRequest?.method).toBe("POST");
+    expect(logoutRequest?.headers.get("X-CSRF-Token")).toBe("test-csrf-token-123");
+    expect(getCsrfToken()).toBeNull();
+    expect(queryClient.getQueryData(["settings"])).toBeUndefined();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("logout still clears local caches and reports serverRevoked=false when server returns 500", async () => {
+    const user = userEvent.setup();
+    const onLogoutComplete = vi.fn();
+    const clearSpy = vi.spyOn(db.plans, "clear").mockResolvedValue();
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(TEST_ME);
+        }
+        if (url.pathname === "/api/auth/logout") {
+          return jsonResponse({ message: "internal error" }, 500);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(["settings"], TEST_ME.settings);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider onLogoutComplete={onLogoutComplete}>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Trigger logout" }));
+
+    await waitFor(() => {
+      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: false });
+    });
+
+    expect(getCsrfToken()).toBeNull();
+    expect(queryClient.getQueryData(["settings"])).toBeUndefined();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("logout guards re-entrancy and waits for clearLocalCache before transitioning to unauthenticated", async () => {
+    const user = userEvent.setup();
+    const onLogoutComplete = vi.fn();
+    let logoutCalls = 0;
+    let resolveClear = () => {};
+    const clearPromise = new Promise<void>((resolve) => {
+      resolveClear = resolve;
+    });
+
+    const clearSpy = vi
+      .spyOn(db.plans, "clear")
+      .mockImplementation(() => clearPromise as ReturnType<typeof db.plans.clear>);
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(TEST_ME);
+        }
+        if (url.pathname === "/api/auth/logout") {
+          logoutCalls += 1;
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider onLogoutComplete={onLogoutComplete}>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated");
+    });
+
+    const logoutButton = screen.getByRole("button", { name: "Trigger logout" });
+    await user.click(logoutButton);
+    await user.click(logoutButton);
+
+    await waitFor(() => {
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(logoutCalls).toBe(1);
+    expect(screen.getByTestId("auth-status")).not.toHaveTextContent("unauthenticated");
+    expect(onLogoutComplete).not.toHaveBeenCalled();
+
+    resolveClear();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
+    });
+    expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true });
+  });
+
+  test("an aborted in-flight getMe during logout does not restore CSRF token", async () => {
+    const user = userEvent.setup();
+    const onLogoutComplete = vi.fn();
+    let meCalls = 0;
+    const inflightMeSignals: AbortSignal[] = [];
+    let resolveInflightMe: (response: Response) => void = () => {};
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          meCalls += 1;
+          if (meCalls === 1) {
+            return jsonResponse(TEST_ME);
+          }
+          inflightMeSignals.push(req.signal);
+          return await new Promise<Response>((resolve) => {
+            resolveInflightMe = resolve;
+          });
+        }
+        if (url.pathname === "/api/auth/logout") {
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider onLogoutComplete={onLogoutComplete}>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Trigger refresh" }));
+    await waitFor(() => {
+      expect(meCalls).toBe(2);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Trigger logout" }));
+    await waitFor(() => {
+      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true });
+    });
+
+    expect(inflightMeSignals[0]?.aborted).toBe(true);
+    expect(getCsrfToken()).toBeNull();
+
+    const staleResponse = jsonResponse({ ...TEST_ME, csrf_token: "stale-csrf-token" });
+    const readText = staleResponse.text.bind(staleResponse);
+    let resolveBodyRead = () => {};
+    const bodyRead = new Promise<void>((resolve) => {
+      resolveBodyRead = resolve;
+    });
+    staleResponse.text = async () => {
+      const text = await readText();
+      resolveBodyRead();
+      return text;
+    };
+
+    resolveInflightMe(staleResponse);
+    await bodyRead;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getCsrfToken()).toBeNull();
+    expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
+  });
+});

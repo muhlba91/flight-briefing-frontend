@@ -1,6 +1,6 @@
 # Flight Briefing Frontend (Read Me First)
 
-The web frontend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The app is a skeleton without briefing features.
+The web frontend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The authenticated platform, settings, profiles, aircraft management and reference aerodrome views are implemented; live weather ingestion and briefing evaluation are planned.
 
 ## Layout
 

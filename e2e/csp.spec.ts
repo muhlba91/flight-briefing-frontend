@@ -35,42 +35,23 @@ test("the detectors catch an injected style element", async ({ page, findings })
   await expect.poll(() => findings.violations.join()).toContain("style-src");
 });
 
-test("overlays stay within the policy", async ({ page, findings }) => {
-  await page.goto("/");
-  await expect(page.getByText("API: ok")).toBeVisible();
+test("overlays and tabs stay within the policy", async ({ page, findings }) => {
+  await page.goto("/profiles");
+  await expect(page.getByRole("heading", { name: "Aircraft & Profiles" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Open drawer" }).click();
-  await page.getByRole("textbox", { name: "Drawer input" }).focus();
-  await expect(page.getByRole("textbox", { name: "Drawer input" })).toBeFocused();
-
-  // dragging the handle up moves the drawer to the full snap point
-  const drawer = page.getByRole("dialog", { name: "Drawer" });
-  const top = async () => (await drawer.boundingBox())?.y ?? Number.POSITIVE_INFINITY;
-  const height = page.viewportSize()?.height ?? 0;
-  // the opening transition has to end before the box is usable
-  await expect.poll(top).toBe(height / 2);
-  const half = await drawer.boundingBox();
-  if (!half) throw new Error("drawer has no box");
-  await page.mouse.move(half.x + half.width / 2, half.y + 8);
-  await page.mouse.down();
-  await page.mouse.move(half.x + half.width / 2, 0, { steps: 10 });
-  await page.mouse.up();
-  await expect.poll(top).toBeLessThan(height / 4);
+  await page.getByRole("button", { name: "Import YAML / JSON" }).click();
+  await expect(page.getByRole("dialog", { name: "Import Profile YAML / JSON" })).toBeVisible();
   await close(page);
 
-  await page.getByRole("button", { name: "Open sheet" }).click();
-  await expect(page.getByRole("dialog", { name: "Sheet" })).toBeVisible();
+  await page.getByRole("button", { name: "Review" }).first().click();
+  await expect(page.getByRole("dialog", { name: /Review & confirm OE-TST1/i })).toBeVisible();
   await close(page);
 
-  await page.getByRole("button", { name: "Open dialog" }).click();
-  await expect(page.getByRole("dialog", { name: "Dialog" })).toBeVisible();
-  await close(page);
+  await page.getByRole("tab", { name: "Personal Minima" }).click();
+  await expect(page.getByLabel("Ceiling minimum (ft AAL)")).toBeVisible();
 
-  await page.getByRole("button", { name: "Show details" }).click();
-  await expect(page.getByText("Collapsible content")).toBeVisible();
-
-  await page.getByRole("tab", { name: "Second tab" }).click();
-  await expect(page.getByText("Second panel")).toBeVisible();
+  await page.getByRole("tab", { name: "Pilot Profile" }).click();
+  await expect(page.getByLabel("Home base (ICAO)")).toBeVisible();
 
   expect(findings).toEqual(clean);
 });

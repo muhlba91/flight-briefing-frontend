@@ -1,28 +1,172 @@
-/* all colors, radius and fonts; the stock shadcn neutral theme */
+/* design tokens for light (:root) and dark (.dark) themes;
+   rating colors are reserved for briefing ratings, never neutral UI chrome */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  color-scheme: light;
+  --radius: 0.75rem;
+  --background: #e6edf5;
+  --foreground: #0c1722;
+  --card: #ffffff;
+  --card-foreground: #0c1722;
+  --popover: #ffffff;
+  --popover-foreground: #0c1722;
+  --surface-subtle: #f1f5fa;
+  --instrument-bg: #d9e4f0;
+  --primary: #0a63c9;
+  --primary-foreground: #ffffff;
+  --accent-soft: #e0ecfc;
+  --secondary: #f1f5fa;
+  --secondary-foreground: #0c1722;
+  --muted: #f1f5fa;
+  --muted-foreground: #4f5f70;
+  --accent: #e0ecfc;
+  --accent-foreground: #0a63c9;
+  --destructive: #cf2323;
+  --destructive-foreground: #ffffff;
+  --border: #d2dce6;
+  --border-strong: #b6c3d1;
+  --border-soft: rgba(20, 45, 80, 0.08);
+  --input: #7d8da0;
+  --ring: #0a63c9;
+  --scrim: rgba(10, 22, 36, 0.45);
+  --shadow-card: 0 1px 2px rgba(20, 45, 80, 0.05), 0 8px 24px rgba(20, 45, 80, 0.07);
+
+  /* rating colors (strictly for briefing ratings) */
+  --rating-green-bg: #13783f;
+  --rating-green-fg: #ffffff;
+  --rating-green-border: #13783f;
+  --rating-green-tint: #d3efdd;
+  --rating-green-tint-subtle: #ecf8f0;
+  --rating-green-text: #0b4f29;
+  --rating-green-rail: #4fbf83;
+
+  --rating-amber-bg: #ffc21f;
+  --rating-amber-fg: #2a1b00;
+  --rating-amber-border: #9a6400;
+  --rating-amber-tint: #ffe9b0;
+  --rating-amber-tint-subtle: #fff6dc;
+  --rating-amber-text: #4d3200;
+  --rating-amber-rail: #e5a800;
+
+  --rating-red-bg: #cf2323;
+  --rating-red-fg: #ffffff;
+  --rating-red-border: #cf2323;
+  --rating-red-tint: #ffd9d6;
+  --rating-red-tint-subtle: #ffecea;
+  --rating-red-text: #7a0f0f;
+  --rating-red-rail: #ef6a5e;
+
+  /* calm purple for incomplete, judgment and stale ratings */
+  --rating-purple-bg: #6e40cc;
+  --rating-purple-fg: #ffffff;
+  --rating-purple-border: #6e40cc;
+  --rating-purple-tint: #f1eaff;
+  --rating-purple-tint-subtle: #f8f4ff;
+  --rating-purple-text: #552bb0;
+  --rating-purple-rail: #a78bf0;
+
+  --rating-unknown-bg: #ffffff;
+  --rating-unknown-fg: #2f3d4a;
+  --rating-unknown-border: #5b6b7a;
+  --rating-unknown-rail: #aab6c3;
+
+  --zone-safe: #13783f;
+  --zone-amber: #e09b00;
+
+  /* awareness notes and neutral accents */
+  --note: #5878a0;
+  --note-foreground: #ffffff;
+  --info-border: #4c7cb5;
+  --info-icon: #235796;
+  --info-bg: #eef5fc;
+  --star: #b07a00;
+
   /* maplibre style values cannot parse oklch */
-  --map-land: #f5f5f5;
-  --map-area: #dbeafe;
-  --map-line: #525252;
+  --map-land: #e3e9ef;
+  --map-land-alt: #d2dae3;
+  --map-area: #c9dff0;
+  --map-line: #4f5f70;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0b1119;
+  --foreground: #eef3f8;
+  --card: #18222f;
+  --card-foreground: #eef3f8;
+  --popover: #18222f;
+  --popover-foreground: #eef3f8;
+  --surface-subtle: #202c3b;
+  --instrument-bg: #060a10;
+  --primary: #3dbcff;
+  --primary-foreground: #04141f;
+  --accent-soft: #10293b;
+  --secondary: #202c3b;
+  --secondary-foreground: #eef3f8;
+  --muted: #202c3b;
+  --muted-foreground: #9fb0c1;
+  --accent: #10293b;
+  --accent-foreground: #3dbcff;
+  --destructive: #ff5f55;
+  --destructive-foreground: #2b0604;
+  --border: #2a3646;
+  --border-strong: #3d4b5e;
+  --border-soft: rgba(255, 255, 255, 0.07);
+  --input: #66788c;
+  --ring: #3dbcff;
+  --scrim: rgba(0, 0, 0, 0.62);
+  --shadow-card: 0 8px 26px rgba(0, 0, 0, 0.28);
+
+  --rating-green-bg: #2fc474;
+  --rating-green-fg: #03160b;
+  --rating-green-border: #2fc474;
+  --rating-green-tint: #0e3523;
+  --rating-green-tint-subtle: #0a2217;
+  --rating-green-text: #7ef0ad;
+  --rating-green-rail: #38c97c;
+
+  --rating-amber-bg: #f7b928;
+  --rating-amber-fg: #261800;
+  --rating-amber-border: #f7b928;
+  --rating-amber-tint: #3a2b06;
+  --rating-amber-tint-subtle: #261c05;
+  --rating-amber-text: #ffd36b;
+  --rating-amber-rail: #f7b928;
+
+  --rating-red-bg: #ff5f55;
+  --rating-red-fg: #2b0604;
+  --rating-red-border: #ff5f55;
+  --rating-red-tint: #4a1613;
+  --rating-red-tint-subtle: #31100e;
+  --rating-red-text: #ffa59d;
+  --rating-red-rail: #ff6f63;
+
+  --rating-purple-bg: #9974f5;
+  --rating-purple-fg: #12082e;
+  --rating-purple-border: #9974f5;
+  --rating-purple-tint: #251a4d;
+  --rating-purple-tint-subtle: #1a1236;
+  --rating-purple-text: #e0ccff;
+  --rating-purple-rail: #a98bff;
+
+  --rating-unknown-bg: #131b25;
+  --rating-unknown-fg: #d4dde6;
+  --rating-unknown-border: #8795a4;
+  --rating-unknown-rail: #6b7a8a;
+
+  --zone-safe: #1a7f4b;
+  --zone-amber: #f7b928;
+
+  --note: #7d9dc4;
+  --note-foreground: #08121c;
+  --info-border: #4da8ff;
+  --info-icon: #79bcff;
+  --info-bg: #112133;
+  --star: #f7b928;
+
+  --map-land: #17212b;
+  --map-land-alt: #1f2b37;
+  --map-area: #12283a;
+  --map-line: #9fb0c1;
 }
 
 @theme inline {
@@ -32,8 +176,11 @@
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-instrument-bg: var(--instrument-bg);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-accent-soft: var(--accent-soft);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -41,9 +188,58 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-border-soft: var(--border-soft);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-note: var(--note);
+  --color-note-foreground: var(--note-foreground);
+  --color-info-border: var(--info-border);
+  --color-info-icon: var(--info-icon);
+  --color-info-bg: var(--info-bg);
+  --color-star: var(--star);
+
+  --color-rating-green-bg: var(--rating-green-bg);
+  --color-rating-green-fg: var(--rating-green-fg);
+  --color-rating-green-border: var(--rating-green-border);
+  --color-rating-green-tint: var(--rating-green-tint);
+  --color-rating-green-tint-subtle: var(--rating-green-tint-subtle);
+  --color-rating-green-text: var(--rating-green-text);
+  --color-rating-green-rail: var(--rating-green-rail);
+
+  --color-rating-amber-bg: var(--rating-amber-bg);
+  --color-rating-amber-fg: var(--rating-amber-fg);
+  --color-rating-amber-border: var(--rating-amber-border);
+  --color-rating-amber-tint: var(--rating-amber-tint);
+  --color-rating-amber-tint-subtle: var(--rating-amber-tint-subtle);
+  --color-rating-amber-text: var(--rating-amber-text);
+  --color-rating-amber-rail: var(--rating-amber-rail);
+
+  --color-rating-red-bg: var(--rating-red-bg);
+  --color-rating-red-fg: var(--rating-red-fg);
+  --color-rating-red-border: var(--rating-red-border);
+  --color-rating-red-tint: var(--rating-red-tint);
+  --color-rating-red-tint-subtle: var(--rating-red-tint-subtle);
+  --color-rating-red-text: var(--rating-red-text);
+  --color-rating-red-rail: var(--rating-red-rail);
+
+  --color-rating-purple-bg: var(--rating-purple-bg);
+  --color-rating-purple-fg: var(--rating-purple-fg);
+  --color-rating-purple-border: var(--rating-purple-border);
+  --color-rating-purple-tint: var(--rating-purple-tint);
+  --color-rating-purple-tint-subtle: var(--rating-purple-tint-subtle);
+  --color-rating-purple-text: var(--rating-purple-text);
+  --color-rating-purple-rail: var(--rating-purple-rail);
+
+  --color-rating-unknown-bg: var(--rating-unknown-bg);
+  --color-rating-unknown-fg: var(--rating-unknown-fg);
+  --color-rating-unknown-border: var(--rating-unknown-border);
+  --color-rating-unknown-rail: var(--rating-unknown-rail);
+
+  --shadow-card: var(--shadow-card);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);

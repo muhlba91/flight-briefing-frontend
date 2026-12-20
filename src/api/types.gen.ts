@@ -15,6 +15,563 @@ export type Error = {
     message: string;
 };
 
+export type MessageSeverity = 'error' | 'warning';
+
+export type PlausibilityMessage = {
+    severity: MessageSeverity;
+    code: string;
+    field?: string | null;
+    message: string;
+};
+
+export type ValidationError = {
+    message: string;
+    messages: Array<PlausibilityMessage>;
+};
+
+export type AircraftTypeDeleteConflict = {
+    message: string;
+    registrations: Array<string>;
+};
+
+export type DefaultSeedStatus = 'ok' | 'not_yet_effective' | 'expired' | 'missing';
+
+export type TimeDisplay = 'utc' | 'local';
+
+export type Theme = 'system' | 'light' | 'dark';
+
+export type DistanceUnit = 'nm' | 'km';
+
+export type AltitudeUnit = 'ft' | 'm';
+
+export type WindUnit = 'kt' | 'kmh' | 'mps';
+
+export type MassUnit = 'kg' | 'lb';
+
+export type FuelUnit = 'l' | 'usgal';
+
+export type TemperatureUnit = 'degC' | 'degF';
+
+export type Units = {
+    distance: DistanceUnit;
+    altitude: AltitudeUnit;
+    wind: WindUnit;
+    mass: MassUnit;
+    fuel: FuelUnit;
+    temperature: TemperatureUnit;
+};
+
+export type Settings = {
+    display_name?: string | null;
+    units: Units;
+    time_display: TimeDisplay;
+    theme: Theme;
+    etd_default_rule?: string | null;
+    preferred_registration_id?: string | null;
+    etd_before_min_default?: number | null;
+    etd_after_min_default?: number | null;
+};
+
+export type SettingsPatch = {
+    display_name?: string | null;
+    units?: Units;
+    time_display?: TimeDisplay;
+    theme?: Theme;
+    etd_default_rule?: string | null;
+    preferred_registration_id?: string | null;
+    clear_preferred_registration?: boolean;
+    etd_before_min_default?: number | null;
+    clear_etd_before_min_default?: boolean;
+    etd_after_min_default?: number | null;
+    clear_etd_after_min_default?: boolean;
+};
+
+export type MeResponse = {
+    user_id: string;
+    email: string;
+    csrf_token: string;
+    settings: Settings;
+    preferred_registration_id?: string | null;
+    has_unverified_aircraft: boolean;
+    default_seed_edition?: string | null;
+    default_seed_valid_from?: string | null;
+    default_seed_valid_to?: string | null;
+    default_seed_status: DefaultSeedStatus;
+};
+
+export type StationPinRole = 'own' | 'reference' | 'taf';
+
+export type StationPin = {
+    id: string;
+    aerodrome_icao: string;
+    station_icao: string;
+    role: StationPinRole;
+    note?: string | null;
+};
+
+export type StationPinList = {
+    items: Array<StationPin>;
+};
+
+export type AerodromeCategory = 'PRI' | 'SRY' | 'MIL';
+
+export type RunwayStatus = 'open' | 'closed_permanently';
+
+export type RunwayUsage = 'normal' | 'glider_only';
+
+export type HeadingSource = 'published' | 'chart' | 'estimated';
+
+export type DeclaredDistances = {
+    tora?: number | null;
+    toda?: number | null;
+    asda?: number | null;
+    lda?: number | null;
+};
+
+export type Runway = {
+    designator: string;
+    status: RunwayStatus;
+    usage: RunwayUsage;
+    eligible_for_powered: boolean;
+    true_heading?: number | null;
+    heading_source?: HeadingSource;
+    heading_band_deg: number;
+    length_m?: number | null;
+    width_m?: number | null;
+    surface: string;
+    displaced_threshold_m?: number | null;
+    threshold_elevation_ft?: number | null;
+    has_declared_distances: boolean;
+    declared_distances_m?: DeclaredDistances;
+    remarks?: string | null;
+};
+
+export type AerodromeStation = {
+    icao: string;
+    name: string;
+    country: string;
+    role: StationPinRole;
+    lat: number;
+    lon: number;
+    elevation_ft: number;
+    reports: Array<string>;
+    taf_validity_h?: number | null;
+    note?: string | null;
+};
+
+export type ReferenceMetadata = {
+    source: string;
+    edition: string;
+    valid_from?: string | null;
+    valid_to?: string | null;
+    expired: boolean;
+    default_seed_status: DefaultSeedStatus;
+};
+
+export type AerodromeSummary = {
+    icao: string;
+    name: string;
+    country: string;
+    ad_category: AerodromeCategory;
+    lat: number;
+    lon: number;
+    elevation_ft: number;
+    primary_freq_mhz?: string | null;
+    primary_ats_callsign?: string | null;
+    own_metar: boolean;
+    own_taf: boolean;
+};
+
+export type AerodromeList = {
+    items: Array<AerodromeSummary>;
+    reference: ReferenceMetadata;
+};
+
+export type AerodromeDetail = {
+    icao: string;
+    name: string;
+    country: string;
+    ad_category: AerodromeCategory;
+    lat: number;
+    lon: number;
+    elevation_ft: number;
+    mag_var_deg?: number | null;
+    mag_var_year?: number | null;
+    primary_freq_mhz?: string | null;
+    primary_ats_callsign?: string | null;
+    ats_remarks?: string | null;
+    fuel_grades?: Array<string> | null;
+    chart_ref?: string | null;
+    own_metar: boolean;
+    own_taf: boolean;
+    runways: Array<Runway>;
+    stations: Array<AerodromeStation>;
+    reference: ReferenceMetadata;
+};
+
+export type RevisionDiffItem = {
+    path: string;
+    old_value?: unknown;
+    new_value?: unknown;
+};
+
+export type PilotProfileData = {
+    home_base?: string | null;
+    night_vfr_privilege: boolean;
+};
+
+export type PilotProfileUpdate = {
+    base_rev_no: number;
+    home_base?: string | null;
+    night_vfr_privilege: boolean;
+};
+
+export type PilotProfileResponse = {
+    id: string;
+    rev_no: number;
+    data: PilotProfileData;
+    data_hash: string;
+    import_id?: string | null;
+    created_at: string;
+    messages: Array<PlausibilityMessage>;
+};
+
+export type PersonalMinimaThresholds = {
+    ceiling_aal_green_min_ft: number;
+    visibility_green_min_km: number;
+    crosswind_green_max_kt: number;
+    tailwind_green_max_kt: number;
+    surface_wind_green_max_kt: number;
+    gust_spread_green_max_kt: number;
+    temp_dewpoint_spread_green_min_c: number;
+    headwind_enroute_green_max_kt?: number | null;
+    cloud_clearance_margin_ft?: number | null;
+};
+
+export type FuelMargins = {
+    contingency_pct: number;
+    extra_margin_min: number;
+    final_reserve_min: number;
+};
+
+export type PersonalMinimaData = {
+    personal_minima: PersonalMinimaThresholds;
+    fuel_margins: FuelMargins;
+};
+
+export type PersonalMinimaUpdate = {
+    base_rev_no: number;
+    personal_minima: PersonalMinimaThresholds;
+    fuel_margins: FuelMargins;
+};
+
+export type PersonalMinimaRevision = {
+    id: string;
+    rev_no: number;
+    data: PersonalMinimaData;
+    data_hash: string;
+    import_id?: string | null;
+    created_at: string;
+};
+
+export type PersonalMinimaResponse = {
+    current: PersonalMinimaRevision;
+    previous?: PersonalMinimaRevision;
+    diff_from_previous: Array<RevisionDiffItem>;
+    messages: Array<PlausibilityMessage>;
+};
+
+export type RevisionStatus = 'unverified' | 'confirmed';
+
+export type AircraftTypeIdentity = {
+    code?: string | null;
+    name?: string | null;
+    icao_type_designator?: string | null;
+    wtc?: string | null;
+    engine_model?: string | null;
+    propeller_model?: string | null;
+    carburetted?: boolean | null;
+    fiki?: boolean | null;
+    icao_type_note?: string | null;
+    carburetted_note?: string | null;
+    variants_note?: string | null;
+    variant_cruise_verified?: unknown;
+    poh_ref?: unknown;
+};
+
+export type AircraftTypeLimitations = {
+    max_demonstrated_crosswind_kt: number;
+    mtow_kg: number;
+    mtow_native_lb?: number | null;
+    mtow_native_kg?: number | null;
+    max_ramp_kg?: number | null;
+    max_ramp_native_lb?: number | null;
+    max_landing_kg?: number | null;
+    max_baggage_kg?: number | null;
+    max_baggage_native_lb?: number | null;
+    service_ceiling_ft?: number | null;
+    absolute_ceiling_ft?: number | null;
+    max_operating_altitude_ft?: number | null;
+    max_operating_altitude_note?: string | null;
+    v_speeds?: {
+        [key: string]: unknown;
+    } | null;
+};
+
+export type AircraftTypeFuel = {
+    total_l: number;
+    unusable_l: number;
+    usable_l: number;
+    total_native_gal?: number | null;
+    total_per_tank_l?: number | null;
+    unusable_native_gal?: number | null;
+    unusable_per_tank_l?: number | null;
+    usable_native_gal?: number | null;
+    usable_per_tank_l?: number | null;
+    primary_fuel?: string | null;
+    primary_fuel_note?: string | null;
+    alternate_fuel?: unknown;
+    alternate_fuel_note?: string | null;
+    fuel_density_kg_per_l?: number | null;
+    fuel_density_note?: string | null;
+    taxi_fuel_l?: number | null;
+    poh_taxi_fuel_l?: number | null;
+    taxi_fuel_native_lb?: number | null;
+    taxi_fuel_note?: string | null;
+    landing_allowance_l?: number | null;
+    poh_landing_allowance_l?: number | null;
+    landing_allowance_note?: string | null;
+};
+
+export type AircraftTypeCruiseDefault = {
+    tas_kt: number;
+    fuel_flow_l_h: number;
+    profile?: string | null;
+    reference_pressure_alt_ft?: number | null;
+    wheel_fairings_installed?: boolean | null;
+    tas_note?: string | null;
+    fuel_flow_gph?: number | null;
+    rpm?: number | null;
+    mp_in_hg?: number | null;
+};
+
+export type AircraftCruiseProfile = {
+    label?: string | null;
+    power_pct?: unknown;
+    mixture?: string | null;
+    fuel_flow_gph?: number | null;
+    fuel_flow_l_h?: number | null;
+    fuel_flow_skydemon_l_h?: number | null;
+    note?: string | null;
+    points?: Array<{
+        [key: string]: unknown;
+    }>;
+};
+
+export type AircraftTypeCruiseProfiles = {
+    notes?: unknown;
+    wheel_fairings_adjustment_kt?: unknown;
+    non_isa_correction?: unknown;
+    profiles?: {
+        [key: string]: AircraftCruiseProfile;
+    } | null;
+};
+
+export type AircraftTypeData = {
+    verification_caveat?: string | null;
+    identity?: AircraftTypeIdentity;
+    limitations: AircraftTypeLimitations;
+    fuel: AircraftTypeFuel;
+    cruise_default: AircraftTypeCruiseDefault;
+    cruise_profiles?: AircraftTypeCruiseProfiles;
+    sources?: {
+        [key: string]: unknown;
+    } | null;
+};
+
+export type AircraftTypeRevision = {
+    id: string;
+    rev_no: number;
+    code?: string;
+    name?: string;
+    data: AircraftTypeData;
+    data_hash: string;
+    import_id?: string | null;
+    status: RevisionStatus;
+    confirmed_at?: string | null;
+    created_at: string;
+};
+
+export type AircraftTypeUpsert = {
+    code: string;
+    name: string;
+    data: AircraftTypeData;
+};
+
+export type AircraftTypeUpdate = {
+    base_rev_no: number;
+    code: string;
+    name: string;
+    data: AircraftTypeData;
+};
+
+export type AircraftTypeDetail = {
+    id: string;
+    code: string;
+    name: string;
+    current_revision: AircraftTypeRevision;
+    previous_revision?: AircraftTypeRevision;
+    last_confirmed_revision?: AircraftTypeRevision;
+    diff_from_previous: Array<RevisionDiffItem>;
+    diff_from_last_confirmed: Array<RevisionDiffItem>;
+    messages: Array<PlausibilityMessage>;
+};
+
+export type AircraftTypeList = {
+    items: Array<AircraftTypeDetail>;
+};
+
+export type AircraftResolutionSource = 'preferred' | 'last_used' | 'none';
+
+export type RegistrationWeightAndBalance = {
+    empty_mass_kg: number;
+    empty_arm_m: number;
+    empty_mass_lb?: number | null;
+    empty_arm_in?: number | null;
+    empty_arm_computed_m?: number | null;
+    empty_arm_computed_in?: number | null;
+    empty_moment_kg_m?: number | null;
+    empty_moment_in_lb?: number | null;
+    weighing_date?: string | null;
+    weighing_report_in_inputs?: boolean | null;
+    weighing_doc?: unknown;
+    wb_excel_crosscheck?: unknown;
+    skydemon_crosscheck?: unknown;
+};
+
+export type RegistrationData = {
+    verification_caveat?: string | null;
+    variant?: string | null;
+    serial_number?: string | null;
+    operator?: string | null;
+    fuel_flow_factor_pct?: number | null;
+    type_poh_applicability_note?: string | null;
+    weight_and_balance: RegistrationWeightAndBalance;
+    fpl_fields?: {
+        [key: string]: unknown;
+    } | null;
+    installed_avionics_notes?: Array<string> | null;
+    sources?: {
+        [key: string]: unknown;
+    } | null;
+};
+
+export type RegistrationRevision = {
+    id: string;
+    rev_no: number;
+    registration?: string;
+    type_id?: string;
+    type_code?: string;
+    active?: boolean;
+    data: RegistrationData;
+    data_hash: string;
+    import_id?: string | null;
+    status: RevisionStatus;
+    confirmed_at?: string | null;
+    created_at: string;
+};
+
+export type RegistrationUpsert = {
+    registration: string;
+    type_id: string;
+    active: boolean;
+    data: RegistrationData;
+};
+
+export type RegistrationUpdate = {
+    base_rev_no: number;
+    registration: string;
+    type_id: string;
+    active: boolean;
+    data: RegistrationData;
+};
+
+export type RegistrationDetail = {
+    id: string;
+    registration: string;
+    type_id: string;
+    type_code: string;
+    type_name: string;
+    active: boolean;
+    is_preferred: boolean;
+    current_revision: RegistrationRevision;
+    previous_revision?: RegistrationRevision;
+    last_confirmed_revision?: RegistrationRevision;
+    diff_from_previous: Array<RevisionDiffItem>;
+    diff_from_last_confirmed: Array<RevisionDiffItem>;
+    messages: Array<PlausibilityMessage>;
+};
+
+export type RegistrationList = {
+    items: Array<RegistrationDetail>;
+    preferred_registration_id?: string | null;
+    resolved_registration_id?: string | null;
+    resolution_source: AircraftResolutionSource;
+    preferred_inactive: boolean;
+};
+
+export type ImportKind = 'pilot' | 'minima' | 'aircraft_type' | 'registration';
+
+export type ImportResult = 'ok' | 'rejected';
+
+export type ImportRequest = {
+    kind: ImportKind;
+    /**
+     * UTF-8 YAML or JSON document to import
+     */
+    document: string;
+};
+
+export type ImportRevisionSummary = {
+    id: string;
+    entity_id?: string | null;
+    rev_no: number;
+    data_hash: string;
+    status?: RevisionStatus;
+    confirmed_at?: string | null;
+};
+
+export type ImportResponse = {
+    import_id: string;
+    kind: ImportKind;
+    result: ImportResult;
+    file_sha256: string;
+    messages: Array<PlausibilityMessage>;
+    revision?: ImportRevisionSummary;
+    diff_from_previous: Array<RevisionDiffItem>;
+};
+
+export type SourceMode = 'auto' | 'manual';
+
+export type SourceHealthStatus = 'missing' | 'running' | 'ok' | 'stale' | 'failed';
+
+export type SourceStatus = {
+    source: string;
+    enabled: boolean;
+    mode: SourceMode;
+    status: SourceHealthStatus;
+    edition?: string | null;
+    valid_from?: string | null;
+    valid_to?: string | null;
+    expired: boolean;
+    hash?: string | null;
+    last_ok_at?: string | null;
+};
+
+export type SystemStatusResponse = {
+    seed: SourceStatus;
+};
+
 export type GetHealthData = {
     body?: never;
     path?: never;
@@ -39,3 +596,938 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type AuthLoginData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Optional relative path to redirect to after login
+         */
+        next?: string;
+    };
+    url: '/api/auth/login';
+};
+
+export type AuthLoginErrors = {
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type AuthLoginError = AuthLoginErrors[keyof AuthLoginErrors];
+
+export type AuthLoginResponses = {
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type AuthLoginResponse = AuthLoginResponses[keyof AuthLoginResponses];
+
+export type AuthCallbackData = {
+    body?: never;
+    path?: never;
+    query?: {
+        code?: string;
+        state?: string;
+        error?: string;
+        error_description?: string;
+    };
+    url: '/api/auth/callback';
+};
+
+export type AuthCallbackErrors = {
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type AuthCallbackError = AuthCallbackErrors[keyof AuthCallbackErrors];
+
+export type AuthCallbackResponses = {
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type AuthCallbackResponse = AuthCallbackResponses[keyof AuthCallbackResponses];
+
+export type AuthLogoutData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/logout';
+};
+
+export type AuthLogoutErrors = {
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type AuthLogoutError = AuthLogoutErrors[keyof AuthLogoutErrors];
+
+export type AuthLogoutResponses = {
+    /**
+     * session revoked
+     */
+    204: void;
+};
+
+export type AuthLogoutResponse = AuthLogoutResponses[keyof AuthLogoutResponses];
+
+export type GetMeData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/me';
+};
+
+export type GetMeErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetMeError = GetMeErrors[keyof GetMeErrors];
+
+export type GetMeResponses = {
+    /**
+     * authenticated user summary
+     */
+    200: MeResponse;
+};
+
+export type GetMeResponse = GetMeResponses[keyof GetMeResponses];
+
+export type GetSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/settings';
+};
+
+export type GetSettingsErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetSettingsError = GetSettingsErrors[keyof GetSettingsErrors];
+
+export type GetSettingsResponses = {
+    /**
+     * user settings
+     */
+    200: Settings;
+};
+
+export type GetSettingsResponse = GetSettingsResponses[keyof GetSettingsResponses];
+
+export type PatchSettingsData = {
+    body: SettingsPatch;
+    path?: never;
+    query?: never;
+    url: '/api/settings';
+};
+
+export type PatchSettingsErrors = {
+    /**
+     * the request failed
+     */
+    400: Error;
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type PatchSettingsError = PatchSettingsErrors[keyof PatchSettingsErrors];
+
+export type PatchSettingsResponses = {
+    /**
+     * updated user settings
+     */
+    200: Settings;
+};
+
+export type PatchSettingsResponse = PatchSettingsResponses[keyof PatchSettingsResponses];
+
+export type ListStationPinsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Optional 4-character ICAO filter
+         */
+        aerodrome_icao?: string;
+    };
+    url: '/api/station-pins';
+};
+
+export type ListStationPinsErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type ListStationPinsError = ListStationPinsErrors[keyof ListStationPinsErrors];
+
+export type ListStationPinsResponses = {
+    /**
+     * user station pins
+     */
+    200: StationPinList;
+};
+
+export type ListStationPinsResponse = ListStationPinsResponses[keyof ListStationPinsResponses];
+
+export type ListAerodromesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Optional ICAO or name search substring
+         */
+        q?: string;
+    };
+    url: '/api/aerodromes';
+};
+
+export type ListAerodromesErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type ListAerodromesError = ListAerodromesErrors[keyof ListAerodromesErrors];
+
+export type ListAerodromesResponses = {
+    /**
+     * matching aerodromes
+     */
+    200: AerodromeList;
+};
+
+export type ListAerodromesResponse = ListAerodromesResponses[keyof ListAerodromesResponses];
+
+export type GetAerodromeData = {
+    body?: never;
+    path: {
+        icao: string;
+    };
+    query?: never;
+    url: '/api/aerodromes/{icao}';
+};
+
+export type GetAerodromeErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetAerodromeError = GetAerodromeErrors[keyof GetAerodromeErrors];
+
+export type GetAerodromeResponses = {
+    /**
+     * aerodrome details
+     */
+    200: AerodromeDetail;
+};
+
+export type GetAerodromeResponse = GetAerodromeResponses[keyof GetAerodromeResponses];
+
+export type GetPilotProfileData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/profiles/pilot';
+};
+
+export type GetPilotProfileErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetPilotProfileError = GetPilotProfileErrors[keyof GetPilotProfileErrors];
+
+export type GetPilotProfileResponses = {
+    /**
+     * active pilot profile revision
+     */
+    200: PilotProfileResponse;
+};
+
+export type GetPilotProfileResponse = GetPilotProfileResponses[keyof GetPilotProfileResponses];
+
+export type PutPilotProfileData = {
+    body: PilotProfileUpdate;
+    path?: never;
+    query?: never;
+    url: '/api/profiles/pilot';
+};
+
+export type PutPilotProfileErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type PutPilotProfileError = PutPilotProfileErrors[keyof PutPilotProfileErrors];
+
+export type PutPilotProfileResponses = {
+    /**
+     * created pilot profile revision
+     */
+    200: PilotProfileResponse;
+};
+
+export type PutPilotProfileResponse = PutPilotProfileResponses[keyof PutPilotProfileResponses];
+
+export type GetPersonalMinimaData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/profiles/minima';
+};
+
+export type GetPersonalMinimaErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetPersonalMinimaError = GetPersonalMinimaErrors[keyof GetPersonalMinimaErrors];
+
+export type GetPersonalMinimaResponses = {
+    /**
+     * active and previous personal minima revisions
+     */
+    200: PersonalMinimaResponse;
+};
+
+export type GetPersonalMinimaResponse = GetPersonalMinimaResponses[keyof GetPersonalMinimaResponses];
+
+export type PutPersonalMinimaData = {
+    body: PersonalMinimaUpdate;
+    path?: never;
+    query?: never;
+    url: '/api/profiles/minima';
+};
+
+export type PutPersonalMinimaErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type PutPersonalMinimaError = PutPersonalMinimaErrors[keyof PutPersonalMinimaErrors];
+
+export type PutPersonalMinimaResponses = {
+    /**
+     * created personal minima revision with diff against prior revision
+     */
+    200: PersonalMinimaResponse;
+};
+
+export type PutPersonalMinimaResponse = PutPersonalMinimaResponses[keyof PutPersonalMinimaResponses];
+
+export type ListAircraftTypesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/aircraft/types';
+};
+
+export type ListAircraftTypesErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type ListAircraftTypesError = ListAircraftTypesErrors[keyof ListAircraftTypesErrors];
+
+export type ListAircraftTypesResponses = {
+    /**
+     * aircraft type list
+     */
+    200: AircraftTypeList;
+};
+
+export type ListAircraftTypesResponse = ListAircraftTypesResponses[keyof ListAircraftTypesResponses];
+
+export type CreateAircraftTypeData = {
+    body: AircraftTypeUpsert;
+    path?: never;
+    query?: never;
+    url: '/api/aircraft/types';
+};
+
+export type CreateAircraftTypeErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type CreateAircraftTypeError = CreateAircraftTypeErrors[keyof CreateAircraftTypeErrors];
+
+export type CreateAircraftTypeResponses = {
+    /**
+     * created aircraft type
+     */
+    201: AircraftTypeDetail;
+};
+
+export type CreateAircraftTypeResponse = CreateAircraftTypeResponses[keyof CreateAircraftTypeResponses];
+
+export type DeleteAircraftTypeData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/aircraft/types/{id}';
+};
+
+export type DeleteAircraftTypeErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * aircraft type still has undeleted registrations
+     */
+    409: AircraftTypeDeleteConflict;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type DeleteAircraftTypeError = DeleteAircraftTypeErrors[keyof DeleteAircraftTypeErrors];
+
+export type DeleteAircraftTypeResponses = {
+    /**
+     * aircraft type deleted or soft-deleted
+     */
+    204: void;
+};
+
+export type DeleteAircraftTypeResponse = DeleteAircraftTypeResponses[keyof DeleteAircraftTypeResponses];
+
+export type GetAircraftTypeData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/aircraft/types/{id}';
+};
+
+export type GetAircraftTypeErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetAircraftTypeError = GetAircraftTypeErrors[keyof GetAircraftTypeErrors];
+
+export type GetAircraftTypeResponses = {
+    /**
+     * aircraft type details
+     */
+    200: AircraftTypeDetail;
+};
+
+export type GetAircraftTypeResponse = GetAircraftTypeResponses[keyof GetAircraftTypeResponses];
+
+export type UpdateAircraftTypeData = {
+    body: AircraftTypeUpdate;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/aircraft/types/{id}';
+};
+
+export type UpdateAircraftTypeErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type UpdateAircraftTypeError = UpdateAircraftTypeErrors[keyof UpdateAircraftTypeErrors];
+
+export type UpdateAircraftTypeResponses = {
+    /**
+     * updated aircraft type with new unverified revision
+     */
+    200: AircraftTypeDetail;
+};
+
+export type UpdateAircraftTypeResponse = UpdateAircraftTypeResponses[keyof UpdateAircraftTypeResponses];
+
+export type ConfirmAircraftTypeRevisionData = {
+    body?: never;
+    path: {
+        id: string;
+        rev: number;
+    };
+    query?: never;
+    url: '/api/aircraft/types/{id}/revisions/{rev}/confirm';
+};
+
+export type ConfirmAircraftTypeRevisionErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type ConfirmAircraftTypeRevisionError = ConfirmAircraftTypeRevisionErrors[keyof ConfirmAircraftTypeRevisionErrors];
+
+export type ConfirmAircraftTypeRevisionResponses = {
+    /**
+     * confirmed aircraft type
+     */
+    200: AircraftTypeDetail;
+};
+
+export type ConfirmAircraftTypeRevisionResponse = ConfirmAircraftTypeRevisionResponses[keyof ConfirmAircraftTypeRevisionResponses];
+
+export type ListRegistrationsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/aircraft/registrations';
+};
+
+export type ListRegistrationsErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type ListRegistrationsError = ListRegistrationsErrors[keyof ListRegistrationsErrors];
+
+export type ListRegistrationsResponses = {
+    /**
+     * aircraft registration list and preferred resolution
+     */
+    200: RegistrationList;
+};
+
+export type ListRegistrationsResponse = ListRegistrationsResponses[keyof ListRegistrationsResponses];
+
+export type CreateRegistrationData = {
+    body: RegistrationUpsert;
+    path?: never;
+    query?: never;
+    url: '/api/aircraft/registrations';
+};
+
+export type CreateRegistrationErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type CreateRegistrationError = CreateRegistrationErrors[keyof CreateRegistrationErrors];
+
+export type CreateRegistrationResponses = {
+    /**
+     * created aircraft registration
+     */
+    201: RegistrationDetail;
+};
+
+export type CreateRegistrationResponse = CreateRegistrationResponses[keyof CreateRegistrationResponses];
+
+export type DeleteRegistrationData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/aircraft/registrations/{id}';
+};
+
+export type DeleteRegistrationErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type DeleteRegistrationError = DeleteRegistrationErrors[keyof DeleteRegistrationErrors];
+
+export type DeleteRegistrationResponses = {
+    /**
+     * registration deleted or soft-deleted
+     */
+    204: void;
+};
+
+export type DeleteRegistrationResponse = DeleteRegistrationResponses[keyof DeleteRegistrationResponses];
+
+export type GetRegistrationData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/aircraft/registrations/{id}';
+};
+
+export type GetRegistrationErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetRegistrationError = GetRegistrationErrors[keyof GetRegistrationErrors];
+
+export type GetRegistrationResponses = {
+    /**
+     * aircraft registration details
+     */
+    200: RegistrationDetail;
+};
+
+export type GetRegistrationResponse = GetRegistrationResponses[keyof GetRegistrationResponses];
+
+export type UpdateRegistrationData = {
+    body: RegistrationUpdate;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/aircraft/registrations/{id}';
+};
+
+export type UpdateRegistrationErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type UpdateRegistrationError = UpdateRegistrationErrors[keyof UpdateRegistrationErrors];
+
+export type UpdateRegistrationResponses = {
+    /**
+     * updated aircraft registration
+     */
+    200: RegistrationDetail;
+};
+
+export type UpdateRegistrationResponse = UpdateRegistrationResponses[keyof UpdateRegistrationResponses];
+
+export type ConfirmRegistrationRevisionData = {
+    body?: never;
+    path: {
+        id: string;
+        rev: number;
+    };
+    query?: never;
+    url: '/api/aircraft/registrations/{id}/revisions/{rev}/confirm';
+};
+
+export type ConfirmRegistrationRevisionErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type ConfirmRegistrationRevisionError = ConfirmRegistrationRevisionErrors[keyof ConfirmRegistrationRevisionErrors];
+
+export type ConfirmRegistrationRevisionResponses = {
+    /**
+     * confirmed aircraft registration
+     */
+    200: RegistrationDetail;
+};
+
+export type ConfirmRegistrationRevisionResponse = ConfirmRegistrationRevisionResponses[keyof ConfirmRegistrationRevisionResponses];
+
+export type CreateImportData = {
+    body: ImportRequest;
+    path?: never;
+    query?: never;
+    url: '/api/imports';
+};
+
+export type CreateImportErrors = {
+    /**
+     * the request failed
+     */
+    400: Error;
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * import rejected due to validation or plausibility errors
+     */
+    422: ImportResponse;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type CreateImportError = CreateImportErrors[keyof CreateImportErrors];
+
+export type CreateImportResponses = {
+    /**
+     * import succeeded and created a new revision
+     */
+    200: ImportResponse;
+};
+
+export type CreateImportResponse = CreateImportResponses[keyof CreateImportResponses];
+
+export type GetSystemStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system/status';
+};
+
+export type GetSystemStatusErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetSystemStatusError = GetSystemStatusErrors[keyof GetSystemStatusErrors];
+
+export type GetSystemStatusResponses = {
+    /**
+     * system reference data status
+     */
+    200: SystemStatusResponse;
+};
+
+export type GetSystemStatusResponse = GetSystemStatusResponses[keyof GetSystemStatusResponses];
