@@ -1,0 +1,60 @@
+import { cn } from "cn";
+import { AlertCircle, ChevronRight } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+
+export const UNVERIFIED_AIRCRAFT_MESSAGE =
+  "Aircraft profile unverified: verify against POH/weighing report";
+
+export interface UnverifiedBannerProps {
+  registration?: string;
+  onReview?: () => void;
+  reviewLabel?: string;
+  className?: string;
+}
+
+export function UnverifiedBanner({
+  registration,
+  onReview,
+  reviewLabel = "Review",
+  className,
+}: UnverifiedBannerProps) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        "flex flex-wrap items-center gap-2.5 rounded-xl border border-dashed border-muted-foreground bg-card px-3 py-2 text-sm text-card-foreground",
+        className,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-note text-note-foreground"
+      >
+        <AlertCircle className="size-3.5" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+        {registration ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-mono text-xs font-semibold text-foreground">{registration}</span>
+            <span className="rounded-full border border-dashed border-muted-foreground px-1.5 py-0 text-[11px] font-semibold text-foreground">
+              unverified
+            </span>
+          </span>
+        ) : null}
+        <span className="font-semibold text-foreground">{UNVERIFIED_AIRCRAFT_MESSAGE}</span>
+      </div>
+      {onReview ? (
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={onReview}
+          className="ml-auto min-h-11 shrink-0 gap-1 px-3 text-sm font-semibold text-primary hover:bg-accent hover:text-accent-foreground"
+        >
+          <span>{reviewLabel}</span>
+          <ChevronRight className="size-4" aria-hidden="true" />
+        </Button>
+      ) : null}
+    </div>
+  );
+}

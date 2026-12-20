@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { GetHealthData, GetHealthErrors, GetHealthResponses } from './types.gen';
+import type { AuthCallbackData, AuthCallbackErrors, AuthCallbackResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutErrors, AuthLogoutResponses, ConfirmAircraftTypeRevisionData, ConfirmAircraftTypeRevisionErrors, ConfirmAircraftTypeRevisionResponses, ConfirmRegistrationRevisionData, ConfirmRegistrationRevisionErrors, ConfirmRegistrationRevisionResponses, CreateAircraftTypeData, CreateAircraftTypeErrors, CreateAircraftTypeResponses, CreateImportData, CreateImportErrors, CreateImportResponses, CreateRegistrationData, CreateRegistrationErrors, CreateRegistrationResponses, DeleteAircraftTypeData, DeleteAircraftTypeErrors, DeleteAircraftTypeResponses, DeleteRegistrationData, DeleteRegistrationErrors, DeleteRegistrationResponses, GetAerodromeData, GetAerodromeErrors, GetAerodromeResponses, GetAircraftTypeData, GetAircraftTypeErrors, GetAircraftTypeResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetMeData, GetMeErrors, GetMeResponses, GetPersonalMinimaData, GetPersonalMinimaErrors, GetPersonalMinimaResponses, GetPilotProfileData, GetPilotProfileErrors, GetPilotProfileResponses, GetRegistrationData, GetRegistrationErrors, GetRegistrationResponses, GetSettingsData, GetSettingsErrors, GetSettingsResponses, GetSystemStatusData, GetSystemStatusErrors, GetSystemStatusResponses, ListAerodromesData, ListAerodromesErrors, ListAerodromesResponses, ListAircraftTypesData, ListAircraftTypesErrors, ListAircraftTypesResponses, ListRegistrationsData, ListRegistrationsErrors, ListRegistrationsResponses, ListStationPinsData, ListStationPinsErrors, ListStationPinsResponses, PatchSettingsData, PatchSettingsErrors, PatchSettingsResponses, PutPersonalMinimaData, PutPersonalMinimaErrors, PutPersonalMinimaResponses, PutPilotProfileData, PutPilotProfileErrors, PutPilotProfileResponses, UpdateAircraftTypeData, UpdateAircraftTypeErrors, UpdateAircraftTypeResponses, UpdateRegistrationData, UpdateRegistrationErrors, UpdateRegistrationResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -22,3 +22,194 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * Report that the API answers
  */
 export const getHealth = <ThrowOnError extends boolean = false>(options?: Options<GetHealthData, ThrowOnError>): RequestResult<GetHealthResponses, GetHealthErrors, ThrowOnError> => (options?.client ?? client).get<GetHealthResponses, GetHealthErrors, ThrowOnError>({ url: '/api/health', ...options });
+
+/**
+ * Start the OIDC authorization code login flow
+ */
+export const authLogin = <ThrowOnError extends boolean = false>(options?: Options<AuthLoginData, ThrowOnError>): RequestResult<AuthLoginResponses, AuthLoginErrors, ThrowOnError> => (options?.client ?? client).get<AuthLoginResponses, AuthLoginErrors, ThrowOnError>({ url: '/api/auth/login', ...options });
+
+/**
+ * Complete the OIDC authorization code callback
+ */
+export const authCallback = <ThrowOnError extends boolean = false>(options?: Options<AuthCallbackData, ThrowOnError>): RequestResult<AuthCallbackResponses, AuthCallbackErrors, ThrowOnError> => (options?.client ?? client).get<AuthCallbackResponses, AuthCallbackErrors, ThrowOnError>({ url: '/api/auth/callback', ...options });
+
+/**
+ * Revoke the active session and clear the session cookie
+ */
+export const authLogout = <ThrowOnError extends boolean = false>(options?: Options<AuthLogoutData, ThrowOnError>): RequestResult<AuthLogoutResponses, AuthLogoutErrors, ThrowOnError> => (options?.client ?? client).post<AuthLogoutResponses, AuthLogoutErrors, ThrowOnError>({ url: '/api/auth/logout', ...options });
+
+/**
+ * Return the authenticated user session summary
+ */
+export const getMe = <ThrowOnError extends boolean = false>(options?: Options<GetMeData, ThrowOnError>): RequestResult<GetMeResponses, GetMeErrors, ThrowOnError> => (options?.client ?? client).get<GetMeResponses, GetMeErrors, ThrowOnError>({ url: '/api/me', ...options });
+
+/**
+ * Return the user's application settings
+ */
+export const getSettings = <ThrowOnError extends boolean = false>(options?: Options<GetSettingsData, ThrowOnError>): RequestResult<GetSettingsResponses, GetSettingsErrors, ThrowOnError> => (options?.client ?? client).get<GetSettingsResponses, GetSettingsErrors, ThrowOnError>({ url: '/api/settings', ...options });
+
+/**
+ * Update the user's application settings
+ */
+export const patchSettings = <ThrowOnError extends boolean = false>(options: Options<PatchSettingsData, ThrowOnError>): RequestResult<PatchSettingsResponses, PatchSettingsErrors, ThrowOnError> => (options.client ?? client).patch<PatchSettingsResponses, PatchSettingsErrors, ThrowOnError>({
+    url: '/api/settings',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List the user's weather station pins
+ */
+export const listStationPins = <ThrowOnError extends boolean = false>(options?: Options<ListStationPinsData, ThrowOnError>): RequestResult<ListStationPinsResponses, ListStationPinsErrors, ThrowOnError> => (options?.client ?? client).get<ListStationPinsResponses, ListStationPinsErrors, ThrowOnError>({ url: '/api/station-pins', ...options });
+
+/**
+ * List aerodromes from the active reference seed
+ */
+export const listAerodromes = <ThrowOnError extends boolean = false>(options?: Options<ListAerodromesData, ThrowOnError>): RequestResult<ListAerodromesResponses, ListAerodromesErrors, ThrowOnError> => (options?.client ?? client).get<ListAerodromesResponses, ListAerodromesErrors, ThrowOnError>({ url: '/api/aerodromes', ...options });
+
+/**
+ * Return a single aerodrome with runways, pinned stations and seed metadata
+ */
+export const getAerodrome = <ThrowOnError extends boolean = false>(options: Options<GetAerodromeData, ThrowOnError>): RequestResult<GetAerodromeResponses, GetAerodromeErrors, ThrowOnError> => (options.client ?? client).get<GetAerodromeResponses, GetAerodromeErrors, ThrowOnError>({ url: '/api/aerodromes/{icao}', ...options });
+
+/**
+ * Return the active pilot profile revision
+ */
+export const getPilotProfile = <ThrowOnError extends boolean = false>(options?: Options<GetPilotProfileData, ThrowOnError>): RequestResult<GetPilotProfileResponses, GetPilotProfileErrors, ThrowOnError> => (options?.client ?? client).get<GetPilotProfileResponses, GetPilotProfileErrors, ThrowOnError>({ url: '/api/profiles/pilot', ...options });
+
+/**
+ * Create a new pilot profile revision
+ */
+export const putPilotProfile = <ThrowOnError extends boolean = false>(options: Options<PutPilotProfileData, ThrowOnError>): RequestResult<PutPilotProfileResponses, PutPilotProfileErrors, ThrowOnError> => (options.client ?? client).put<PutPilotProfileResponses, PutPilotProfileErrors, ThrowOnError>({
+    url: '/api/profiles/pilot',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Return the active personal minima revision and previous revision for diffing
+ */
+export const getPersonalMinima = <ThrowOnError extends boolean = false>(options?: Options<GetPersonalMinimaData, ThrowOnError>): RequestResult<GetPersonalMinimaResponses, GetPersonalMinimaErrors, ThrowOnError> => (options?.client ?? client).get<GetPersonalMinimaResponses, GetPersonalMinimaErrors, ThrowOnError>({ url: '/api/profiles/minima', ...options });
+
+/**
+ * Create a new personal minima revision
+ */
+export const putPersonalMinima = <ThrowOnError extends boolean = false>(options: Options<PutPersonalMinimaData, ThrowOnError>): RequestResult<PutPersonalMinimaResponses, PutPersonalMinimaErrors, ThrowOnError> => (options.client ?? client).put<PutPersonalMinimaResponses, PutPersonalMinimaErrors, ThrowOnError>({
+    url: '/api/profiles/minima',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List the user's aircraft types with active revisions
+ */
+export const listAircraftTypes = <ThrowOnError extends boolean = false>(options?: Options<ListAircraftTypesData, ThrowOnError>): RequestResult<ListAircraftTypesResponses, ListAircraftTypesErrors, ThrowOnError> => (options?.client ?? client).get<ListAircraftTypesResponses, ListAircraftTypesErrors, ThrowOnError>({ url: '/api/aircraft/types', ...options });
+
+/**
+ * Create a new aircraft type with an initial unverified revision
+ */
+export const createAircraftType = <ThrowOnError extends boolean = false>(options: Options<CreateAircraftTypeData, ThrowOnError>): RequestResult<CreateAircraftTypeResponses, CreateAircraftTypeErrors, ThrowOnError> => (options.client ?? client).post<CreateAircraftTypeResponses, CreateAircraftTypeErrors, ThrowOnError>({
+    url: '/api/aircraft/types',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete or soft-delete an aircraft type that has no undeleted registrations
+ */
+export const deleteAircraftType = <ThrowOnError extends boolean = false>(options: Options<DeleteAircraftTypeData, ThrowOnError>): RequestResult<DeleteAircraftTypeResponses, DeleteAircraftTypeErrors, ThrowOnError> => (options.client ?? client).delete<DeleteAircraftTypeResponses, DeleteAircraftTypeErrors, ThrowOnError>({ url: '/api/aircraft/types/{id}', ...options });
+
+/**
+ * Return a single aircraft type with active and previous revisions
+ */
+export const getAircraftType = <ThrowOnError extends boolean = false>(options: Options<GetAircraftTypeData, ThrowOnError>): RequestResult<GetAircraftTypeResponses, GetAircraftTypeErrors, ThrowOnError> => (options.client ?? client).get<GetAircraftTypeResponses, GetAircraftTypeErrors, ThrowOnError>({ url: '/api/aircraft/types/{id}', ...options });
+
+/**
+ * Update an aircraft type by appending a new unverified revision
+ */
+export const updateAircraftType = <ThrowOnError extends boolean = false>(options: Options<UpdateAircraftTypeData, ThrowOnError>): RequestResult<UpdateAircraftTypeResponses, UpdateAircraftTypeErrors, ThrowOnError> => (options.client ?? client).put<UpdateAircraftTypeResponses, UpdateAircraftTypeErrors, ThrowOnError>({
+    url: '/api/aircraft/types/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Confirm the named latest unverified revision of an aircraft type against the POH
+ */
+export const confirmAircraftTypeRevision = <ThrowOnError extends boolean = false>(options: Options<ConfirmAircraftTypeRevisionData, ThrowOnError>): RequestResult<ConfirmAircraftTypeRevisionResponses, ConfirmAircraftTypeRevisionErrors, ThrowOnError> => (options.client ?? client).post<ConfirmAircraftTypeRevisionResponses, ConfirmAircraftTypeRevisionErrors, ThrowOnError>({ url: '/api/aircraft/types/{id}/revisions/{rev}/confirm', ...options });
+
+/**
+ * List the user's aircraft registrations and preferred aircraft resolution
+ */
+export const listRegistrations = <ThrowOnError extends boolean = false>(options?: Options<ListRegistrationsData, ThrowOnError>): RequestResult<ListRegistrationsResponses, ListRegistrationsErrors, ThrowOnError> => (options?.client ?? client).get<ListRegistrationsResponses, ListRegistrationsErrors, ThrowOnError>({ url: '/api/aircraft/registrations', ...options });
+
+/**
+ * Create a new aircraft registration with an initial unverified revision
+ */
+export const createRegistration = <ThrowOnError extends boolean = false>(options: Options<CreateRegistrationData, ThrowOnError>): RequestResult<CreateRegistrationResponses, CreateRegistrationErrors, ThrowOnError> => (options.client ?? client).post<CreateRegistrationResponses, CreateRegistrationErrors, ThrowOnError>({
+    url: '/api/aircraft/registrations',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete or soft-delete an aircraft registration
+ */
+export const deleteRegistration = <ThrowOnError extends boolean = false>(options: Options<DeleteRegistrationData, ThrowOnError>): RequestResult<DeleteRegistrationResponses, DeleteRegistrationErrors, ThrowOnError> => (options.client ?? client).delete<DeleteRegistrationResponses, DeleteRegistrationErrors, ThrowOnError>({ url: '/api/aircraft/registrations/{id}', ...options });
+
+/**
+ * Return a single aircraft registration with active and previous revisions
+ */
+export const getRegistration = <ThrowOnError extends boolean = false>(options: Options<GetRegistrationData, ThrowOnError>): RequestResult<GetRegistrationResponses, GetRegistrationErrors, ThrowOnError> => (options.client ?? client).get<GetRegistrationResponses, GetRegistrationErrors, ThrowOnError>({ url: '/api/aircraft/registrations/{id}', ...options });
+
+/**
+ * Update an aircraft registration by appending a new unverified revision
+ */
+export const updateRegistration = <ThrowOnError extends boolean = false>(options: Options<UpdateRegistrationData, ThrowOnError>): RequestResult<UpdateRegistrationResponses, UpdateRegistrationErrors, ThrowOnError> => (options.client ?? client).put<UpdateRegistrationResponses, UpdateRegistrationErrors, ThrowOnError>({
+    url: '/api/aircraft/registrations/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Confirm the named latest unverified revision of an aircraft registration
+ */
+export const confirmRegistrationRevision = <ThrowOnError extends boolean = false>(options: Options<ConfirmRegistrationRevisionData, ThrowOnError>): RequestResult<ConfirmRegistrationRevisionResponses, ConfirmRegistrationRevisionErrors, ThrowOnError> => (options.client ?? client).post<ConfirmRegistrationRevisionResponses, ConfirmRegistrationRevisionErrors, ThrowOnError>({ url: '/api/aircraft/registrations/{id}/revisions/{rev}/confirm', ...options });
+
+/**
+ * Validate and import a YAML or JSON profile document
+ */
+export const createImport = <ThrowOnError extends boolean = false>(options: Options<CreateImportData, ThrowOnError>): RequestResult<CreateImportResponses, CreateImportErrors, ThrowOnError> => (options.client ?? client).post<CreateImportResponses, CreateImportErrors, ThrowOnError>({
+    url: '/api/imports',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Return reference seed manifest and edition status
+ */
+export const getSystemStatus = <ThrowOnError extends boolean = false>(options?: Options<GetSystemStatusData, ThrowOnError>): RequestResult<GetSystemStatusResponses, GetSystemStatusErrors, ThrowOnError> => (options?.client ?? client).get<GetSystemStatusResponses, GetSystemStatusErrors, ThrowOnError>({ url: '/api/system/status', ...options });

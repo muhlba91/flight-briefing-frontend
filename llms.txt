@@ -1,6 +1,6 @@
 # Flight Briefing Frontend
 
-> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; application skeleton without briefing features.
+> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft and reference aerodrome views are implemented, with briefing evaluation planned.
 
 ## Start Here
 

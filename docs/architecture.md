@@ -1,6 +1,6 @@
 # Architecture
 
-The app is a skeleton: it proves the stack under a strict Content Security Policy and holds no briefing yet. It is a single-page app that is installable and keeps working offline.
+The frontend is an installable React and TypeScript single-page app under a strict Content Security Policy. It provides OIDC session handling, Settings, Aircraft & Profiles management, and reference aerodrome browsing while briefing calculations stay in the backend.
 
 ## Overview
 
@@ -15,7 +15,7 @@ flowchart LR
   gateway[Gateway]
   backend[Backend]
   app -->|loads and API calls| worker
-  app -->|plans| store
+  app -->|local cache| store
   worker -->|app files and /api| server
   server -->|/api, Vite only| backend
   worker -.->|/api| gateway
@@ -30,12 +30,30 @@ Solid lines exist, dashed lines are planned. The app files come from the [Vite](
 ## Stack
 
 - [React](https://react.dev) 19 and [TypeScript](https://www.typescriptlang.org) 6.0, built with Vite; TypeScript 7 is held back because tooling built on its API does not support it yet
-- [TanStack Router](https://tanstack.com/router) with routes defined in code (`src/router.tsx`); the map and form pages load on demand
+- [TanStack Router](https://tanstack.com/router) with routes defined in code (`src/router.tsx`); feature routes, map and form pages load on demand behind the authenticated shell
+- [TanStack Query](https://tanstack.com/query) (`src/lib/query.ts`, `src/lib/query-keys.ts`) for API caching, request cancellation, retries on transient errors and cache invalidation across settings and profile revisions
 - [shadcn/ui](https://ui.shadcn.com) components on [Base UI](https://base-ui.com) with [Tailwind CSS](https://tailwindcss.com) v4, copied into `src/components/ui`; `number-field.tsx` is the project's own wrapper on Base UI
 - [MapLibre GL](https://maplibre.org) with a local style (`src/map/style.ts`): no tiles, glyphs or sprites from another host
-- [react-hook-form](https://react-hook-form.com) with [Zod](https://zod.dev) for forms, [Dexie](https://dexie.org) (IndexedDB) for data kept on the device
+- [react-hook-form](https://react-hook-form.com) with [Zod](https://zod.dev) for forms, [Dexie](https://dexie.org) (IndexedDB) loaded dynamically when needed for device storage and logout cache clearing
 - [vite-plugin-pwa](https://vite-pwa-org.netlify.app) with [Workbox](https://developer.chrome.com/docs/workbox): the build output is precached, `/api` is never cached
 - [Inter](https://rsms.me/inter) and [Maple Mono](https://github.com/subframe7536/maple-font) from [Fontsource](https://fontsource.org) packages, served by the app itself under the SIL Open Font License; ligatures are off for Maple Mono, as they would alter METAR groups
+
+## Sessions, CSRF and Client Configuration
+
+`src/lib/auth.tsx` loads `/api/me` on startup with `credentials: "same-origin"` and stores the server-issued CSRF token in memory (`src/lib/api-client.ts`).
+
+- Same-origin `/api/` mutations automatically carry `X-CSRF-Token`; cross-origin requests never receive the token and never trigger session-expiry listeners.
+- HTTP 401 on startup redirects to `/login` with the current path preserved via `?next=`. Server 5xx or network failures show a retry view instead of logging the user out.
+- HTTP 401 during an active session opens a non-destructive session-expired banner so visible data remains readable until the user signs in again.
+- Sign-out calls `POST /api/auth/logout`, clears TanStack Query caches and IndexedDB unconditionally, and warns on `/login?error=logout_failed` if server revocation fails.
+
+## Themes, Time Display and Workspace Views
+
+- `src/tokens.css` and `src/lib/theme.tsx` implement `system`, `light` and `dark` themes via CSS custom properties and `.dark` / `data-theme` on the root element, persisted in `localStorage` and synced through `PATCH /api/settings`.
+- `src/lib/time.ts` formats aviation timestamps in UTC as `hhmmZ` and in optional `Europe/Vienna` local time as `hhmmZ (hhmm LT)`, covering CET/CEST transitions.
+- `src/routes/settings.tsx` manages display preferences, units, departure window defaults, preferred aircraft selection (marking unverified aircraft fail-closed across both type and registration) and read-only station pins.
+- `src/routes/profiles.tsx` and `src/components/profiles/` manage the pilot profile, personal minima with live diffs and numeric validation, and aircraft types and registrations with `base_rev_no` optimistic locking, confirmation against `last_confirmed_revision`, named delete confirmations and 1 MiB YAML/JSON imports.
+- `src/routes/quick-check.tsx` and `src/routes/home.tsx` surface active reference seed status (`ok`, `not_yet_effective`, `expired`, `missing`) and debounced aerodrome search.
 
 ## Content Security Policy
 

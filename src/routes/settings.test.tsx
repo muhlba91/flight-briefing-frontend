@@ -1,0 +1,428 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import type {
+  AircraftTypeList,
+  RegistrationList,
+  Settings,
+  SettingsPatch,
+  StationPinList,
+} from "@/api";
+import { client } from "@/api/client.gen";
+import { Toaster } from "@/components/ui/toast";
+import { setCsrfToken } from "@/lib/api-client";
+import { ThemeProvider } from "@/lib/theme";
+import { SettingsPage } from "@/routes/settings";
+
+const INITIAL_SETTINGS: Settings = {
+  display_name: "Test Pilot",
+  units: {
+    distance: "nm",
+    altitude: "ft",
+    wind: "kt",
+    mass: "kg",
+    fuel: "l",
+    temperature: "degC",
+  },
+  time_display: "utc",
+  theme: "system",
+  preferred_registration_id: "00000000-0000-4000-8000-000000000010",
+  etd_before_min_default: 60,
+  etd_after_min_default: 120,
+};
+
+function makeTypes(type2Status: "confirmed" | "unverified" = "confirmed"): AircraftTypeList {
+  return {
+    items: [
+      {
+        id: "00000000-0000-4000-8000-000000000100",
+        code: "PA-28-TST",
+        name: "PA-28 Test Trainer",
+        current_revision: {
+          id: "00000000-0000-4000-8000-000000000101",
+          rev_no: 1,
+          data: {
+            limitations: { max_demonstrated_crosswind_kt: 17, mtow_kg: 1150 },
+            fuel: { total_l: 180, unusable_l: 8, usable_l: 172 },
+            cruise_default: { tas_kt: 112, fuel_flow_l_h: 34 },
+          },
+          data_hash: "type-hash-1",
+          status: "confirmed",
+          confirmed_at: "2026-12-18T10:00:00Z",
+          created_at: "2026-12-18T09:00:00Z",
+        },
+        diff_from_previous: [],
+        diff_from_last_confirmed: [],
+        messages: [],
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000102",
+        code: "DA-40-TST",
+        name: "DA-40 Test Cruiser",
+        current_revision: {
+          id: "00000000-0000-4000-8000-000000000103",
+          rev_no: 1,
+          data: {
+            limitations: { max_demonstrated_crosswind_kt: 20, mtow_kg: 1150 },
+            fuel: { total_l: 150, unusable_l: 4, usable_l: 146 },
+            cruise_default: { tas_kt: 125, fuel_flow_l_h: 24 },
+          },
+          data_hash: "type-hash-2",
+          status: type2Status,
+          confirmed_at: type2Status === "confirmed" ? "2026-12-18T10:00:00Z" : null,
+          created_at: "2026-12-18T09:00:00Z",
+        },
+        diff_from_previous: [],
+        diff_from_last_confirmed: [],
+        messages: [],
+      },
+    ],
+  };
+}
+
+const REGISTRATIONS: RegistrationList = {
+  items: [
+    {
+      id: "00000000-0000-4000-8000-000000000010",
+      registration: "OE-TST1",
+      type_id: "00000000-0000-4000-8000-000000000100",
+      type_code: "PA-28-TST",
+      type_name: "PA-28 Test Trainer",
+      active: true,
+      is_preferred: true,
+      current_revision: {
+        id: "00000000-0000-4000-8000-000000000201",
+        rev_no: 1,
+        data: { weight_and_balance: { empty_mass_kg: 725, empty_arm_m: 2.21 } },
+        data_hash: "abc123",
+        status: "confirmed",
+        confirmed_at: "2026-12-18T10:00:00Z",
+        created_at: "2026-12-18T09:00:00Z",
+      },
+      diff_from_previous: [],
+      diff_from_last_confirmed: [],
+      messages: [],
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000011",
+      registration: "OE-TST2",
+      type_id: "00000000-0000-4000-8000-000000000102",
+      type_code: "DA-40-TST",
+      type_name: "DA-40 Test Cruiser",
+      active: true,
+      is_preferred: false,
+      current_revision: {
+        id: "00000000-0000-4000-8000-000000000202",
+        rev_no: 1,
+        data: { weight_and_balance: { empty_mass_kg: 790, empty_arm_m: 2.4 } },
+        data_hash: "def456",
+        status: "confirmed",
+        confirmed_at: "2026-12-18T10:00:00Z",
+        created_at: "2026-12-18T09:00:00Z",
+      },
+      diff_from_previous: [],
+      diff_from_last_confirmed: [],
+      messages: [],
+    },
+  ],
+  preferred_registration_id: "00000000-0000-4000-8000-000000000010",
+  resolved_registration_id: "00000000-0000-4000-8000-000000000010",
+  resolution_source: "preferred",
+  preferred_inactive: false,
+};
+
+const STATION_PINS: StationPinList = {
+  items: [
+    {
+      id: "pin-1",
+      aerodrome_icao: "LZZ1",
+      station_icao: "LZZ2",
+      role: "reference",
+      note: "Valley station",
+    },
+    {
+      id: "pin-2",
+      aerodrome_icao: "LZZ1",
+      station_icao: "ZZZZ",
+      role: "taf",
+    },
+    {
+      id: "pin-3",
+      aerodrome_icao: "LZZ2",
+      station_icao: "LZZ2",
+      role: "own",
+    },
+  ],
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function renderSettings() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+
+  return render(
+    <ThemeProvider defaultPreference="system">
+      <QueryClientProvider client={queryClient}>
+        <Toaster>
+          <SettingsPage />
+        </Toaster>
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+}
+
+describe("SettingsPage", () => {
+  beforeEach(() => {
+    setCsrfToken("settings-csrf-token");
+    window.localStorage.clear();
+    document.documentElement.classList.remove("dark");
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  test("toggles theme and time display, clears display_name as empty string, marks unverified type in picker, and saves with CSRF", async () => {
+    const user = userEvent.setup();
+    let capturedPatch: SettingsPatch | null = null;
+    let capturedCsrf: string | null = null;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/settings" && req.method === "GET") {
+          return jsonResponse(INITIAL_SETTINGS);
+        }
+        if (url.pathname === "/api/settings" && req.method === "PATCH") {
+          capturedCsrf = req.headers.get("X-CSRF-Token");
+          const parsed: SettingsPatch = JSON.parse(await req.text());
+          capturedPatch = parsed;
+          return jsonResponse({
+            ...INITIAL_SETTINGS,
+            display_name: parsed.display_name === "" ? null : (parsed.display_name ?? null),
+            theme: parsed.theme ?? INITIAL_SETTINGS.theme,
+            time_display: parsed.time_display ?? INITIAL_SETTINGS.time_display,
+            preferred_registration_id: parsed.clear_preferred_registration
+              ? null
+              : (parsed.preferred_registration_id ?? INITIAL_SETTINGS.preferred_registration_id),
+          });
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypes("unverified"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(REGISTRATIONS);
+        }
+        if (url.pathname === "/api/station-pins") {
+          return jsonResponse(STATION_PINS);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { container } = renderSettings();
+
+    const displayNameInput = await screen.findByLabelText("Display name");
+    expect(displayNameInput).toHaveValue("Test Pilot");
+    await user.clear(displayNameInput);
+
+    expect(screen.getByTestId("time-display-preview")).toHaveTextContent("1200Z");
+
+    await user.click(screen.getByRole("button", { name: "Dark" }));
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+
+    await user.click(screen.getByRole("button", { name: "UTC + Local (Vienna)" }));
+    expect(screen.getByTestId("time-display-preview")).toHaveTextContent("1200Z (1300 LT)");
+
+    expect(screen.getByText(/Station pins are currently read-only/i)).toBeInTheDocument();
+    expect(screen.getByText("LZZ1")).toBeInTheDocument();
+    expect(screen.getByText("Valley station")).toBeInTheDocument();
+    expect(screen.getByText("ZZZZ")).toBeInTheDocument();
+
+    const preferredSelect = screen.getByRole("combobox", { name: /Preferred aircraft/i });
+    await waitFor(() => {
+      expect(preferredSelect).toHaveTextContent("OE-TST1 (PA-28-TST)");
+    });
+    await user.click(preferredSelect);
+    await user.click(
+      await screen.findByRole("option", { name: "OE-TST2 (DA-40-TST, unverified)" }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await waitFor(() => {
+      expect(capturedPatch).not.toBeNull();
+    });
+
+    expect(capturedCsrf).toBe("settings-csrf-token");
+    expect(capturedPatch).toMatchObject({
+      display_name: "",
+      theme: "dark",
+      time_display: "local",
+      preferred_registration_id: "00000000-0000-4000-8000-000000000011",
+    });
+
+    // @base-ui/react/select injects visually-hidden aria-hidden inputs for form submission
+    expect(container.querySelectorAll("[style]:not([aria-hidden='true'])")).toHaveLength(0);
+  });
+
+  test("omits preferred_registration_id when unchanged so inactive preferred aircraft does not block saving", async () => {
+    const user = userEvent.setup();
+    let capturedPatch: SettingsPatch | null = null;
+
+    const inactiveRegs: RegistrationList = {
+      ...REGISTRATIONS,
+      items: [{ ...REGISTRATIONS.items[0], active: false }, REGISTRATIONS.items[1]],
+      preferred_inactive: true,
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/settings" && req.method === "GET") {
+          return jsonResponse(INITIAL_SETTINGS);
+        }
+        if (url.pathname === "/api/settings" && req.method === "PATCH") {
+          capturedPatch = JSON.parse(await req.text());
+          return jsonResponse({ ...INITIAL_SETTINGS, theme: "light" });
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypes("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(inactiveRegs);
+        }
+        if (url.pathname === "/api/station-pins") {
+          return jsonResponse({ items: [] });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderSettings();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/previously preferred registration is inactive/i),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText("No station pins configured yet.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Light" }));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await waitFor(() => {
+      expect(capturedPatch).not.toBeNull();
+    });
+    expect(capturedPatch).not.toHaveProperty("preferred_registration_id");
+    expect(capturedPatch).not.toHaveProperty("clear_preferred_registration");
+  });
+
+  test("marks inactive preferred aircraft as unverified when its revision or aircraft type is unverified", async () => {
+    const inactiveUnverifiedRegs: RegistrationList = {
+      ...REGISTRATIONS,
+      items: [
+        {
+          ...REGISTRATIONS.items[0],
+          active: false,
+          current_revision: {
+            ...REGISTRATIONS.items[0].current_revision,
+            status: "unverified",
+            confirmed_at: null,
+          },
+        },
+        REGISTRATIONS.items[1],
+      ],
+      preferred_inactive: true,
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/settings") {
+          return jsonResponse(INITIAL_SETTINGS);
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypes("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(inactiveUnverifiedRegs);
+        }
+        if (url.pathname === "/api/station-pins") {
+          return jsonResponse({ items: [] });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderSettings();
+
+    const preferredSelect = await screen.findByRole("combobox", { name: /Preferred aircraft/i });
+    await waitFor(() => {
+      expect(preferredSelect).toHaveTextContent("OE-TST1 (PA-28-TST, inactive, unverified)");
+    });
+  });
+
+  test("shows error and Retry when registrations query fails", async () => {
+    const user = userEvent.setup();
+    let failRegs = true;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/settings") {
+          return jsonResponse(INITIAL_SETTINGS);
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypes("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          if (failRegs) {
+            return jsonResponse({ message: "registrations unavailable" }, 503);
+          }
+          return jsonResponse(REGISTRATIONS);
+        }
+        if (url.pathname === "/api/station-pins") {
+          return jsonResponse({ items: [] });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderSettings();
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("registrations unavailable");
+    });
+
+    failRegs = false;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: /Preferred aircraft/i })).toBeInTheDocument();
+    });
+  });
+});

@@ -26,7 +26,29 @@ make build
 yarn preview
 ```
 
-Both servers forward `/api` to a backend on `http://localhost:8080`. Without one, the start page shows the API as `unreachable`.
+Both servers forward `/api` (including `/api/auth/*`) to a backend on `http://localhost:8080`. With a running backend and no active session (HTTP 401), the app displays `/login`; if the backend is unreachable, it shows a retry view.
+
+To run the full stack locally, start PostgreSQL and Dex in `../flight-briefing-backend`, apply migrations and load a reference seed before starting `serve` on `http://localhost:8080` with `OIDC_REDIRECT_URL="http://localhost:5173/api/auth/callback"` (see `../flight-briefing-backend/docs/development.md`), then start `yarn dev` on `http://localhost:5173`:
+
+```bash
+# apply embedded SQL migrations in ../flight-briefing-backend
+DB_OWNER_URL="postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing?sslmode=disable" \
+  go run ./cmd/flight-briefing-backend migrate
+# load the synthetic reference seed fixture before starting serve and signing in (or point --file at a local seed YAML file)
+DB_OWNER_URL="postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing?sslmode=disable" \
+  go run ./cmd/flight-briefing-backend seed --file deploy/dev/seed-fixture.yaml
+```
+
+Once the backend and `yarn dev` are running, verify the real OIDC sign-in flow against Dex in a separate shell:
+
+```bash
+# run the local OIDC login flow against http://localhost:5173, backend and Dex
+make e2e-login
+# or override target URL and local Dex test credentials (see e2e/login.local.spec.ts for defaults)
+BASE_URL=http://localhost:5173 LOCAL_LOGIN_EMAIL=pilot@example.test LOCAL_LOGIN_PASSWORD=<password> make e2e-login
+```
+
+`make e2e` and `yarn test:e2e` ignore `e2e/*.local.spec.ts` and stub `/api/*` responses so CI runs without a backend or Dex instance.
 
 To try the app on a phone in the same network, run `yarn dev --host` and open the printed network address. Plain HTTP on such an address is no secure context, so there is no service worker, installation or offline use there.
 
@@ -41,7 +63,7 @@ make image
 make image-scan
 # serve it on http://localhost:8081
 podman run --rm --publish 127.0.0.1:8081:8080 --read-only --cap-drop all --cap-add NET_BIND_SERVICE --tmpfs /data --tmpfs /config flight-briefing-frontend:local
-# in a second shell: the CSP, offline and server tests against the container
+# in a second shell: the app, CSP, offline and server tests against the container
 BASE_URL=http://localhost:8081 yarn test:e2e
 ```
 
@@ -50,13 +72,13 @@ BASE_URL=http://localhost:8081 yarn test:e2e
 ## Running the Checks
 
 ```bash
-# linters, types, tests, contract, build, sizes, CSP and offline tests, scans
+# linters, types, tests, contract, build, sizes, app, CSP and offline tests, scans
 make check
 # every hook on every file
 pre-commit run --all-files
 ```
 
-`make check` excludes the image build and the container tests: run `make image`, then the tests with `BASE_URL` as under [Container](#container).
+`make check` excludes the image build, the container tests and `make e2e-login`: run `make image`, then the tests with `BASE_URL` as under [Container](#container), and run `make e2e-login` against the local full stack as under [Running the App](#running-the-app).
 
 `make help` lists the single targets.
 

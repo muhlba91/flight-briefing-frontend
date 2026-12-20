@@ -15,7 +15,7 @@ SBOM          := node_modules/.cache/sbom.cdx.json
 IMAGE_ARCHIVE := node_modules/.cache/image.tar
 
 .DEFAULT_GOAL := help
-.PHONY: help install check fix lint lint-code lint-markdown lint-actions lint-containerfile image image-scan typecheck test build size e2e api api-check scan secrets
+.PHONY: help install check fix lint lint-code lint-markdown lint-actions lint-containerfile image image-scan typecheck test build size e2e e2e-login api api-check scan secrets
 
 help:  ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -66,8 +66,11 @@ build:  ## production build in dist/
 size:  ## gzip sizes of dist/, after make build
 	$(YARN) size
 
-e2e:  ## CSP and offline tests on dist/, after make build
+e2e:  ## app, CSP and offline tests on dist/, after make build
 	$(YARN) test:e2e
+
+e2e-login:  ## local OIDC login test against live backend and Dex
+	E2E_LOCAL=1 $(YARN) playwright test e2e/login.local.spec.ts
 
 api:  ## refresh the API contract and client, API_SPEC=<path to openapi.yaml>
 	@test -n "$(API_SPEC)" || { echo "usage: make api API_SPEC=<path to openapi.yaml>"; exit 1; }

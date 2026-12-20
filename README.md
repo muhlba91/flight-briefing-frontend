@@ -10,13 +10,13 @@ This repository is for the web frontend of a briefing assistant for VFR (visual 
 > Official briefing sources (aeronautical information and meteorological services) remain mandatory.
 
 > [!WARNING]
-> This project is fully AI-generated: code and documentation are written by AI coding assistants. The maintainer reviews all changes except automated dependency updates.
+> This project is AI-generated: AI coding assistants write the code and documentation. Automated checks and AI reviewers examine the changes. The maintainer checks them selectively but **does not review every line or file**, and automated dependency updates are not reviewed. Do not assume a human has verified any particular part.
 
 ---
 
 ## Status
 
-The app is a skeleton without briefing features: a component page, a map, a form that saves on the device, and the backend health check. It is a React and TypeScript single-page app, installable and usable offline, under a strict Content Security Policy. There is no login and no deployment yet. See `docs/architecture.md`.
+The app implements the authenticated platform under a strict Content Security Policy: OIDC sessions, settings, pilot and personal minima profiles, aircraft types and registrations with Pilot's Operating Handbook (POH) revision confirmation and YAML/JSON imports, and reference aerodrome browsing. Live weather ingestion and briefing evaluation are not built yet; see `docs/architecture.md`.
 
 ---
 

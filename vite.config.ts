@@ -52,6 +52,7 @@ export default defineConfig({
   preview: { proxy, headers: { "Content-Security-Policy": contentSecurityPolicy } },
   test: {
     environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
   },
 });

@@ -1,0 +1,997 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import type {
+  AircraftTypeList,
+  AircraftTypeUpdate,
+  AircraftTypeUpsert,
+  ImportResponse,
+  MeResponse,
+  PersonalMinimaResponse,
+  PersonalMinimaUpdate,
+  PilotProfileResponse,
+  PilotProfileUpdate,
+  RegistrationList,
+  RegistrationUpsert,
+  SettingsPatch,
+} from "@/api";
+import { client } from "@/api/client.gen";
+import { MAX_IMPORT_BYTES } from "@/components/profiles/import-dialog";
+import { Toaster } from "@/components/ui/toast";
+import { setCsrfToken } from "@/lib/api-client";
+import { AuthProvider } from "@/lib/auth";
+import { ProfilesPage } from "@/routes/profiles";
+
+const ME_FIXTURE: MeResponse = {
+  user_id: "00000000-0000-4000-8000-000000000001",
+  email: "pilot@example.test",
+  csrf_token: "profiles-csrf-token",
+  settings: {
+    display_name: "Test Pilot",
+    units: {
+      distance: "nm",
+      altitude: "ft",
+      wind: "kt",
+      mass: "kg",
+      fuel: "l",
+      temperature: "degC",
+    },
+    time_display: "utc",
+    theme: "system",
+  },
+  has_unverified_aircraft: true,
+  default_seed_status: "ok",
+};
+
+const PILOT_FIXTURE: PilotProfileResponse = {
+  id: "pilot-rev-1",
+  rev_no: 1,
+  data: { home_base: "LZZ1", night_vfr_privilege: false },
+  data_hash: "pilot-hash-1",
+  created_at: "2026-12-18T10:00:00Z",
+  messages: [],
+};
+
+const MINIMA_FIXTURE: PersonalMinimaResponse = {
+  current: {
+    id: "minima-rev-1",
+    rev_no: 1,
+    data: {
+      personal_minima: {
+        ceiling_aal_green_min_ft: 2500,
+        visibility_green_min_km: 8,
+        crosswind_green_max_kt: 10,
+        tailwind_green_max_kt: 5,
+        surface_wind_green_max_kt: 15,
+        gust_spread_green_max_kt: 10,
+        temp_dewpoint_spread_green_min_c: 3,
+      },
+      fuel_margins: {
+        contingency_pct: 5,
+        extra_margin_min: 0,
+        final_reserve_min: 30,
+      },
+    },
+    data_hash: "minima-hash-1",
+    created_at: "2026-12-18T10:00:00Z",
+  },
+  diff_from_previous: [],
+  messages: [],
+};
+
+function makeTypesFixture(status: "confirmed" | "unverified" = "confirmed"): AircraftTypeList {
+  return {
+    items: [
+      {
+        id: "type-1",
+        code: "PA-28-TST",
+        name: "PA-28 Test Trainer",
+        current_revision: {
+          id: "type-rev-1",
+          rev_no: 1,
+          data: {
+            limitations: { max_demonstrated_crosswind_kt: 17, mtow_kg: 1150 },
+            fuel: { total_l: 180, unusable_l: 8, usable_l: 172 },
+            cruise_default: { tas_kt: 112, fuel_flow_l_h: 34 },
+          },
+          data_hash: "type-hash-1",
+          status,
+          confirmed_at: status === "confirmed" ? "2026-12-18T10:05:00Z" : null,
+          created_at: "2026-12-18T10:00:00Z",
+        },
+        diff_from_previous: [],
+        diff_from_last_confirmed: [],
+        messages: [],
+      },
+    ],
+  };
+}
+
+function makeRegistrationsFixture(
+  status: "unverified" | "confirmed" = "unverified",
+): RegistrationList {
+  return {
+    items: [
+      {
+        id: "reg-1",
+        registration: "OE-TST1",
+        type_id: "type-1",
+        type_code: "PA-28-TST",
+        type_name: "PA-28 Test Trainer",
+        active: true,
+        is_preferred: false,
+        current_revision: {
+          id: "reg-rev-3",
+          rev_no: 3,
+          data: {
+            fuel_flow_factor_pct: 7,
+            weight_and_balance: { empty_mass_kg: 730, empty_arm_m: 2.21 },
+          },
+          data_hash: "reg-hash-3",
+          status,
+          confirmed_at: status === "confirmed" ? "2026-12-19T12:00:00Z" : null,
+          created_at: "2026-12-19T10:00:00Z",
+        },
+        previous_revision: {
+          id: "reg-rev-2",
+          rev_no: 2,
+          data: {
+            fuel_flow_factor_pct: 7,
+            weight_and_balance: { empty_mass_kg: 730, empty_arm_m: 2.21 },
+          },
+          data_hash: "reg-hash-2",
+          status: "unverified",
+          confirmed_at: null,
+          created_at: "2026-12-19T09:00:00Z",
+        },
+        last_confirmed_revision: {
+          id: "reg-rev-1",
+          rev_no: 1,
+          data: {
+            fuel_flow_factor_pct: 5,
+            weight_and_balance: { empty_mass_kg: 725, empty_arm_m: 2.21 },
+          },
+          data_hash: "reg-hash-1",
+          status: "confirmed",
+          confirmed_at: "2026-12-18T10:05:00Z",
+          created_at: "2026-12-18T10:00:00Z",
+        },
+        diff_from_previous: [],
+        diff_from_last_confirmed: [
+          { path: "fuel_flow_factor_pct", old_value: 5, new_value: 7 },
+          { path: "weight_and_balance.empty_mass_kg", old_value: 725, new_value: 730 },
+        ],
+        messages: [],
+      },
+      {
+        id: "reg-2",
+        registration: "OE-TST2",
+        type_id: "type-1",
+        type_code: "PA-28-TST",
+        type_name: "PA-28 Test Trainer",
+        active: false,
+        is_preferred: false,
+        current_revision: {
+          id: "reg-rev-20",
+          rev_no: 1,
+          data: { weight_and_balance: { empty_mass_kg: 720, empty_arm_m: 2.2 } },
+          data_hash: "reg-hash-20",
+          status: "confirmed",
+          confirmed_at: "2026-12-18T10:05:00Z",
+          created_at: "2026-12-18T10:00:00Z",
+        },
+        diff_from_previous: [],
+        diff_from_last_confirmed: [],
+        messages: [],
+      },
+    ],
+    preferred_registration_id: null,
+    resolved_registration_id: null,
+    resolution_source: "none",
+    preferred_inactive: false,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function renderProfiles() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <Toaster>
+          <ProfilesPage />
+        </Toaster>
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("ProfilesPage", () => {
+  beforeEach(() => {
+    setCsrfToken(null);
+  });
+
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  test("confirms by revision showing all values and diff since last_confirmed_revision, and stars active registration", async () => {
+    const user = userEvent.setup();
+    let regStatus: "unverified" | "confirmed" = "unverified";
+    let confirmPath = "";
+    let preferredPatch: SettingsPatch | null = null;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse({
+            ...ME_FIXTURE,
+            has_unverified_aircraft: regStatus === "unverified",
+          });
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrationsFixture(regStatus));
+        }
+        if (
+          url.pathname === "/api/aircraft/registrations/reg-1/revisions/3/confirm" &&
+          req.method === "POST"
+        ) {
+          confirmPath = url.pathname;
+          regStatus = "confirmed";
+          return jsonResponse(makeRegistrationsFixture("confirmed").items[0]);
+        }
+        if (url.pathname === "/api/settings" && req.method === "PATCH") {
+          preferredPatch = JSON.parse(await req.text());
+          return jsonResponse({
+            ...ME_FIXTURE.settings,
+            preferred_registration_id: preferredPatch?.preferred_registration_id ?? null,
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { container } = renderProfiles();
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/Aircraft profile unverified/i).length).toBeGreaterThanOrEqual(1);
+    });
+
+    const tabList = screen.getByRole("tablist");
+    expect(tabList.className).toContain("group-data-horizontal/tabs:h-auto");
+
+    expect(
+      screen.getByRole("button", { name: "Set OE-TST2 as preferred aircraft" }),
+    ).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Set OE-TST1 as preferred aircraft" }));
+    await waitFor(() => {
+      expect(preferredPatch).toEqual({ preferred_registration_id: "reg-1" });
+    });
+
+    const reviewButtons = screen.getAllByRole("button", { name: "Review" });
+    await user.click(reviewButtons[0]);
+
+    const dialog = await screen.findByRole("dialog", { name: /Review & confirm OE-TST1/i });
+    expect(
+      within(dialog).getByText(/Highlighting 2 changes since last confirmed revision \(rev 1\)/i),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("weight_and_balance.empty_mass_kg")).toBeInTheDocument();
+    expect(within(dialog).getByText("725")).toBeInTheDocument();
+    expect(within(dialog).getByText("730")).toBeInTheDocument();
+    expect(within(dialog).getByText("weight_and_balance.empty_arm_m")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("2.21").length).toBeGreaterThanOrEqual(1);
+
+    await user.click(within(dialog).getByRole("button", { name: "Confirm against POH" }));
+
+    await waitFor(() => {
+      expect(confirmPath).toBe("/api/aircraft/registrations/reg-1/revisions/3/confirm");
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: /Review & confirm OE-TST1/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  test("marks registration as unverified when its aircraft type is unverified and handles 409 on confirm", async () => {
+    const user = userEvent.setup();
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(ME_FIXTURE);
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("unverified"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrationsFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/types/type-1/revisions/1/confirm") {
+          return jsonResponse({ message: "stale revision" }, 409);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    const reviewTypeButtons = await screen.findAllByRole("button", { name: "Review type" });
+    expect(reviewTypeButtons.length).toBeGreaterThanOrEqual(1);
+
+    await user.click(reviewTypeButtons[0]);
+    const dialog = await screen.findByRole("dialog", { name: /Review & confirm PA-28-TST/i });
+    expect(
+      within(dialog).getByText(/No previously confirmed revision exists/i),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Confirm against POH" }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(/newer revision was saved/i);
+    });
+    expect(within(dialog).getByRole("button", { name: "Reload latest" })).toBeInTheDocument();
+  });
+
+  test("shows all values and matching note when current revision matches last_confirmed_revision", async () => {
+    const user = userEvent.setup();
+    const regs = makeRegistrationsFixture("unverified");
+    regs.items[0].last_confirmed_revision = {
+      ...regs.items[0].current_revision,
+      id: "reg-rev-2",
+      rev_no: 2,
+      status: "confirmed",
+      confirmed_at: "2026-12-18T12:00:00Z",
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(ME_FIXTURE);
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(regs);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    const reviewButtons = await screen.findAllByRole("button", { name: "Review" });
+    await user.click(reviewButtons[0]);
+
+    const dialog = await screen.findByRole("dialog", { name: /Review & confirm OE-TST1/i });
+    expect(
+      within(dialog).getByText(/All values match the last confirmed revision \(rev 2\)/i),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("weight_and_balance.empty_mass_kg")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("730").length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("gates deleting registrations and aircraft types behind named confirmation dialogs and surfaces 409 blocking registrations", async () => {
+    const user = userEvent.setup();
+    let deletedRegId: string | null = null;
+    let regs = makeRegistrationsFixture("confirmed");
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse({ ...ME_FIXTURE, has_unverified_aircraft: false });
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(regs);
+        }
+        if (url.pathname === "/api/aircraft/types/type-1" && req.method === "DELETE") {
+          return jsonResponse(
+            {
+              message: "Aircraft type still has undeleted registrations.",
+              registrations: ["OE-TST1", "OE-TST2"],
+            },
+            409,
+          );
+        }
+        if (url.pathname === "/api/aircraft/registrations/reg-1" && req.method === "DELETE") {
+          deletedRegId = "reg-1";
+          regs = { ...regs, items: regs.items.filter((item) => item.id !== "reg-1") };
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    const deleteTypeBtn = await screen.findByRole("button", { name: "Delete PA-28-TST" });
+    await user.click(deleteTypeBtn);
+
+    const typeDialog = await screen.findByRole("dialog", {
+      name: /Delete PA-28-TST: PA-28 Test Trainer/i,
+    });
+    await user.click(
+      within(typeDialog).getByRole("button", { name: "Delete PA-28-TST: PA-28 Test Trainer" }),
+    );
+
+    await waitFor(() => {
+      expect(within(typeDialog).getByRole("alert")).toHaveTextContent("OE-TST1");
+    });
+    expect(within(typeDialog).getByRole("alert")).toHaveTextContent("OE-TST2");
+    await user.click(within(typeDialog).getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Delete OE-TST1" }));
+    const regDialog = await screen.findByRole("dialog", { name: "Delete OE-TST1" });
+    await user.click(within(regDialog).getByRole("button", { name: "Delete OE-TST1" }));
+
+    await waitFor(() => {
+      expect(deletedRegId).toBe("reg-1");
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Delete OE-TST1" })).not.toBeInTheDocument();
+    });
+  });
+
+  test("starts create forms blank with no invented defaults, sends base_rev_no on edit, and renders direct-save warnings", async () => {
+    const user = userEvent.setup();
+    const createdTypes: AircraftTypeUpsert[] = [];
+    const updatedTypes: AircraftTypeUpdate[] = [];
+    const createdRegs: RegistrationUpsert[] = [];
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse({ ...ME_FIXTURE, has_unverified_aircraft: false });
+        }
+        if (url.pathname === "/api/aircraft/types" && req.method === "GET") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/types" && req.method === "POST") {
+          const parsed: AircraftTypeUpsert = JSON.parse(await req.text());
+          createdTypes.push(parsed);
+          return jsonResponse(
+            {
+              ...makeTypesFixture("unverified").items[0],
+              id: "type-2",
+              code: parsed.code,
+              name: parsed.name,
+              messages: [
+                {
+                  severity: "warning",
+                  code: "high_cruise_tas",
+                  field: "cruise_default.tas_kt",
+                  message: "Cruise TAS is high for category",
+                },
+              ],
+            },
+            201,
+          );
+        }
+        if (url.pathname === "/api/aircraft/types/type-1" && req.method === "PUT") {
+          const parsed: AircraftTypeUpdate = JSON.parse(await req.text());
+          updatedTypes.push(parsed);
+          return jsonResponse(makeTypesFixture("unverified").items[0]);
+        }
+        if (url.pathname === "/api/aircraft/registrations" && req.method === "GET") {
+          return jsonResponse(makeRegistrationsFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations" && req.method === "POST") {
+          const parsed: RegistrationUpsert = JSON.parse(await req.text());
+          createdRegs.push(parsed);
+          return jsonResponse(makeRegistrationsFixture("unverified").items[0], 201);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    await user.click(await screen.findByRole("button", { name: "Add aircraft type" }));
+    const createTypeDialog = await screen.findByRole("dialog", { name: "Add aircraft type" });
+
+    expect(within(createTypeDialog).getByLabelText("Max crosswind (kt)")).toHaveValue(null);
+    expect(within(createTypeDialog).getByLabelText("MTOW (kg)")).toHaveValue(null);
+    expect(within(createTypeDialog).getByLabelText("Total fuel (l)")).toHaveValue(null);
+    expect(within(createTypeDialog).getByLabelText("Cruise TAS (kt)")).toHaveValue(null);
+
+    await user.type(within(createTypeDialog).getByLabelText("Type code"), "TST-200");
+    await user.type(within(createTypeDialog).getByLabelText("Display name"), "Test 200");
+    await user.type(within(createTypeDialog).getByLabelText("Max crosswind (kt)"), "14");
+    await user.type(within(createTypeDialog).getByLabelText("MTOW (kg)"), "1050");
+    await user.type(within(createTypeDialog).getByLabelText("Total fuel (l)"), "140");
+    await user.type(within(createTypeDialog).getByLabelText("Usable fuel (l)"), "135");
+    await user.type(within(createTypeDialog).getByLabelText("Unusable fuel (l)"), "5");
+    await user.type(within(createTypeDialog).getByLabelText("Cruise TAS (kt)"), "105");
+    await user.type(within(createTypeDialog).getByLabelText("Cruise fuel flow (l/h)"), "28");
+    await user.click(within(createTypeDialog).getByRole("button", { name: "Save aircraft type" }));
+
+    await waitFor(() => {
+      expect(createdTypes).toHaveLength(1);
+    });
+    expect(createdTypes[0]?.data.fuel.fuel_density_kg_per_l).toBeUndefined();
+    expect(createdTypes[0]?.data.fuel.taxi_fuel_l).toBeUndefined();
+    expect(createdTypes[0]?.data.cruise_default.reference_pressure_alt_ft).toBeUndefined();
+    expect(createdTypes[0]?.data.cruise_default.wheel_fairings_installed).toBeUndefined();
+    expect(screen.getByText("high_cruise_tas")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit PA-28-TST" }));
+    const editTypeDialog = await screen.findByRole("dialog", { name: "Edit PA-28-TST" });
+    await user.click(within(editTypeDialog).getByRole("button", { name: "Save aircraft type" }));
+    await waitFor(() => {
+      expect(updatedTypes[0]?.base_rev_no).toBe(1);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Add registration" }));
+    const createRegDialog = await screen.findByRole("dialog", {
+      name: "Add aircraft registration",
+    });
+    expect(within(createRegDialog).getByLabelText("Empty mass (kg)")).toHaveValue(null);
+    expect(within(createRegDialog).getByLabelText("Empty arm (m)")).toHaveValue(null);
+    expect(within(createRegDialog).getByLabelText("Fuel-flow factor (%, optional)")).toHaveValue(
+      "",
+    );
+
+    await user.type(within(createRegDialog).getByLabelText("Registration"), "OE-TST9");
+    await user.click(within(createRegDialog).getByRole("combobox", { name: "Aircraft type" }));
+    await user.click(await screen.findByRole("option", { name: "PA-28-TST (PA-28 Test Trainer)" }));
+    await user.type(within(createRegDialog).getByLabelText("Empty mass (kg)"), "710");
+    await user.type(within(createRegDialog).getByLabelText("Empty arm (m)"), "2.18");
+    await user.click(within(createRegDialog).getByRole("button", { name: "Save registration" }));
+
+    await waitFor(() => {
+      expect(createdRegs).toHaveLength(1);
+    });
+    expect(createdRegs[0]?.data.fuel_flow_factor_pct).toBeUndefined();
+    expect(createdRegs[0]?.data.weight_and_balance.weighing_date).toBeUndefined();
+  });
+
+  test("validates integer vs float minima fields inline, sends base_rev_no, and handles 409 conflicts", async () => {
+    const user = userEvent.setup();
+    let submittedMinima: PersonalMinimaUpdate | null = null;
+    let shouldConflict = false;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse({ ...ME_FIXTURE, has_unverified_aircraft: false });
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrationsFixture("confirmed"));
+        }
+        if (url.pathname === "/api/profiles/minima" && req.method === "GET") {
+          return jsonResponse(MINIMA_FIXTURE);
+        }
+        if (url.pathname === "/api/profiles/minima" && req.method === "PUT") {
+          if (shouldConflict) {
+            return jsonResponse({ message: "revision conflict" }, 409);
+          }
+          submittedMinima = JSON.parse(await req.text());
+          return jsonResponse({
+            current: {
+              ...MINIMA_FIXTURE.current,
+              id: "minima-rev-2",
+              rev_no: 2,
+              data: {
+                personal_minima: submittedMinima?.personal_minima,
+                fuel_margins: submittedMinima?.fuel_margins,
+              },
+            },
+            previous: MINIMA_FIXTURE.current,
+            diff_from_previous: [
+              {
+                path: "personal_minima.ceiling_aal_green_min_ft",
+                old_value: 2500,
+                new_value: 3000,
+              },
+            ],
+            messages: [
+              {
+                severity: "warning",
+                code: "high_ceiling_min",
+                field: "personal_minima.ceiling_aal_green_min_ft",
+                message: "Ceiling minimum is conservative",
+              },
+            ],
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    await user.click(screen.getByRole("tab", { name: "Personal Minima" }));
+
+    const ceilingInput = await screen.findByLabelText("Ceiling minimum (ft AAL)");
+    const saveButton = screen.getByRole("button", { name: "Save minima revision" });
+    expect(saveButton).toBeDisabled();
+
+    await user.clear(ceilingInput);
+    await user.type(ceilingInput, "2500.5");
+    expect(screen.getByText("Enter a whole number.")).toBeInTheDocument();
+    expect(saveButton).toBeDisabled();
+
+    await user.clear(ceilingInput);
+    await user.type(ceilingInput, "3000");
+
+    const diffSection = screen.getByRole("region", { name: "Diff before saving" });
+    expect(
+      within(diffSection).getByText("personal_minima.ceiling_aal_green_min_ft"),
+    ).toBeInTheDocument();
+    expect(within(diffSection).getByText("2500")).toBeInTheDocument();
+    expect(within(diffSection).getByText("3000")).toBeInTheDocument();
+    expect(saveButton).toBeEnabled();
+
+    shouldConflict = true;
+    await user.click(saveButton);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/updated elsewhere/i);
+    });
+    expect(screen.getByRole("button", { name: "Reload latest" })).toBeInTheDocument();
+
+    shouldConflict = false;
+    await user.click(saveButton);
+
+    await waitFor(() => {
+      expect(submittedMinima?.base_rev_no).toBe(1);
+      expect(submittedMinima?.personal_minima.ceiling_aal_green_min_ft).toBe(3000);
+    });
+    expect(screen.getByText("high_ceiling_min")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss warnings" }));
+    expect(screen.queryByText("high_ceiling_min")).not.toBeInTheDocument();
+  });
+
+  test("sends base_rev_no on pilot profile save and handles 409 conflict", async () => {
+    const user = userEvent.setup();
+    const pilotPayloads: PilotProfileUpdate[] = [];
+    let shouldConflict = true;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse({ ...ME_FIXTURE, has_unverified_aircraft: false });
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrationsFixture("confirmed"));
+        }
+        if (url.pathname === "/api/profiles/pilot" && req.method === "GET") {
+          return jsonResponse(PILOT_FIXTURE);
+        }
+        if (url.pathname === "/api/profiles/pilot" && req.method === "PUT") {
+          const parsed: PilotProfileUpdate = JSON.parse(await req.text());
+          pilotPayloads.push(parsed);
+          if (shouldConflict) {
+            return jsonResponse({ message: "revision conflict" }, 409);
+          }
+          return jsonResponse({
+            ...PILOT_FIXTURE,
+            rev_no: 2,
+            data: {
+              home_base: parsed.home_base ?? null,
+              night_vfr_privilege: parsed.night_vfr_privilege,
+            },
+            messages: [
+              {
+                severity: "warning",
+                code: "unknown_home_base",
+                field: "home_base",
+                message: "Home base not in active seed",
+              },
+            ],
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    await user.click(screen.getByRole("tab", { name: "Pilot Profile" }));
+    const homeBaseInput = await screen.findByLabelText("Home base (ICAO)");
+    await user.clear(homeBaseInput);
+    await user.type(homeBaseInput, "LZZ2");
+
+    await user.click(screen.getByRole("button", { name: "Save pilot profile" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/updated elsewhere/i);
+    });
+    expect(pilotPayloads[0]?.base_rev_no).toBe(1);
+
+    shouldConflict = false;
+    await user.click(screen.getByRole("button", { name: "Save pilot profile" }));
+    await waitFor(() => {
+      expect(screen.getByText("unknown_home_base")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Dismiss warnings" }));
+    expect(screen.queryByText("unknown_home_base")).not.toBeInTheDocument();
+  });
+
+  test("re-enables Submit after editing following a 409 conflict on aircraft type and registration edits", async () => {
+    const user = userEvent.setup();
+    let typeConflict = true;
+    let regConflict = true;
+    const typePutCodes: string[] = [];
+    const regPutCallsigns: string[] = [];
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse({ ...ME_FIXTURE, has_unverified_aircraft: false });
+        }
+        if (url.pathname === "/api/aircraft/types" && req.method === "GET") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/types/type-1" && req.method === "PUT") {
+          const body: AircraftTypeUpdate = JSON.parse(await req.text());
+          typePutCodes.push(body.code);
+          if (typeConflict) {
+            return jsonResponse({ message: "duplicate code" }, 409);
+          }
+          return jsonResponse({ ...makeTypesFixture("unverified").items[0], code: body.code });
+        }
+        if (url.pathname === "/api/aircraft/registrations" && req.method === "GET") {
+          return jsonResponse(makeRegistrationsFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations/reg-1" && req.method === "PUT") {
+          const body = JSON.parse(await req.text()) as { registration: string };
+          regPutCallsigns.push(body.registration);
+          if (regConflict) {
+            return jsonResponse({ message: "duplicate registration" }, 409);
+          }
+          return jsonResponse({
+            ...makeRegistrationsFixture("unverified").items[0],
+            registration: body.registration,
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    await user.click(await screen.findByRole("button", { name: "Edit PA-28-TST" }));
+    const typeDialog = await screen.findByRole("dialog", { name: "Edit PA-28-TST" });
+    const saveTypeBtn = within(typeDialog).getByRole("button", { name: "Save aircraft type" });
+
+    await user.click(saveTypeBtn);
+    await waitFor(() => {
+      expect(within(typeDialog).getByRole("alert")).toHaveTextContent(
+        /updated elsewhere, or another aircraft type already uses this code/i,
+      );
+    });
+    expect(saveTypeBtn).toBeDisabled();
+    expect(within(typeDialog).getByRole("button", { name: "Reload latest" })).toBeInTheDocument();
+
+    const codeInput = within(typeDialog).getByLabelText("Type code");
+    await user.clear(codeInput);
+    await user.type(codeInput, "PA-28-ALT");
+    expect(saveTypeBtn).toBeEnabled();
+    expect(within(typeDialog).getByRole("button", { name: "Reload latest" })).toBeInTheDocument();
+
+    typeConflict = false;
+    await user.click(saveTypeBtn);
+    await waitFor(() => {
+      expect(typePutCodes).toEqual(["PA-28-TST", "PA-28-ALT"]);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit OE-TST1" }));
+    const regDialog = await screen.findByRole("dialog", { name: "Edit OE-TST1" });
+    const saveRegBtn = within(regDialog).getByRole("button", { name: "Save registration" });
+
+    await user.click(saveRegBtn);
+    await waitFor(() => {
+      expect(within(regDialog).getByRole("alert")).toHaveTextContent(
+        /updated elsewhere, or another registration already uses this callsign/i,
+      );
+    });
+    expect(saveRegBtn).toBeDisabled();
+
+    const regInput = within(regDialog).getByLabelText("Registration");
+    await user.clear(regInput);
+    await user.type(regInput, "OE-TST8");
+    expect(saveRegBtn).toBeEnabled();
+
+    regConflict = false;
+    await user.click(saveRegBtn);
+    await waitFor(() => {
+      expect(regPutCallsigns).toEqual(["OE-TST1", "OE-TST8"]);
+    });
+  });
+
+  test("allows unstarring an inactive preferred registration while keeping non-preferred inactive ones disabled", async () => {
+    const user = userEvent.setup();
+    let capturedPatch: SettingsPatch | null = null;
+    const regs = makeRegistrationsFixture("confirmed");
+    regs.items[1] = { ...regs.items[1], active: false, is_preferred: true };
+    regs.preferred_registration_id = regs.items[1].id;
+    regs.preferred_inactive = true;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse({ ...ME_FIXTURE, has_unverified_aircraft: false });
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(regs);
+        }
+        if (url.pathname === "/api/settings" && req.method === "PATCH") {
+          capturedPatch = JSON.parse(await req.text());
+          return jsonResponse({ ...ME_FIXTURE.settings, preferred_registration_id: null });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    const unstarButton = await screen.findByRole("button", {
+      name: "Remove OE-TST2 as preferred aircraft",
+    });
+    expect(unstarButton).toBeEnabled();
+    await user.click(unstarButton);
+
+    await waitFor(() => {
+      expect(capturedPatch).toEqual({ clear_preferred_registration: true });
+    });
+  });
+
+  test("imports YAML, enforces 1 MiB limit on pasted text, and resets dialog state on close", async () => {
+    const user = userEvent.setup();
+    let importCalls = 0;
+
+    const importResult: ImportResponse = {
+      import_id: "imp-1",
+      kind: "aircraft_type",
+      result: "ok",
+      file_sha256: "abcdef1234567890abcdef1234567890",
+      messages: [
+        {
+          severity: "warning",
+          code: "unusual_crosswind_limit",
+          field: "limitations.max_demonstrated_crosswind_kt",
+          message: "Crosswind limit is unusual for SEP",
+        },
+      ],
+      revision: {
+        id: "rev-2",
+        rev_no: 2,
+        data_hash: "hash-2",
+        status: "unverified",
+        confirmed_at: null,
+      },
+      diff_from_previous: [
+        {
+          path: "limitations.max_demonstrated_crosswind_kt",
+          old_value: null,
+          new_value: 18,
+        },
+      ],
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(ME_FIXTURE);
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrationsFixture("confirmed"));
+        }
+        if (url.pathname === "/api/imports" && req.method === "POST") {
+          importCalls += 1;
+          return jsonResponse(importResult);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderProfiles();
+
+    await user.click(screen.getByRole("button", { name: "Import YAML / JSON" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Import Profile YAML / JSON" });
+    const fileInput = within(dialog).getByLabelText("Upload YAML / JSON file");
+    const oversizedFile = new File(["x".repeat(MAX_IMPORT_BYTES + 1)], "huge.yaml", {
+      type: "text/yaml",
+    });
+    fireEvent.change(fileInput, { target: { files: [oversizedFile] } });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(/1 MiB/i);
+    expect(fileInput).toHaveValue("");
+
+    const textarea = within(dialog).getByLabelText("Document text");
+
+    fireEvent.change(textarea, { target: { value: "a".repeat(MAX_IMPORT_BYTES + 1) } });
+    await user.click(within(dialog).getByRole("button", { name: "Validate and import" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(/1 MiB/i);
+    expect(importCalls).toBe(0);
+
+    fireEvent.change(textarea, {
+      target: { value: "format_version: 1\nkind: aircraft_type\n" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Validate and import" }));
+
+    await waitFor(() => {
+      expect(importCalls).toBe(1);
+    });
+
+    expect(within(dialog).getByText("Import accepted")).toBeInTheDocument();
+    expect(within(dialog).getByText("unverified")).toBeInTheDocument();
+    expect(within(dialog).getByText("unusual_crosswind_limit")).toBeInTheDocument();
+    expect(within(dialog).getByText("Added")).toBeInTheDocument();
+    expect(within(dialog).getByText("18")).toBeInTheDocument();
+
+    await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]);
+    await user.click(screen.getByRole("button", { name: "Import YAML / JSON" }));
+    const reopened = await screen.findByRole("dialog", { name: "Import Profile YAML / JSON" });
+    expect(within(reopened).getByLabelText("Document text")).toHaveValue("");
+    expect(within(reopened).queryByText("Import accepted")).not.toBeInTheDocument();
+  });
+});
