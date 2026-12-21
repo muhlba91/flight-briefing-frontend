@@ -28,6 +28,7 @@ export interface AppNavItem {
   shortLabel?: string;
   href: string;
   icon: AppNavIconName | ComponentType<{ className?: string }>;
+  group?: string;
 }
 
 export interface AppShellUser {
@@ -53,6 +54,7 @@ export interface AppShellProps {
   onThemeChange?: (next: ThemePreference) => void;
   renderNavLink?: (item: AppNavItem, props: AppNavLinkRenderProps) => ReactNode;
   sessionExpiredBanner?: ReactNode;
+  quickCheckBanner?: ReactNode;
   offlineIndicator?: ReactNode;
   title?: string;
   defaultCollapsed?: boolean;
@@ -60,13 +62,14 @@ export interface AppShellProps {
 }
 
 export const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
-  { id: "flights", label: "Flights", href: "/", icon: "flights" },
+  { id: "flights", label: "Flights", href: "/", icon: "flights", group: "flights" },
   {
     id: "quick-check",
     label: "Quick Check",
     shortLabel: "Quick",
     href: "/quick-check",
     icon: "quick-check",
+    group: "flights",
   },
   {
     id: "profiles",
@@ -74,8 +77,9 @@ export const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
     shortLabel: "Profiles",
     href: "/profiles",
     icon: "profiles",
+    group: "personal",
   },
-  { id: "settings", label: "Settings", href: "/settings", icon: "settings" },
+  { id: "settings", label: "Settings", href: "/settings", icon: "settings", group: "personal" },
 ];
 
 const BUILTIN_ICONS: Record<AppNavIconName, ComponentType<{ className?: string }>> = {
@@ -99,7 +103,7 @@ const THEME_LABELS: Record<ThemePreference, string> = {
 
 function isPathActive(activePath: string, href: string): boolean {
   if (href === "/") {
-    return activePath === "/";
+    return activePath === "/" || activePath === "/flights" || activePath.startsWith("/flights/");
   }
   return activePath === href || activePath.startsWith(`${href}/`);
 }
@@ -155,6 +159,7 @@ export function AppShell({
   onThemeChange,
   renderNavLink,
   sessionExpiredBanner,
+  quickCheckBanner,
   offlineIndicator,
   title = "Flight Briefing",
   defaultCollapsed = false,
@@ -237,13 +242,13 @@ export function AppShell({
       <aside
         aria-label="Desktop sidebar"
         className={cn(
-          "hidden shrink-0 flex-col border-r border-border bg-card transition-[width] duration-150 md:flex",
+          "hidden shrink-0 flex-col border-r border-border bg-card transition-[width] duration-150 md:sticky md:top-0 md:flex md:h-dvh md:self-start md:overflow-hidden",
           collapsed ? "w-16 px-2 py-3" : "w-56 px-3 py-3",
         )}
       >
         <div
           className={cn(
-            "flex items-center pb-3",
+            "flex shrink-0 items-center pb-3",
             collapsed ? "flex-col gap-2" : "justify-between gap-2 px-1",
           )}
         >
@@ -268,11 +273,23 @@ export function AppShell({
           </Button>
         </div>
 
-        <nav aria-label="Primary navigation" className="flex flex-1 flex-col gap-1">
-          {navItems.map((item) => renderItem(item, "sidebar"))}
+        <nav
+          aria-label="Primary navigation"
+          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto"
+        >
+          {navItems.map((item, index) => {
+            const prevGroup = index > 0 ? navItems[index - 1]?.group : undefined;
+            const showDivider = Boolean(item.group && prevGroup && item.group !== prevGroup);
+            return (
+              <div key={item.id} className="flex flex-col gap-1">
+                {showDivider ? <Separator className="my-1.5" /> : null}
+                {renderItem(item, "sidebar")}
+              </div>
+            );
+          })}
         </nav>
 
-        <div className="mt-auto flex flex-col gap-2 pt-3">
+        <div className="mt-auto flex shrink-0 flex-col gap-2 pt-3">
           {offlineIndicator ? (
             <div className={cn(collapsed ? "flex justify-center" : "px-1")}>{offlineIndicator}</div>
           ) : null}
@@ -340,7 +357,8 @@ export function AppShell({
         </header>
 
         <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-3 pt-4 pb-24 md:px-6 md:py-6">
-          {sessionExpiredBanner ? <div role="status">{sessionExpiredBanner}</div> : null}
+          {sessionExpiredBanner ? <div role="alert">{sessionExpiredBanner}</div> : null}
+          {quickCheckBanner}
           <div className="flex flex-1 flex-col gap-4">{children}</div>
           <footer className="mt-4 border-t border-dashed border-border-strong pt-3 text-xs leading-relaxed text-muted-foreground">
             {ADVISORY_NOTICE}

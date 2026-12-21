@@ -1,0 +1,175 @@
+import { expect, makeStubFlightDetail, STUB_FLIGHT_ID, test } from "./fixtures.ts";
+
+const clean = { violations: [], styles: [], errors: [] };
+
+test("creates a quick check, inspects desktop detail sheet, marks, refreshes and deletes", async ({
+  page,
+  findings,
+}) => {
+  await page.goto("/quick-check");
+  await expect(page.getByRole("heading", { name: "Quick Check", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "LZA1", exact: true }).click();
+  await expect(page.getByText("RWY 31L")).toBeVisible();
+
+  await page.getByRole("button", { name: "Run quick check" }).click();
+  await expect(page).toHaveURL(/\/flights\/00000000-0000-4000-8000-/);
+  await expect(page.getByRole("heading", { name: "Quick check: LZA1" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Raw & limits ›" }).first().click();
+  await expect(
+    page.getByText("METAR LZA2 260900Z 04011G18KT 9999 BKN020 04/M02 Q1022"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Briefed, going with this" }).click();
+  await expect(page.getByText("Briefed at 0915Z")).toBeVisible();
+
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByText("LZA1 crosswind: GREEN → AMBER")).toBeVisible();
+
+  await page.getByRole("button", { name: "Delete Quick check: LZA1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete Quick check: LZA1?" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete flight" }).click();
+  await expect(page).toHaveURL(/\/quick-check$/);
+
+  expect(findings).toEqual(clean);
+});
+
+test("phone viewport opens bottom Drawer for row detail within the policy", async ({
+  page,
+  findings,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+  const titleHeading = page.getByRole("heading", { name: "Quick check: LZA1" });
+  await expect(titleHeading).toBeVisible();
+  const titleBox = await titleHeading.boundingBox();
+  expect(titleBox?.width ?? 0).toBeGreaterThan(100);
+
+  await expect(page.locator('[data-slot="daylight-row"]')).toHaveCount(1);
+  await expect(
+    page.locator('[data-slot="finding-rows"]').getByRole("button", { name: /Daylight/ }),
+  ).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Raw & limits ›" }).first().click();
+  await expect(page.locator('[data-slot="drawer-popup"]')).toBeVisible();
+  await expect(
+    page.getByText("METAR LZA2 260900Z 04011G18KT 9999 BKN020 04/M02 Q1022"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  expect(findings).toEqual(clean);
+});
+
+test("renders partial failure UNKNOWN and unverified aircraft banner cleanly", async ({
+  page,
+  findings,
+}) => {
+  await page.route(`**/api/flights/${STUB_FLIGHT_ID}`, (route) =>
+    route.fulfill({
+      json: makeStubFlightDetail({
+        rating: "unknown",
+        unverified: true,
+      }),
+    }),
+  );
+
+  await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+  await expect(page.getByText("? UNKNOWN").first()).toBeVisible();
+  await expect(page.getByText(/Aircraft profile unverified/i)).toBeVisible();
+  await expect(page.getByText("LZA2 METAR unavailable due to upstream timeout.")).toBeVisible();
+  await expect(page.getByLabel("Not checked")).toBeVisible();
+  await expect(page.getByText(/Advisory only/i)).toBeVisible();
+
+  expect(findings).toEqual(clean);
+});
+
+test("degrades all-GREEN briefing to PURPLE stale and auto-expands block as device clock advances", async ({
+  page,
+  findings,
+}) => {
+  await page.clock.install({ time: new Date("2026-12-26T09:15:00Z") });
+  await page.route(`**/api/flights/${STUB_FLIGHT_ID}`, (route) =>
+    route.fulfill({
+      json: makeStubFlightDetail({
+        rating: "green",
+        staleAt: "2026-12-26T09:45:00Z",
+      }),
+    }),
+  );
+
+  await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+  const trigger = page.getByRole("button", { name: "LZA1 Synthetic Alpha Airfield" });
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("● GREEN").first()).toBeVisible();
+
+  await page.clock.fastForward(40 * 60 * 1000);
+
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("◆ PURPLE · stale").first()).toBeVisible();
+  expect(findings).toEqual(clean);
+});
+
+test("shows Connection dropped wording when connection drops mid-Mark and mid-Unmark", async ({
+  page,
+  context,
+  findings,
+}) => {
+  let hangPost = true;
+  const hangDelete = true;
+  let markStarted: (() => void) | null = null;
+  let unmarkStarted: (() => void) | null = null;
+  const markStartedPromise = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const unmarkStartedPromise = new Promise<void>((resolve) => {
+    unmarkStarted = resolve;
+  });
+
+  await page.route(`**/api/flights/${STUB_FLIGHT_ID}/mark`, async (route) => {
+    if (route.request().method() === "POST" && hangPost) {
+      markStarted?.();
+      await new Promise(() => {});
+      return;
+    }
+    if (route.request().method() === "DELETE" && hangDelete) {
+      unmarkStarted?.();
+      await new Promise(() => {});
+      return;
+    }
+    await route.fallback();
+  });
+
+  await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+  await expect(page.getByRole("button", { name: "Briefed, going with this" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Briefed, going with this" }).click();
+  await markStartedPromise;
+  await context.setOffline(true);
+
+  const markCard = page.locator('[data-slot="your-mark-card"]');
+  await expect(markCard.getByRole("alert")).toContainText(
+    "Connection dropped while saving your briefing mark",
+  );
+
+  // Recover online, complete Mark via default stub, then drop connection mid-Unmark
+  hangPost = false;
+  await context.setOffline(false);
+  await expect(page.getByRole("button", { name: "Briefed, going with this" })).toBeEnabled();
+  await page.getByRole("button", { name: "Briefed, going with this" }).click();
+  await expect(page.getByRole("button", { name: "Unmark" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Unmark" }).click();
+  await unmarkStartedPromise;
+  await context.setOffline(true);
+
+  await expect(markCard.getByRole("alert")).toContainText(
+    "Connection dropped while removing your briefing mark",
+  );
+
+  await context.setOffline(false);
+  expect(findings.violations).toEqual([]);
+  expect(findings.styles).toEqual([]);
+});

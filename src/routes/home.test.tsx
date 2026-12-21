@@ -1,0 +1,771 @@
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import type { FlightDetail, FlightList, MeResponse } from "@/api";
+import { client } from "@/api/client.gen";
+import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
+import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
+import { AuthProvider } from "@/lib/auth";
+import { resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { createQueryClient } from "@/lib/query";
+import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
+import { ThemeProvider } from "@/lib/theme";
+import { NotFoundPage, router } from "@/router";
+
+const TEST_ME: MeResponse = {
+  user_id: "00000000-0000-4000-8000-000000000001",
+  email: "pilot@example.test",
+  csrf_token: "home-csrf-token",
+  settings: {
+    display_name: "Test Pilot",
+    units: {
+      distance: "nm",
+      altitude: "ft",
+      wind: "kt",
+      mass: "kg",
+      fuel: "l",
+      temperature: "degC",
+    },
+    time_display: "utc",
+    theme: "system",
+  },
+  has_unverified_aircraft: false,
+  default_seed_edition: "2026-12-01-test",
+  default_seed_valid_from: "2026-12-01",
+  default_seed_valid_to: "2026-12-28",
+  default_seed_status: "ok",
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function renderHome(seedCache?: (queryClient: QueryClient) => void) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  seedCache?.(queryClient);
+
+  const testRouter = createRouter({
+    routeTree: router.routeTree,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    defaultNotFoundComponent: NotFoundPage,
+  });
+
+  const view = render(
+    <ThemeProvider defaultPreference="system">
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <RouterProvider router={testRouter} />
+        </AuthProvider>
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+
+  return { ...view, queryClient, testRouter };
+}
+
+function setOnline(online: boolean) {
+  Object.defineProperty(window.navigator, "onLine", {
+    configurable: true,
+    value: online,
+  });
+  onlineManager.setOnline(online);
+  window.dispatchEvent(new Event(online ? "online" : "offline"));
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  setOnline(true);
+  resetBriefingTrustStore();
+  client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+  vi.restoreAllMocks();
+});
+
+describe("HomePage", () => {
+  test("renders recent flights grouped by date with inset rails, compact split chip, and plain Briefing HHMMZ when unbriefed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+
+    const flights: FlightList = {
+      items: [
+        {
+          id: "00000000-0000-4000-8000-000000000701",
+          title: "Quick check: LZA1",
+          target_aerodrome: "LZA1",
+          etd_utc: "2026-12-26T10:00:00Z",
+          registration: "ZZ-TST1",
+          keep: false,
+          created_at: "2026-12-26T09:00:00Z",
+          updated_at: "2026-12-26T09:00:00Z",
+          latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+          latest_snapshot_created_at: "2026-12-26T09:00:00Z",
+          overall: { rating: "amber" },
+          auto_direction: { rating: "amber" },
+          oldest_input_at: "2026-12-26T08:55:00Z",
+          has_exceeds_red: true,
+        },
+        {
+          id: "00000000-0000-4000-8000-000000000702",
+          title: "Quick check: LZA2",
+          target_aerodrome: "LZA2",
+          etd_utc: "2026-12-27T08:30:00Z",
+          registration: null,
+          keep: false,
+          created_at: "2026-12-26T09:10:00Z",
+          updated_at: "2026-12-26T09:10:00Z",
+          latest_snapshot_id: null,
+          has_exceeds_red: false,
+        },
+      ],
+    };
+
+    const cachedDetail: FlightDetail = {
+      id: "00000000-0000-4000-8000-000000000701",
+      title: "Quick check: LZA1",
+      target_aerodrome: "LZA1",
+      etd_utc: "2026-12-26T10:00:00Z",
+      registration: "ZZ-TST1",
+      keep: false,
+      created_at: "2026-12-26T09:00:00Z",
+      updated_at: "2026-12-26T09:00:00Z",
+      change_since_mark: [],
+      latest_snapshot: {
+        id: "00000000-0000-4000-8000-000000000801",
+        created_at: "2026-12-26T09:00:00Z",
+        trigger: "create",
+        overall: { rating: "amber" },
+        auto_direction: { rating: "amber" },
+        inputs_status: {
+          degraded_checks: 0,
+          missing_inputs: [],
+          later_phase_count: 6,
+          summary: "",
+        },
+        oldest_input_at: "2026-12-26T08:55:00Z",
+        inputs: [],
+        findings: [
+          {
+            id: "f-xw",
+            kind: "check",
+            check_code: "crosswind",
+            subject: "LZA1",
+            rating: "purple",
+            sub_type: "judgement",
+            exceeds_red: true,
+            reason: "Gust exceeds RED",
+            input_ids: [],
+          },
+        ],
+        not_checked: [],
+        references: [],
+      },
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") return jsonResponse(flights);
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { container } = renderHome((qc) => {
+      qc.setQueryData(flightDetailQueryKey("00000000-0000-4000-8000-000000000701"), cachedDetail);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Today")).toBeInTheDocument();
+    expect(screen.getByText("Upcoming")).toBeInTheDocument();
+    expect(screen.getByText(/26 Dec 1000Z · ZZ-TST1/)).toBeInTheDocument();
+    expect(screen.getByText(/27 Dec 0830Z/)).toBeInTheDocument();
+    expect(container.querySelector('.rating-rail[data-rating="amber"]')).not.toBeNull();
+    const splitChip = container.querySelector(
+      '[data-slot="direction-chip"][data-split="judgement"]',
+    );
+    expect(splitChip).toHaveAttribute("aria-label", "AMBER, judgement needed");
+    expect(splitChip).toHaveTextContent("▲ AMBER");
+    expect(splitChip?.querySelector("svg")).not.toBeNull();
+    expect(container.textContent).not.toContain("\u26a0");
+    expect(container.textContent).not.toContain("\u2502");
+
+    const unbriefedRow = screen.getByRole("link", { name: /Quick check: LZA2/ });
+    expect(unbriefedRow).toHaveTextContent("Briefing 0830Z");
+    expect(unbriefedRow.querySelector('[data-slot="rating-chip"]')).toBeNull();
+    expect(unbriefedRow.querySelector('[data-slot="direction-chip"]')).toBeNull();
+    expect(unbriefedRow.querySelector(".rating-rail")).toBeNull();
+  });
+
+  test("renders empty state with Run your first quick check CTA", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderHome();
+
+    await waitFor(() => {
+      expect(screen.getByText("No flights or quick checks yet")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("link", { name: "Run your first quick check" })).toHaveAttribute(
+      "href",
+      "/quick-check",
+    );
+  });
+
+  test("shows unavailable state with Austro Control link, Not checked, advisory notice, and Retry when offline without cache", async () => {
+    setOnline(false);
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        throw new TypeError("Failed to fetch");
+      }),
+    });
+
+    renderHome();
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Loading flights...")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toHaveAttribute(
+      "href",
+      OFFICIAL_BRIEFING_URL,
+    );
+    expect(screen.getByLabelText("Not checked")).toBeInTheDocument();
+    expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
+  });
+
+  test("keeps fresh cached GREEN flights offline with Offline as of banner, degrades once stale or on online refetch failure, and keeps banner while retrying", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    let failFlights = false;
+    let holdRetry = false;
+    let resolveRetry: ((res: Response) => void) | null = null;
+
+    const greenFlights: FlightList = {
+      items: [
+        {
+          id: "00000000-0000-4000-8000-000000000701",
+          title: "Quick check: LZA1",
+          target_aerodrome: "LZA1",
+          etd_utc: "2026-12-26T10:00:00Z",
+          registration: "ZZ-TST1",
+          keep: false,
+          created_at: "2026-12-26T09:00:00Z",
+          updated_at: "2026-12-26T09:00:00Z",
+          latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+          latest_snapshot_created_at: "2026-12-26T09:00:00Z",
+          overall: { rating: "green" },
+          auto_direction: { rating: "green" },
+          oldest_input_at: "2026-12-26T08:55:00Z",
+          earliest_green_stale_at: "2026-12-26T11:00:00Z",
+          has_exceeds_red: false,
+        },
+      ],
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          if (holdRetry) {
+            return await new Promise<Response>((resolve) => {
+              resolveRetry = resolve;
+            });
+          }
+          if (failFlights) {
+            return jsonResponse({ message: "flights backend down" }, 500);
+          }
+          return jsonResponse(greenFlights);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { container, queryClient } = renderHome();
+
+    await waitFor(() => {
+      expect(screen.getByText("● GREEN")).toBeInTheDocument();
+    });
+
+    // offline alone keeps fresh GREEN and shows Offline, as of <time>
+    act(() => {
+      setOnline(false);
+    });
+
+    expect(screen.getByText(/Offline, as of 0915Z/i)).toBeInTheDocument();
+    expect(screen.getByText("● GREEN")).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
+
+    // background refetch failing solely due to being offline counts as offline, not online failure
+    failFlights = false;
+    await act(async () => {
+      const prevFetch = client.getConfig().fetch;
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async () => {
+          throw new TypeError("Failed to fetch");
+        }),
+      });
+      await queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY });
+      client.setConfig({ baseUrl: window.location.origin, fetch: prevFetch });
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("● GREEN")).toBeInTheDocument();
+
+    // coming back online + online refetch failure degrades GREEN to PURPLE stale
+    act(() => {
+      setOnline(true);
+    });
+    failFlights = true;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY });
+    });
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/could not load your flights/i);
+      expect(alert).not.toHaveTextContent(/flights backend down/i);
+      expect(alert).toHaveTextContent(/Retry/);
+    });
+    expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
+    expect(screen.getByText("◆ PURPLE · stale")).toBeInTheDocument();
+
+    // Retry while in-flight keeps banner and degraded state
+    holdRetry = true;
+    failFlights = false;
+    act(() => {
+      screen.getByRole("button", { name: "Retry" }).click();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Retrying..." })).toBeDisabled();
+    });
+    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
+
+    holdRetry = false;
+    act(() => {
+      resolveRetry?.(jsonResponse(greenFlights));
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("● GREEN")).toBeInTheDocument();
+    });
+  });
+
+  test("shows plain-language error banner without raw server text on 500 and logs detail via console.error", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          return jsonResponse({ message: "upstream exploded" }, 500);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderHome();
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not load your flights/i);
+    expect(document.body.textContent).not.toContain("upstream exploded");
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  test("aborts list Retry immediately when going offline mid-request and shows one single offline banner", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    let mode: "ok" | "fail" | "hang" = "ok";
+    let retryAborted = false;
+
+    const greenFlights: FlightList = {
+      items: [
+        {
+          id: "00000000-0000-4000-8000-000000000701",
+          title: "Quick check: LZA1",
+          target_aerodrome: "LZA1",
+          etd_utc: "2026-12-26T10:00:00Z",
+          registration: "ZZ-TST1",
+          keep: false,
+          created_at: "2026-12-26T09:00:00Z",
+          updated_at: "2026-12-26T09:00:00Z",
+          latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+          latest_snapshot_created_at: "2026-12-26T09:00:00Z",
+          overall: { rating: "green" },
+          auto_direction: { rating: "green" },
+          oldest_input_at: "2026-12-26T08:55:00Z",
+          earliest_green_stale_at: "2026-12-26T11:00:00Z",
+          has_exceeds_red: false,
+        },
+      ],
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          if (mode === "ok") return jsonResponse(greenFlights);
+          if (mode === "fail") return jsonResponse({ message: "upstream exploded" }, 500);
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              retryAborted = true;
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { container, queryClient } = renderHome();
+
+    await waitFor(() => {
+      expect(screen.getByText("● GREEN")).toBeInTheDocument();
+    });
+
+    mode = "fail";
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+
+    mode = "hang";
+    act(() => {
+      screen.getByRole("button", { name: "Retry" }).click();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Retrying..." })).toBeDisabled();
+    });
+
+    act(() => {
+      setOnline(false);
+    });
+
+    await waitFor(() => {
+      expect(retryAborted).toBe(true);
+      expect(screen.queryByRole("button", { name: "Retrying..." })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/Offline, as of 0915Z/i);
+    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
+  });
+
+  test("silently retries once after 500ms on a transient 500 and shows flights without an error alert", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let flightsCalls = 0;
+
+    const flights: FlightList = {
+      items: [
+        {
+          id: "00000000-0000-4000-8000-000000000701",
+          title: "Quick check: LZA1",
+          target_aerodrome: "LZA1",
+          etd_utc: "2026-12-26T10:00:00Z",
+          registration: "ZZ-TST1",
+          keep: false,
+          created_at: "2026-12-26T09:00:00Z",
+          updated_at: "2026-12-26T09:00:00Z",
+          latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+          latest_snapshot_created_at: "2026-12-26T09:00:00Z",
+          overall: { rating: "green" },
+          auto_direction: { rating: "green" },
+          oldest_input_at: "2026-12-26T08:55:00Z",
+          earliest_green_stale_at: "2026-12-26T11:00:00Z",
+          has_exceeds_red: false,
+        },
+      ],
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          flightsCalls += 1;
+          if (flightsCalls === 1) {
+            return jsonResponse({ message: "transient blip" }, 500);
+          }
+          return jsonResponse(flights);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createQueryClient();
+    const testRouter = createRouter({
+      routeTree: router.routeTree,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      defaultNotFoundComponent: NotFoundPage,
+    });
+
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <RouterProvider router={testRouter} />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(flightsCalls).toBe(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading flights...");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    expect(flightsCalls).toBe(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
+    expect(screen.getByText("● GREEN")).toBeInTheDocument();
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  test("shows error alert after 500ms retry on persistent 500 with visible Loading flights status during wait", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let flightsCalls = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          flightsCalls += 1;
+          return jsonResponse({ message: "server error" }, 500);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createQueryClient();
+    const testRouter = createRouter({
+      routeTree: router.routeTree,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      defaultNotFoundComponent: NotFoundPage,
+    });
+
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <RouterProvider router={testRouter} />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(flightsCalls).toBe(1);
+    const loadingText = screen.getByText("Loading flights...");
+    expect(screen.getByRole("status")).toContainElement(loadingText);
+    expect(loadingText).not.toHaveClass("sr-only");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    expect(flightsCalls).toBe(2);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/could not load your flights/i);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  test("does not retry flights load when offline or on 4xx errors", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let flightsCalls = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          flightsCalls += 1;
+          return jsonResponse({ message: "forbidden" }, 403);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createQueryClient();
+    const testRouter = createRouter({
+      routeTree: router.routeTree,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      defaultNotFoundComponent: NotFoundPage,
+    });
+
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <RouterProvider router={testRouter} />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(flightsCalls).toBe(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not load your flights/i);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(flightsCalls).toBe(1);
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  test("performs zero retries when offline on initial load", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    setOnline(false);
+    let flightsCalls = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          flightsCalls += 1;
+          throw new TypeError("Failed to fetch");
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const queryClient = createQueryClient();
+    const testRouter = createRouter({
+      routeTree: router.routeTree,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      defaultNotFoundComponent: NotFoundPage,
+    });
+
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <RouterProvider router={testRouter} />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/offline/i);
+    expect(screen.queryByText("Loading flights...")).not.toBeInTheDocument();
+    const callsAfterInitial = flightsCalls;
+    expect(callsAfterInitial).toBeLessThanOrEqual(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(flightsCalls).toBe(callsAfterInitial);
+  });
+
+  test("shows visible role=status waiting copy during a slow pending flights request without a silent 7s skeleton period", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderHome();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    const status = screen.getByRole("status");
+    const loadingText = screen.getByText("Loading flights...");
+    expect(status).toContainElement(loadingText);
+    expect(loadingText).not.toHaveClass("sr-only");
+
+    // Before 7s elapses, slow-wait notice appears
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(/still loading flights/i);
+  });
+});

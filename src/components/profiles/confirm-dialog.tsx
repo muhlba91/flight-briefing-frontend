@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -270,7 +271,7 @@ function ConfirmAircraftDialogBody({
   const matchesLastConfirmed = Boolean(lastConfirmedRev) && changedCount === 0;
 
   return (
-    <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+    <DialogContent className="max-h-[85dvh] sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>Review & confirm {label}</DialogTitle>
         <DialogDescription>
@@ -279,127 +280,41 @@ function ConfirmAircraftDialogBody({
         </DialogDescription>
       </DialogHeader>
 
-      {!lastConfirmedRev ? (
-        <div className="flex items-start gap-2 rounded-lg border border-info-border/60 bg-info-bg px-3 py-2 text-xs text-foreground">
-          <Info className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
-          <span>
-            No previously confirmed revision exists. Every value below is currently unconfirmed.
-          </span>
-        </div>
-      ) : matchesLastConfirmed ? (
-        <div className="flex items-start gap-2 rounded-lg border border-info-border/60 bg-info-bg px-3 py-2 text-xs text-foreground">
-          <Info className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
-          <span>All values match the last confirmed revision (rev {lastConfirmedRev.rev_no}).</span>
-        </div>
-      ) : (
-        <div className="flex items-start gap-2 rounded-lg border border-info-border/60 bg-info-bg px-3 py-2 text-xs text-foreground">
-          <Info className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
-          <span>
-            Highlighting {changedCount} change{changedCount === 1 ? "" : "s"} since last confirmed
-            revision (rev {lastConfirmedRev.rev_no}).
-          </span>
-        </div>
-      )}
-
-      <section
-        aria-label="Aircraft identity"
-        className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
-      >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold tracking-tight">Aircraft identity</h2>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {identityRows.length} fields
-          </span>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-border-strong text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
-                <th scope="col" className="py-2 pr-3">
-                  Field
-                </th>
-                <th scope="col" className="py-2 pr-3">
-                  Status
-                </th>
-                {lastConfirmedRev ? (
-                  <th scope="col" className="py-2 pr-3">
-                    Last confirmed (rev {lastConfirmedRev.rev_no})
-                  </th>
-                ) : null}
-                <th scope="col" className="py-2">
-                  Current (rev {currentRev.rev_no})
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {identityRows.map((row) => {
-                const isHighlighted = Boolean(lastConfirmedRev) && row.kind !== "unchanged";
-                return (
-                  <tr
-                    key={row.path}
-                    data-confirm-kind={row.kind}
-                    className={cn(
-                      "border-b border-border/60 align-top last:border-b-0",
-                      isHighlighted ? "bg-surface-subtle/70" : undefined,
-                    )}
-                  >
-                    <td className="py-2 pr-3 font-mono text-xs break-all text-foreground">
-                      {row.path}
-                    </td>
-                    <td className="py-2 pr-3 whitespace-nowrap">
-                      <span
-                        className={cn(
-                          "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
-                          lastConfirmedRev
-                            ? ROW_BADGE_CLASSES[row.kind]
-                            : "border-dashed border-muted-foreground bg-surface-subtle text-foreground",
-                        )}
-                      >
-                        {lastConfirmedRev ? ROW_BADGE_LABELS[row.kind] : "Unconfirmed"}
-                      </span>
-                    </td>
-                    {lastConfirmedRev ? (
-                      <td className="py-2 pr-3 font-mono text-xs tabular-nums">
-                        {row.kind === "added" ? (
-                          <span className="text-muted-foreground">not set</span>
-                        ) : row.kind === "unchanged" ? (
-                          <span className="text-muted-foreground">{row.previous}</span>
-                        ) : (
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground line-through">
-                            {row.previous}
-                          </span>
-                        )}
-                      </td>
-                    ) : null}
-                    <td className="py-2 font-mono text-xs tabular-nums">
-                      {isHighlighted ? (
-                        <span className="rounded bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground">
-                          {row.next}
-                        </span>
-                      ) : (
-                        <span className="font-semibold text-foreground">{row.next}</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section
-        aria-label={`Revision ${currentRev.rev_no} values`}
-        className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
-      >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold tracking-tight">Revision {currentRev.rev_no} values</h2>
-          <span className="text-xs text-muted-foreground tabular-nums">{rows.length} fields</span>
-        </div>
-
-        {rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No fields recorded in this revision.</p>
+      <DialogBody className="flex flex-col gap-4">
+        {!lastConfirmedRev ? (
+          <div className="flex items-start gap-2 rounded-lg border border-info-border/60 bg-info-bg px-3 py-2 text-xs text-foreground">
+            <Info className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
+            <span>
+              No previously confirmed revision exists. Every value below is currently unconfirmed.
+            </span>
+          </div>
+        ) : matchesLastConfirmed ? (
+          <div className="flex items-start gap-2 rounded-lg border border-info-border/60 bg-info-bg px-3 py-2 text-xs text-foreground">
+            <Info className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
+            <span>
+              All values match the last confirmed revision (rev {lastConfirmedRev.rev_no}).
+            </span>
+          </div>
         ) : (
+          <div className="flex items-start gap-2 rounded-lg border border-info-border/60 bg-info-bg px-3 py-2 text-xs text-foreground">
+            <Info className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
+            <span>
+              Highlighting {changedCount} change{changedCount === 1 ? "" : "s"} since last confirmed
+              revision (rev {lastConfirmedRev.rev_no}).
+            </span>
+          </div>
+        )}
+
+        <section
+          aria-label="Aircraft identity"
+          className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold tracking-tight">Aircraft identity</h2>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {identityRows.length} fields
+            </span>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
@@ -421,9 +336,8 @@ function ConfirmAircraftDialogBody({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => {
+                {identityRows.map((row) => {
                   const isHighlighted = Boolean(lastConfirmedRev) && row.kind !== "unchanged";
-                  const nextIsUnset = row.next === undefined || row.next === null;
                   return (
                     <tr
                       key={row.path}
@@ -453,31 +367,21 @@ function ConfirmAircraftDialogBody({
                           {row.kind === "added" ? (
                             <span className="text-muted-foreground">not set</span>
                           ) : row.kind === "unchanged" ? (
-                            <span className="text-muted-foreground">
-                              {formatLeafValue(row.previous)}
-                            </span>
+                            <span className="text-muted-foreground">{row.previous}</span>
                           ) : (
                             <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground line-through">
-                              {formatLeafValue(row.previous)}
+                              {row.previous}
                             </span>
                           )}
                         </td>
                       ) : null}
                       <td className="py-2 font-mono text-xs tabular-nums">
-                        {row.kind === "removed" ? (
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
-                            not set
-                          </span>
-                        ) : isHighlighted ? (
+                        {isHighlighted ? (
                           <span className="rounded bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground">
-                            {formatLeafValue(row.next)}
+                            {row.next}
                           </span>
-                        ) : nextIsUnset ? (
-                          <span className="text-muted-foreground">{formatLeafValue(row.next)}</span>
                         ) : (
-                          <span className="font-semibold text-foreground">
-                            {formatLeafValue(row.next)}
-                          </span>
+                          <span className="font-semibold text-foreground">{row.next}</span>
                         )}
                       </td>
                     </tr>
@@ -486,33 +390,138 @@ function ConfirmAircraftDialogBody({
               </tbody>
             </table>
           </div>
-        )}
-      </section>
+        </section>
 
-      {confirmError ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        <section
+          aria-label={`Revision ${currentRev.rev_no} values`}
+          className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
         >
-          <p className="font-semibold">{confirmError}</p>
-          {isConflict ? (
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  onReload();
-                  onClose();
-                }}
-                className="min-h-11 gap-1.5"
-              >
-                <RefreshCw className="size-4" aria-hidden="true" />
-                <span>Reload latest</span>
-              </Button>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold tracking-tight">
+              Revision {currentRev.rev_no} values
+            </h2>
+            <span className="text-xs text-muted-foreground tabular-nums">{rows.length} fields</span>
+          </div>
+
+          {rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No fields recorded in this revision.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border-strong text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
+                    <th scope="col" className="py-2 pr-3">
+                      Field
+                    </th>
+                    <th scope="col" className="py-2 pr-3">
+                      Status
+                    </th>
+                    {lastConfirmedRev ? (
+                      <th scope="col" className="py-2 pr-3">
+                        Last confirmed (rev {lastConfirmedRev.rev_no})
+                      </th>
+                    ) : null}
+                    <th scope="col" className="py-2">
+                      Current (rev {currentRev.rev_no})
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => {
+                    const isHighlighted = Boolean(lastConfirmedRev) && row.kind !== "unchanged";
+                    const nextIsUnset = row.next === undefined || row.next === null;
+                    return (
+                      <tr
+                        key={row.path}
+                        data-confirm-kind={row.kind}
+                        className={cn(
+                          "border-b border-border/60 align-top last:border-b-0",
+                          isHighlighted ? "bg-surface-subtle/70" : undefined,
+                        )}
+                      >
+                        <td className="py-2 pr-3 font-mono text-xs break-all text-foreground">
+                          {row.path}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap">
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
+                              lastConfirmedRev
+                                ? ROW_BADGE_CLASSES[row.kind]
+                                : "border-dashed border-muted-foreground bg-surface-subtle text-foreground",
+                            )}
+                          >
+                            {lastConfirmedRev ? ROW_BADGE_LABELS[row.kind] : "Unconfirmed"}
+                          </span>
+                        </td>
+                        {lastConfirmedRev ? (
+                          <td className="py-2 pr-3 font-mono text-xs tabular-nums">
+                            {row.kind === "added" ? (
+                              <span className="text-muted-foreground">not set</span>
+                            ) : row.kind === "unchanged" ? (
+                              <span className="text-muted-foreground">
+                                {formatLeafValue(row.previous)}
+                              </span>
+                            ) : (
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground line-through">
+                                {formatLeafValue(row.previous)}
+                              </span>
+                            )}
+                          </td>
+                        ) : null}
+                        <td className="py-2 font-mono text-xs tabular-nums">
+                          {row.kind === "removed" ? (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                              not set
+                            </span>
+                          ) : isHighlighted ? (
+                            <span className="rounded bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground">
+                              {formatLeafValue(row.next)}
+                            </span>
+                          ) : nextIsUnset ? (
+                            <span className="text-muted-foreground">
+                              {formatLeafValue(row.next)}
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-foreground">
+                              {formatLeafValue(row.next)}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          ) : null}
-        </div>
-      ) : null}
+          )}
+        </section>
+
+        {confirmError ? (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            <p className="font-semibold">{confirmError}</p>
+            {isConflict ? (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onReload();
+                    onClose();
+                  }}
+                  className="min-h-11 gap-1.5"
+                >
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  <span>Reload latest</span>
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </DialogBody>
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} className="min-h-11">

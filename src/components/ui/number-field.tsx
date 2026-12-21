@@ -19,16 +19,20 @@ function NumberField({
   return (
     <NumberFieldPrimitive.Root data-slot="number-field" id={id} {...props}>
       <NumberFieldPrimitive.Group className={cn("flex items-center gap-1", className)}>
-        <NumberFieldPrimitive.Decrement render={<Button variant="outline" size="icon" />}>
+        <NumberFieldPrimitive.Decrement
+          render={<Button variant="outline" size="icon" className="min-h-11 min-w-11 shrink-0" />}
+        >
           <MinusIcon aria-hidden="true" />
         </NumberFieldPrimitive.Decrement>
         <NumberFieldPrimitive.Input
           ref={inputRef}
           onBlur={onBlur}
           aria-invalid={invalid}
-          render={<Input className="font-mono" />}
+          render={<Input className="min-h-11 font-mono" />}
         />
-        <NumberFieldPrimitive.Increment render={<Button variant="outline" size="icon" />}>
+        <NumberFieldPrimitive.Increment
+          render={<Button variant="outline" size="icon" className="min-h-11 min-w-11 shrink-0" />}
+        >
           <PlusIcon aria-hidden="true" />
         </NumberFieldPrimitive.Increment>
       </NumberFieldPrimitive.Group>

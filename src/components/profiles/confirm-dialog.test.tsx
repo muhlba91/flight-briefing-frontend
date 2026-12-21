@@ -258,5 +258,14 @@ describe("ConfirmAircraftDialog", () => {
         expect(within(row).getAllByText("not set").length).toBeGreaterThanOrEqual(1);
       }
     }
+
+    const header = dialog.querySelector('[data-slot="dialog-header"]');
+    const body = dialog.querySelector('[data-slot="dialog-body"]');
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]');
+    expect(header).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(body?.contains(footer)).toBe(false);
+    expect(body?.contains(header)).toBe(false);
   });
 });

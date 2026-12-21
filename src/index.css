@@ -5,6 +5,7 @@
 @import "@fontsource/maple-mono/500.css";
 @import "@fontsource/maple-mono/600.css";
 @import "./tokens.css";
+@import "./components/aviation/aviation.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -78,7 +79,7 @@
     }
   }
 
-  /* ligatures would alter METAR groups such as /// and -> */
+  /* ligatures would alter METAR groups such as /// */
   .font-mono {
     font-feature-settings:
       "calt" 0,

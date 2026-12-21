@@ -1,6 +1,17 @@
 import { describe, expect, test } from "vitest";
 
-import { formatAviationTime, formatDataAge, formatDaylightMargin, formatUtcDate } from "@/lib/time";
+import {
+  CLOCK_SKEW_TOLERANCE_MS,
+  ceilToWholeMinute,
+  floorToWholeMinute,
+  formatAviationDateTime,
+  formatAviationTime,
+  formatDataAge,
+  formatDaylightEventTime,
+  formatDaylightMargin,
+  formatUtcDate,
+  isDeviceClockBehind,
+} from "@/lib/time";
 
 describe("formatAviationTime", () => {
   test("formats UTC time as hhmmZ", () => {
@@ -39,10 +50,54 @@ describe("formatAviationTime", () => {
   });
 });
 
+describe("formatAviationDateTime", () => {
+  test("formats UTC date and time as DD Mon hhmmZ", () => {
+    expect(formatAviationDateTime("2026-12-26T10:00:00Z", "utc")).toBe("26 Dec 1000Z");
+    expect(formatAviationDateTime("2026-01-05T08:30:00Z", "utc")).toBe("05 Jan 0830Z");
+  });
+
+  test("includes Vienna local time when display is local", () => {
+    expect(formatAviationDateTime("2026-12-26T10:00:00Z", "local")).toBe("26 Dec 1000Z (1100 LT)");
+    expect(formatAviationDateTime("2026-07-15T10:00:00Z", "local")).toBe("15 Jul 1000Z (1200 LT)");
+  });
+});
+
+describe("formatDaylightEventTime", () => {
+  test("ceils morning events and floors evening events", () => {
+    expect(formatDaylightEventTime("2026-12-21T06:05:19Z", "morning", "utc")).toBe("0606Z");
+    expect(formatDaylightEventTime("2026-12-21T06:05:19Z", "morning", "local")).toBe(
+      "0606Z (0706 LT)",
+    );
+    expect(formatDaylightEventTime("2026-12-21T15:04:59Z", "evening", "utc")).toBe("1504Z");
+    expect(formatDaylightEventTime("2026-12-21T15:04:59Z", "evening", "local")).toBe(
+      "1504Z (1604 LT)",
+    );
+  });
+
+  test("returns empty string for missing or invalid timestamps", () => {
+    expect(formatDaylightEventTime(null, "morning", "utc")).toBe("");
+    expect(formatDaylightEventTime(undefined, "evening", "utc")).toBe("");
+    expect(formatDaylightEventTime("not-a-date", "morning", "utc")).toBe("");
+  });
+});
+
 describe("formatUtcDate", () => {
   test("formats UTC calendar date as YYYY-MM-DD", () => {
     expect(formatUtcDate("2026-12-26T23:30:00Z")).toBe("2026-12-26");
     expect(formatUtcDate("2027-01-05T00:10:00Z")).toBe("2027-01-05");
+  });
+});
+
+describe("isDeviceClockBehind", () => {
+  const now = new Date("2026-12-26T12:00:00Z");
+
+  test("returns true only when reference time is more than CLOCK_SKEW_TOLERANCE_MS ahead", () => {
+    expect(CLOCK_SKEW_TOLERANCE_MS).toBe(2 * 60 * 1000);
+    expect(isDeviceClockBehind("2026-12-26T12:02:00Z", now)).toBe(false);
+    expect(isDeviceClockBehind("2026-12-26T12:02:01Z", now)).toBe(true);
+    expect(isDeviceClockBehind("2026-12-26T11:50:00Z", now)).toBe(false);
+    expect(isDeviceClockBehind(null, now)).toBe(false);
+    expect(isDeviceClockBehind("invalid", now)).toBe(false);
   });
 });
 
@@ -51,7 +106,13 @@ describe("formatDataAge", () => {
 
   test.each([
     ["under one minute", "2026-12-26T11:59:25Z", "< 1 min ago"],
-    ["future timestamp clamped to zero", "2026-12-26T12:05:00Z", "< 1 min ago"],
+    ["future timestamp within skew tolerance", "2026-12-26T12:02:00Z", "< 1 min ago"],
+    [
+      "future timestamp beyond skew tolerance",
+      "2026-12-26T12:02:01Z",
+      "device clock behind server",
+    ],
+    ["five minutes in future", "2026-12-26T12:05:00Z", "device clock behind server"],
     ["twelve minutes", "2026-12-26T11:48:00Z", "12 min ago"],
     ["exact two hours", "2026-12-26T10:00:00Z", "2 h ago"],
     ["two hours five minutes", "2026-12-26T09:55:00Z", "2 h 5 min ago"],
@@ -77,5 +138,31 @@ describe("formatDaylightMargin", () => {
 
   test("rejects non-finite input", () => {
     expect(() => formatDaylightMargin(Number.NaN)).toThrow(RangeError);
+  });
+});
+
+describe("ceilToWholeMinute and floorToWholeMinute", () => {
+  test("rounds up non-zero seconds and milliseconds to the next whole minute", () => {
+    expect(ceilToWholeMinute("2026-12-21T06:05:19Z").toISOString()).toBe(
+      "2026-12-21T06:06:00.000Z",
+    );
+    expect(ceilToWholeMinute("2026-12-21T06:05:00.001Z").toISOString()).toBe(
+      "2026-12-21T06:06:00.000Z",
+    );
+    expect(ceilToWholeMinute("2026-12-21T06:05:00.000Z").toISOString()).toBe(
+      "2026-12-21T06:05:00.000Z",
+    );
+  });
+
+  test("rounds down seconds and milliseconds to the whole minute", () => {
+    expect(floorToWholeMinute("2026-12-21T15:04:16Z").toISOString()).toBe(
+      "2026-12-21T15:04:00.000Z",
+    );
+    expect(floorToWholeMinute("2026-12-21T15:04:59.999Z").toISOString()).toBe(
+      "2026-12-21T15:04:00.000Z",
+    );
+    expect(floorToWholeMinute("2026-12-21T15:04:00.000Z").toISOString()).toBe(
+      "2026-12-21T15:04:00.000Z",
+    );
   });
 });

@@ -20,6 +20,7 @@ import { MessageList } from "@/components/profiles/plausibility-messages";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -371,168 +372,174 @@ function AircraftTypeEditorForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field>
-          <FieldLabel htmlFor="type-code">Type code</FieldLabel>
-          <Input
-            id="type-code"
-            value={code}
-            onChange={(e) => {
-              clearConflict();
-              setCode(e.target.value.toUpperCase());
-            }}
-            placeholder="e.g. PA-28-TST"
-            className="min-h-11 font-mono uppercase"
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="type-name">Display name</FieldLabel>
-          <Input
-            id="type-name"
-            value={name}
-            onChange={(e) => {
-              clearConflict();
-              setName(e.target.value);
-            }}
-            placeholder="e.g. PA-28 Test Trainer"
-            className="min-h-11"
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="type-xwind">Max crosswind (kt)</FieldLabel>
-          <Input
-            id="type-xwind"
-            type="number"
-            min={1}
-            step={1}
-            value={maxCrosswind}
-            onChange={(e) => {
-              clearConflict();
-              setMaxCrosswind(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="type-mtow">MTOW (kg)</FieldLabel>
-          <Input
-            id="type-mtow"
-            type="number"
-            min={1}
-            step={1}
-            value={mtow}
-            onChange={(e) => {
-              clearConflict();
-              setMtow(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="type-total-fuel">Total fuel (l)</FieldLabel>
-          <Input
-            id="type-total-fuel"
-            type="number"
-            min={1}
-            step={0.5}
-            value={totalFuel}
-            onChange={(e) => {
-              clearConflict();
-              setTotalFuel(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="type-usable-fuel">Usable fuel (l)</FieldLabel>
-          <Input
-            id="type-usable-fuel"
-            type="number"
-            min={1}
-            step={0.5}
-            value={usableFuel}
-            onChange={(e) => {
-              clearConflict();
-              setUsableFuel(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="type-unusable-fuel">Unusable fuel (l)</FieldLabel>
-          <Input
-            id="type-unusable-fuel"
-            type="number"
-            min={0}
-            step={0.5}
-            value={unusableFuel}
-            onChange={(e) => {
-              clearConflict();
-              setUnusableFuel(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="type-cruise-tas">Cruise TAS (kt)</FieldLabel>
-          <Input
-            id="type-cruise-tas"
-            type="number"
-            min={1}
-            step={1}
-            value={cruiseTas}
-            onChange={(e) => {
-              clearConflict();
-              setCruiseTas(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="type-cruise-flow">Cruise fuel flow (l/h)</FieldLabel>
-          <Input
-            id="type-cruise-flow"
-            type="number"
-            min={1}
-            step={0.5}
-            value={cruiseFlow}
-            onChange={(e) => {
-              clearConflict();
-              setCruiseFlow(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
-      </div>
-
-      <CompanionFieldsNotice dropped={previewTypeCompanions.dropped} />
-
-      {formError ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-        >
-          <p className="font-semibold">{formError}</p>
-          <MessageList messages={extractValidationMessages(mutation.error)} />
-          {showReloadLatest ? (
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  onReload();
-                  onClose();
-                }}
-                className="min-h-11 gap-1.5"
-              >
-                <RefreshCw className="size-4" aria-hidden="true" />
-                <span>Reload latest</span>
-              </Button>
-            </div>
-          ) : null}
+    <form
+      onSubmit={handleSubmit}
+      noValidate
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      <DialogBody className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="type-code">Type code</FieldLabel>
+            <Input
+              id="type-code"
+              value={code}
+              onChange={(e) => {
+                clearConflict();
+                setCode(e.target.value.toUpperCase());
+              }}
+              placeholder="e.g. PA-28-TST"
+              className="min-h-11 font-mono uppercase"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="type-name">Display name</FieldLabel>
+            <Input
+              id="type-name"
+              value={name}
+              onChange={(e) => {
+                clearConflict();
+                setName(e.target.value);
+              }}
+              placeholder="e.g. PA-28 Test Trainer"
+              className="min-h-11"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="type-xwind">Max crosswind (kt)</FieldLabel>
+            <Input
+              id="type-xwind"
+              type="number"
+              min={1}
+              step={1}
+              value={maxCrosswind}
+              onChange={(e) => {
+                clearConflict();
+                setMaxCrosswind(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="type-mtow">MTOW (kg)</FieldLabel>
+            <Input
+              id="type-mtow"
+              type="number"
+              min={1}
+              step={1}
+              value={mtow}
+              onChange={(e) => {
+                clearConflict();
+                setMtow(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="type-total-fuel">Total fuel (l)</FieldLabel>
+            <Input
+              id="type-total-fuel"
+              type="number"
+              min={1}
+              step={0.5}
+              value={totalFuel}
+              onChange={(e) => {
+                clearConflict();
+                setTotalFuel(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="type-usable-fuel">Usable fuel (l)</FieldLabel>
+            <Input
+              id="type-usable-fuel"
+              type="number"
+              min={1}
+              step={0.5}
+              value={usableFuel}
+              onChange={(e) => {
+                clearConflict();
+                setUsableFuel(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="type-unusable-fuel">Unusable fuel (l)</FieldLabel>
+            <Input
+              id="type-unusable-fuel"
+              type="number"
+              min={0}
+              step={0.5}
+              value={unusableFuel}
+              onChange={(e) => {
+                clearConflict();
+                setUnusableFuel(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="type-cruise-tas">Cruise TAS (kt)</FieldLabel>
+            <Input
+              id="type-cruise-tas"
+              type="number"
+              min={1}
+              step={1}
+              value={cruiseTas}
+              onChange={(e) => {
+                clearConflict();
+                setCruiseTas(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="type-cruise-flow">Cruise fuel flow (l/h)</FieldLabel>
+            <Input
+              id="type-cruise-flow"
+              type="number"
+              min={1}
+              step={0.5}
+              value={cruiseFlow}
+              onChange={(e) => {
+                clearConflict();
+                setCruiseFlow(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
         </div>
-      ) : null}
+
+        <CompanionFieldsNotice dropped={previewTypeCompanions.dropped} />
+
+        {formError ? (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            <p className="font-semibold">{formError}</p>
+            <MessageList messages={extractValidationMessages(mutation.error)} />
+            {showReloadLatest ? (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onReload();
+                    onClose();
+                  }}
+                  className="min-h-11 gap-1.5"
+                >
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  <span>Reload latest</span>
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </DialogBody>
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
@@ -559,7 +566,7 @@ export function AircraftTypeEditorDialog({
 }: AircraftTypeDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(isOpen) => (!isOpen ? onClose() : undefined)}>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[85dvh] sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{editing ? `Edit ${editing.code}` : "Add aircraft type"}</DialogTitle>
           <DialogDescription>
@@ -800,160 +807,168 @@ function RegistrationEditorForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field>
-          <FieldLabel htmlFor="reg-callsign">Registration</FieldLabel>
-          <Input
-            id="reg-callsign"
-            value={registration}
-            onChange={(e) => {
-              clearConflict();
-              setRegistration(e.target.value.toUpperCase());
-            }}
-            placeholder="e.g. OE-TST1"
-            className="min-h-11 font-mono uppercase"
-          />
-        </Field>
-
-        <Field>
-          <FieldLabel htmlFor="reg-type">Aircraft type</FieldLabel>
-          <Select
-            items={typeOptions}
-            value={typeId}
-            onValueChange={(value) => {
-              if (typeof value === "string") {
+    <form
+      onSubmit={handleSubmit}
+      noValidate
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      <DialogBody className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="reg-callsign">Registration</FieldLabel>
+            <Input
+              id="reg-callsign"
+              value={registration}
+              onChange={(e) => {
                 clearConflict();
-                setTypeId(value);
-              }
-            }}
-          >
-            <SelectTrigger id="reg-type" className="min-h-11 w-full">
-              <SelectValue placeholder="Select aircraft type" />
-            </SelectTrigger>
-            <SelectContent>
-              {typeOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value} className="min-h-11">
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
+                setRegistration(e.target.value.toUpperCase());
+              }}
+              placeholder="e.g. OE-TST1"
+              className="min-h-11 font-mono uppercase"
+            />
+          </Field>
 
-        <Field>
-          <FieldLabel htmlFor="reg-empty-mass">Empty mass (kg)</FieldLabel>
-          <Input
-            id="reg-empty-mass"
-            type="number"
-            min={1}
-            step={0.5}
-            value={emptyMass}
-            onChange={(e) => {
-              clearConflict();
-              setEmptyMass(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
+          <Field>
+            <FieldLabel htmlFor="reg-type">Aircraft type</FieldLabel>
+            <Select
+              items={typeOptions}
+              value={typeId}
+              onValueChange={(value) => {
+                if (typeof value === "string") {
+                  clearConflict();
+                  setTypeId(value);
+                }
+              }}
+            >
+              <SelectTrigger id="reg-type" className="min-h-11 w-full">
+                <SelectValue placeholder="Select aircraft type" />
+              </SelectTrigger>
+              <SelectContent>
+                {typeOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value} className="min-h-11">
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
 
-        <Field>
-          <FieldLabel htmlFor="reg-empty-arm">Empty arm (m)</FieldLabel>
-          <Input
-            id="reg-empty-arm"
-            type="number"
-            min={0.01}
-            step={0.001}
-            value={emptyArm}
-            onChange={(e) => {
-              clearConflict();
-              setEmptyArm(e.target.value);
-            }}
-            className="min-h-11 font-mono tabular-nums"
-          />
-        </Field>
+          <Field>
+            <FieldLabel htmlFor="reg-empty-mass">Empty mass (kg)</FieldLabel>
+            <Input
+              id="reg-empty-mass"
+              type="number"
+              min={1}
+              step={0.5}
+              value={emptyMass}
+              onChange={(e) => {
+                clearConflict();
+                setEmptyMass(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
 
-        <Field data-invalid={Boolean(fuelFactorError)}>
-          <FieldLabel htmlFor="reg-fuel-factor">Fuel-flow factor (%, optional)</FieldLabel>
-          <Input
-            id="reg-fuel-factor"
-            type="text"
-            inputMode="decimal"
-            aria-invalid={Boolean(fuelFactorError)}
-            value={fuelFlowFactor}
-            onChange={(e) => {
-              clearConflict();
-              setFuelFactorError(null);
-              setFuelFlowFactor(e.target.value);
-            }}
-            placeholder="e.g. 5"
-            className="min-h-11 font-mono tabular-nums"
-          />
-          {fuelFactorError ? <FieldError>{fuelFactorError}</FieldError> : null}
-        </Field>
+          <Field>
+            <FieldLabel htmlFor="reg-empty-arm">Empty arm (m)</FieldLabel>
+            <Input
+              id="reg-empty-arm"
+              type="number"
+              min={0.01}
+              step={0.001}
+              value={emptyArm}
+              onChange={(e) => {
+                clearConflict();
+                setEmptyArm(e.target.value);
+              }}
+              className="min-h-11 font-mono tabular-nums"
+            />
+          </Field>
 
-        <Field data-invalid={Boolean(weighingDateError)}>
-          <FieldLabel htmlFor="reg-weighing-date">Weighing date (YYYY-MM-DD, optional)</FieldLabel>
-          <Input
-            id="reg-weighing-date"
-            type="text"
-            aria-invalid={Boolean(weighingDateError)}
-            value={weighingDate}
-            onChange={(e) => {
-              clearConflict();
-              setWeighingDateError(null);
-              setWeighingDate(e.target.value);
-            }}
-            placeholder="YYYY-MM-DD"
-            className="min-h-11 font-mono"
-          />
-          {weighingDateError ? <FieldError>{weighingDateError}</FieldError> : null}
-        </Field>
-      </div>
+          <Field data-invalid={Boolean(fuelFactorError)}>
+            <FieldLabel htmlFor="reg-fuel-factor">Fuel-flow factor (%, optional)</FieldLabel>
+            <Input
+              id="reg-fuel-factor"
+              type="text"
+              inputMode="decimal"
+              aria-invalid={Boolean(fuelFactorError)}
+              value={fuelFlowFactor}
+              onChange={(e) => {
+                clearConflict();
+                setFuelFactorError(null);
+                setFuelFlowFactor(e.target.value);
+              }}
+              placeholder="e.g. 5"
+              className="min-h-11 font-mono tabular-nums"
+            />
+            {fuelFactorError ? <FieldError>{fuelFactorError}</FieldError> : null}
+          </Field>
 
-      <CompanionFieldsNotice dropped={previewWbCompanions.dropped} />
-
-      <Field orientation="horizontal">
-        <input
-          id="reg-active"
-          type="checkbox"
-          checked={active}
-          onChange={(e) => {
-            clearConflict();
-            setActive(e.target.checked);
-          }}
-          className="size-5 rounded border border-input accent-primary"
-        />
-        <FieldLabel htmlFor="reg-active" className="min-h-11 items-center">
-          Active registration (available in flight pickers)
-        </FieldLabel>
-      </Field>
-
-      {formError ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-        >
-          <p className="font-semibold">{formError}</p>
-          <MessageList messages={extractValidationMessages(mutation.error)} />
-          {showReloadLatest ? (
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  onReload();
-                  onClose();
-                }}
-                className="min-h-11 gap-1.5"
-              >
-                <RefreshCw className="size-4" aria-hidden="true" />
-                <span>Reload latest</span>
-              </Button>
-            </div>
-          ) : null}
+          <Field data-invalid={Boolean(weighingDateError)}>
+            <FieldLabel htmlFor="reg-weighing-date">
+              Weighing date (YYYY-MM-DD, optional)
+            </FieldLabel>
+            <Input
+              id="reg-weighing-date"
+              type="text"
+              aria-invalid={Boolean(weighingDateError)}
+              value={weighingDate}
+              onChange={(e) => {
+                clearConflict();
+                setWeighingDateError(null);
+                setWeighingDate(e.target.value);
+              }}
+              placeholder="YYYY-MM-DD"
+              className="min-h-11 font-mono"
+            />
+            {weighingDateError ? <FieldError>{weighingDateError}</FieldError> : null}
+          </Field>
         </div>
-      ) : null}
+
+        <CompanionFieldsNotice dropped={previewWbCompanions.dropped} />
+
+        <Field orientation="horizontal">
+          <input
+            id="reg-active"
+            type="checkbox"
+            checked={active}
+            onChange={(e) => {
+              clearConflict();
+              setActive(e.target.checked);
+            }}
+            className="size-5 rounded border border-input accent-primary"
+          />
+          <FieldLabel htmlFor="reg-active" className="min-h-11 items-center">
+            Active registration (available in flight pickers)
+          </FieldLabel>
+        </Field>
+
+        {formError ? (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            <p className="font-semibold">{formError}</p>
+            <MessageList messages={extractValidationMessages(mutation.error)} />
+            {showReloadLatest ? (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onReload();
+                    onClose();
+                  }}
+                  className="min-h-11 gap-1.5"
+                >
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  <span>Reload latest</span>
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </DialogBody>
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
@@ -981,7 +996,7 @@ export function RegistrationEditorDialog({
 }: RegistrationDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(isOpen) => (!isOpen ? onClose() : undefined)}>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[85dvh] sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
             {editing ? `Edit ${editing.registration}` : "Add aircraft registration"}

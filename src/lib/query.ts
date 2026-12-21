@@ -1,4 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+import { getFlightFailureState, markFlightRetrying, markListRetrying } from "@/lib/briefing-trust";
 
 const MAX_QUERY_RETRIES = 2;
 const DEFAULT_STALE_TIME_MS = 30_000;
@@ -24,6 +27,9 @@ function extractHttpStatus(error: unknown): number | undefined {
 }
 
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return false;
+  }
   if (failureCount >= MAX_QUERY_RETRIES) {
     return false;
   }
@@ -38,6 +44,7 @@ export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
+        networkMode: "always",
         staleTime: DEFAULT_STALE_TIME_MS,
         gcTime: DEFAULT_GC_TIME_MS,
         retry: shouldRetryQuery,
@@ -48,4 +55,46 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
+}
+
+export function attachOnlineReconnectRefetch(queryClient: QueryClient): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
+  let wasOffline = typeof navigator !== "undefined" ? !navigator.onLine : false;
+
+  const handleOffline = () => {
+    wasOffline = true;
+  };
+
+  const handleOnline = () => {
+    if (!wasOffline) {
+      return;
+    }
+    wasOffline = false;
+    for (const query of queryClient.getQueryCache().findAll({ type: "active" })) {
+      const key = query.queryKey;
+      if (key.length === 1 && key[0] === "flights") {
+        markListRetrying();
+      } else if (key.length === 2 && key[0] === "flights" && typeof key[1] === "string") {
+        const failure = getFlightFailureState(key[1]);
+        if (failure && failure.source !== "refresh") {
+          markFlightRetrying(key[1]);
+        }
+      }
+    }
+    void queryClient.refetchQueries({ type: "active" });
+  };
+
+  window.addEventListener("offline", handleOffline);
+  window.addEventListener("online", handleOnline);
+  return () => {
+    window.removeEventListener("offline", handleOffline);
+    window.removeEventListener("online", handleOnline);
+  };
+}
+
+export function useReconnectRefetch(queryClient: QueryClient): void {
+  useEffect(() => attachOnlineReconnectRefetch(queryClient), [queryClient]);
 }

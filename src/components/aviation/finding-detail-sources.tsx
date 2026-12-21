@@ -1,0 +1,227 @@
+import { Check, Copy } from "lucide-react";
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { TimeDisplay } from "@/lib/time";
+
+import {
+  formatDistanceElev,
+  formatInputStatus,
+  formatStationCategory,
+  type StationGapItem,
+  tryFormatAge,
+  tryFormatTime,
+} from "./finding-detail-values";
+import type { SnapshotInput } from "./types";
+
+function VerbatimPayloadBlock({ input }: { input: SnapshotInput }) {
+  const [copied, setCopied] = useState(false);
+
+  if (!input.payload) {
+    return null;
+  }
+
+  const payload = input.payload;
+  const station = input.station_icao ?? input.subject;
+
+  const handleCopy = () => {
+    if (!navigator.clipboard?.writeText) {
+      return;
+    }
+    void navigator.clipboard
+      .writeText(payload)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1800);
+      })
+      .catch(() => {
+        setCopied(false);
+      });
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-xs font-semibold text-muted-foreground">
+          {`${station} ${input.source.toUpperCase()}`}
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={handleCopy}
+          aria-label={`Copy ${station} ${input.source.toUpperCase()} source text`}
+          className="min-h-11 gap-1.5 px-2.5 text-xs font-semibold text-primary hover:bg-accent hover:text-accent-foreground"
+        >
+          {copied ? (
+            <>
+              <Check className="size-3.5" aria-hidden="true" />
+              <span>Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="size-3.5" aria-hidden="true" />
+              <span>Copy</span>
+            </>
+          )}
+        </Button>
+      </div>
+      <pre className="overflow-x-auto rounded-lg border border-border bg-surface-subtle p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-foreground">
+        {payload}
+      </pre>
+    </div>
+  );
+}
+
+export interface FindingDetailSourcesProps {
+  stationGaps: readonly StationGapItem[];
+  contributingInputs: readonly SnapshotInput[];
+  deviceNow: Date;
+  timeDisplay: TimeDisplay;
+}
+
+export function FindingDetailSources({
+  stationGaps,
+  contributingInputs,
+  deviceNow,
+  timeDisplay,
+}: FindingDetailSourcesProps) {
+  const verbatimInputs = contributingInputs.filter(
+    (input) => typeof input.payload === "string" && input.payload.trim().length > 0,
+  );
+
+  return (
+    <>
+      {stationGaps.length > 0 ? (
+        <section className="space-y-2 border-t border-border-soft pt-3">
+          <h3 className="text-[11px] font-bold tracking-[0.08em] text-muted-foreground uppercase">
+            Station gaps & substitution
+          </h3>
+          <ul className="space-y-2">
+            {stationGaps.map((gap) => (
+              <li
+                key={gap.key}
+                className="rounded-lg border border-border-soft bg-surface-subtle px-3 py-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono font-semibold text-foreground">
+                    {`${gap.station} ${gap.source}`}
+                  </span>
+                  <span className="rounded-full border border-border-strong bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground">
+                    {formatInputStatus(gap.status)}
+                  </span>
+                </div>
+                <p className="mt-1 text-muted-foreground">{gap.reason}</p>
+                {gap.substitute ? (
+                  <p className="mt-0.5 font-mono text-[11px] text-foreground">
+                    {`Substitute: ${gap.substitute}`}
+                  </p>
+                ) : null}
+                {gap.status === "not_yet_available" && gap.expectedAt ? (
+                  <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                    {`Expected around ${tryFormatTime(gap.expectedAt, timeDisplay)}`}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {contributingInputs.length > 0 ? (
+        <section className="space-y-2 border-t border-border-soft pt-3">
+          <h3 className="text-[11px] font-bold tracking-[0.08em] text-muted-foreground uppercase">
+            Stations and sources
+          </h3>
+          <div className="overflow-x-auto rounded-lg border border-border-soft">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-border-soft bg-surface-subtle text-[11px] font-bold text-muted-foreground">
+                  <th className="px-2.5 py-2">Station</th>
+                  <th className="px-2.5 py-2">Report</th>
+                  <th className="px-2.5 py-2">Dist / elev</th>
+                  <th className="px-2.5 py-2">Age</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-soft">
+                {contributingInputs.map((input) => {
+                  const station = input.station_icao ?? input.subject;
+                  const hasReportData = input.status === "ok" || input.status === "stale";
+                  const reportTime = hasReportData
+                    ? tryFormatTime(input.issued_at, timeDisplay)
+                    : "-";
+                  const issuedAge = hasReportData ? tryFormatAge(input.issued_at, deviceNow) : null;
+                  const fetchedAge = hasReportData
+                    ? tryFormatAge(input.fetched_at, deviceNow)
+                    : null;
+                  const showSecondaryFetch = Boolean(
+                    issuedAge && fetchedAge && fetchedAge !== issuedAge,
+                  );
+
+                  return (
+                    <tr key={input.id}>
+                      <td className="px-2.5 py-2 align-top">
+                        <div className="font-mono font-semibold text-foreground">{station}</div>
+                        {input.station_category ? (
+                          <div className="text-[11px] text-muted-foreground">
+                            {formatStationCategory(input.station_category)}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-2.5 py-2 align-top font-mono text-foreground">
+                        <div>{input.source.toUpperCase()}</div>
+                        {input.status !== "ok" ? (
+                          <div className="font-sans text-[11px] font-semibold text-muted-foreground">
+                            {formatInputStatus(input.status)}
+                          </div>
+                        ) : null}
+                        <div className="text-[11px] text-muted-foreground">{reportTime}</div>
+                      </td>
+                      <td className="px-2.5 py-2 align-top font-mono text-muted-foreground">
+                        {formatDistanceElev(input)}
+                      </td>
+                      <td className="px-2.5 py-2 align-top whitespace-nowrap text-muted-foreground">
+                        {issuedAge ? (
+                          <>
+                            <div>{issuedAge}</div>
+                            {showSecondaryFetch ? (
+                              <div className="text-[11px]">
+                                {fetchedAge === "device clock behind server"
+                                  ? fetchedAge
+                                  : `fetched ${fetchedAge}`}
+                              </div>
+                            ) : null}
+                          </>
+                        ) : fetchedAge ? (
+                          <div>
+                            {fetchedAge === "device clock behind server"
+                              ? fetchedAge
+                              : `fetched ${fetchedAge}`}
+                          </div>
+                        ) : (
+                          <span>-</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      {verbatimInputs.length > 0 ? (
+        <section className="space-y-2.5 border-t border-border-soft pt-3">
+          <h3 className="text-[11px] font-bold tracking-[0.08em] text-muted-foreground uppercase">
+            Verbatim source text
+          </h3>
+          <div className="space-y-3">
+            {verbatimInputs.map((input) => (
+              <VerbatimPayloadBlock key={input.id} input={input} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </>
+  );
+}

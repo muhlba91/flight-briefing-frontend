@@ -3,9 +3,16 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { client } from "@/api/client.gen";
 import {
   ApiRequestError,
+  BRIEFING_ACTION_TIMEOUT_MS,
+  DEFAULT_REQUEST_TIMEOUT_MS,
   isImportResponse,
+  isOfflineAbortError,
+  isTimeoutError,
+  resetRequestTimeoutMs,
   resolveSameOriginApiUrl,
+  setBriefingActionTimeoutMs,
   setCsrfToken,
+  setRequestTimeoutMs,
   subscribeUnauthorized,
   unwrapApiResult,
 } from "@/lib/api-client";
@@ -16,7 +23,9 @@ describe("api-client interceptors", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     setCsrfToken(null);
+    resetRequestTimeoutMs();
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
     vi.restoreAllMocks();
   });
@@ -91,6 +100,192 @@ describe("api-client interceptors", () => {
       unsubscribe();
     }
   });
+
+  test("aborts hanging requests after configured timeout and composes cleanly with caller signal", async () => {
+    vi.useFakeTimers();
+    expect(DEFAULT_REQUEST_TIMEOUT_MS).toBe(30_000);
+    expect(BRIEFING_ACTION_TIMEOUT_MS).toBe(65_000);
+    setRequestTimeoutMs(500);
+
+    let abortedByTimeout = false;
+    const hangingFetch = vi.fn(
+      (input: RequestInfo | URL) =>
+        new Promise<Response>((_, reject) => {
+          const req = input instanceof Request ? input : new Request(input);
+          req.signal.addEventListener("abort", () => {
+            abortedByTimeout = true;
+            reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    );
+
+    client.setConfig({ baseUrl: window.location.origin, fetch: hangingFetch });
+
+    const pending = client.post({ url: "/api/flights/123/mark" });
+    await vi.advanceTimersByTimeAsync(500);
+    const result = await pending;
+
+    expect(abortedByTimeout).toBe(true);
+    expect(() => unwrapApiResult(result)).toThrow(/timed out/i);
+
+    // caller-supplied signal aborts an in-flight request before timeout
+    let abortedByCaller = false;
+    const callerController = new AbortController();
+    let fetchStarted: (() => void) | null = null;
+    const fetchStartedPromise = new Promise<void>((resolve) => {
+      fetchStarted = resolve;
+    });
+    const callerFetch = vi.fn(
+      (input: RequestInfo | URL) =>
+        new Promise<Response>((_, reject) => {
+          const req = input instanceof Request ? input : new Request(input);
+          req.signal.addEventListener("abort", () => {
+            abortedByCaller = true;
+            reject(new DOMException("Caller aborted", "AbortError"));
+          });
+          fetchStarted?.();
+        }),
+    );
+
+    client.setConfig({ baseUrl: window.location.origin, fetch: callerFetch });
+    const callerPending = client.get({ url: "/api/flights", signal: callerController.signal });
+    await fetchStartedPromise;
+    callerController.abort();
+    const callerResult = await callerPending;
+    expect(abortedByCaller).toBe(true);
+    expect(callerResult.error).toBeDefined();
+  });
+
+  test("uses 65s briefing action timeout for create and refresh and 30s default for mark, delete and reads", async () => {
+    vi.useFakeTimers();
+    const makeHangingFetch = () =>
+      vi.fn(
+        (input: RequestInfo | URL) =>
+          new Promise<Response>((_, reject) => {
+            const req = input instanceof Request ? input : new Request(input);
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          }),
+      );
+
+    client.setConfig({ baseUrl: window.location.origin, fetch: makeHangingFetch() });
+
+    let createSettled = false;
+    const createPromise = client.post({ url: "/api/flights", body: {} }).then((res) => {
+      createSettled = true;
+      return res;
+    });
+    let refreshSettled = false;
+    const refreshPromise = client.post({ url: "/api/flights/123/refresh" }).then((res) => {
+      refreshSettled = true;
+      return res;
+    });
+    let markSettled = false;
+    const markPromise = client.post({ url: "/api/flights/123/mark", body: {} }).then((res) => {
+      markSettled = true;
+      return res;
+    });
+    let deleteSettled = false;
+    const deletePromise = client.delete({ url: "/api/flights/123" }).then((res) => {
+      deleteSettled = true;
+      return res;
+    });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(markSettled).toBe(true);
+    expect(deleteSettled).toBe(true);
+    expect(createSettled).toBe(false);
+    expect(refreshSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(createSettled).toBe(false);
+    expect(refreshSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(createSettled).toBe(false);
+    expect(refreshSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const [createResult, refreshResult, markResult, deleteResult] = await Promise.all([
+      createPromise,
+      refreshPromise,
+      markPromise,
+      deletePromise,
+    ]);
+    expect(createSettled).toBe(true);
+    expect(refreshSettled).toBe(true);
+    for (const res of [createResult, refreshResult, markResult, deleteResult]) {
+      try {
+        unwrapApiResult(res);
+        expect.unreachable("should throw timeout error");
+      } catch (err) {
+        expect(isTimeoutError(err)).toBe(true);
+      }
+    }
+
+    // setBriefingActionTimeoutMs overrides create/refresh and resetRequestTimeoutMs restores it
+    setBriefingActionTimeoutMs(750);
+    let customSettled = false;
+    const customPromise = client.post({ url: "/api/flights/123/refresh" }).then((res) => {
+      customSettled = true;
+      return res;
+    });
+    await vi.advanceTimersByTimeAsync(750);
+    await customPromise;
+    expect(customSettled).toBe(true);
+
+    resetRequestTimeoutMs();
+    let restoredSettled = false;
+    const restoredPromise = client.post({ url: "/api/flights/123/refresh" }).then((res) => {
+      restoredSettled = true;
+      return res;
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(restoredSettled).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await restoredPromise;
+    expect(restoredSettled).toBe(true);
+  });
+
+  test("aborts an in-flight request immediately when browser transitions offline", async () => {
+    vi.useFakeTimers();
+    let signalAborted = false;
+    let fetchStarted: (() => void) | null = null;
+    const started = new Promise<void>((resolve) => {
+      fetchStarted = resolve;
+    });
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(
+        (input: RequestInfo | URL) =>
+          new Promise<Response>((_, reject) => {
+            const req = input instanceof Request ? input : new Request(input);
+            req.signal.addEventListener("abort", () => {
+              signalAborted = true;
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+            fetchStarted?.();
+          }),
+      ),
+    });
+
+    const pending = client.post({ url: "/api/flights/123/refresh" });
+    await started;
+
+    window.dispatchEvent(new Event("offline"));
+    const result = await pending;
+
+    expect(signalAborted).toBe(true);
+    try {
+      unwrapApiResult(result);
+      expect.unreachable("should throw offline abort error");
+    } catch (err) {
+      expect(isOfflineAbortError(err)).toBe(true);
+      expect(isTimeoutError(err)).toBe(false);
+    }
+  });
 });
 
 describe("unwrapApiResult", () => {
@@ -124,9 +319,25 @@ describe("isImportResponse", () => {
     diff_from_previous: [{ path: "fuel.total_l", old_value: 100, new_value: 120 }],
   };
 
-  test("accepts valid ImportResponse payloads", () => {
+  test("accepts valid ImportResponse payloads including nullable import_id and kind on rejected responses", () => {
     expect(isImportResponse(validPayload)).toBe(true);
     expect(isImportResponse({ ...validPayload, revision: null })).toBe(true);
+    expect(
+      isImportResponse({
+        ...validPayload,
+        import_id: null,
+        kind: null,
+        result: "rejected",
+      }),
+    ).toBe(true);
+    expect(
+      isImportResponse({
+        ...validPayload,
+        import_id: undefined,
+        kind: undefined,
+        result: "rejected",
+      }),
+    ).toBe(true);
     expect(
       isImportResponse({
         ...validPayload,
@@ -143,6 +354,8 @@ describe("isImportResponse", () => {
   });
 
   test("rejects payloads missing required fields or containing invalid nested entries", () => {
+    expect(isImportResponse({ ...validPayload, result: "ok", import_id: null })).toBe(false);
+    expect(isImportResponse({ ...validPayload, result: "ok", kind: null })).toBe(false);
     expect(isImportResponse({ ...validPayload, file_sha256: undefined })).toBe(false);
     expect(isImportResponse({ ...validPayload, diff_from_previous: undefined })).toBe(false);
     expect(isImportResponse({ ...validPayload, kind: "unknown" })).toBe(false);

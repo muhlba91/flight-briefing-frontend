@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -80,7 +80,7 @@ describe("Stale draft base_rev_no protection", () => {
   });
 
   test("PersonalMinimaPanel sends the rev_no captured when the draft started even after background refetch", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     let currentServerRev = 1;
     const submissions: PersonalMinimaUpdate[] = [];
 
@@ -121,7 +121,9 @@ describe("Stale draft base_rev_no protection", () => {
 
     // Simulate a background refetch arriving with rev 2 while the user has a dirty draft
     currentServerRev = 2;
-    await queryClient.refetchQueries({ queryKey: PERSONAL_MINIMA_QUERY_KEY });
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: PERSONAL_MINIMA_QUERY_KEY });
+    });
     await waitFor(() => {
       expect(screen.getByText("rev 2")).toBeInTheDocument();
     });
@@ -135,7 +137,7 @@ describe("Stale draft base_rev_no protection", () => {
   });
 
   test("PilotProfilePanel sends the rev_no captured when the draft started even after background refetch", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     let currentServerRev = 1;
     const submissions: PilotProfileUpdate[] = [];
 
@@ -176,7 +178,9 @@ describe("Stale draft base_rev_no protection", () => {
 
     // Simulate a background refetch arriving with rev 2 while the user has a dirty draft
     currentServerRev = 2;
-    await queryClient.refetchQueries({ queryKey: PILOT_PROFILE_QUERY_KEY });
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: PILOT_PROFILE_QUERY_KEY });
+    });
     await waitFor(() => {
       expect(screen.getByText("rev 2")).toBeInTheDocument();
     });
@@ -190,7 +194,7 @@ describe("Stale draft base_rev_no protection", () => {
   });
 
   test("AircraftTypeEditorDialog keeps draft and original base_rev_no when editing prop updates to newer rev_no", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const submissions: AircraftTypeUpdate[] = [];
 
     client.setConfig({
@@ -244,6 +248,10 @@ describe("Stale draft base_rev_no protection", () => {
       </QueryClientProvider>,
     );
 
+    // Wait for Base UI dialog initialFocus rAF to settle before focusing Display name
+    await waitFor(() => {
+      expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+    });
     const nameInput = screen.getByLabelText("Display name");
     await user.clear(nameInput);
     await user.type(nameInput, "Draft Edited Type");
@@ -271,7 +279,7 @@ describe("Stale draft base_rev_no protection", () => {
   });
 
   test("RegistrationEditorDialog keeps draft and original base_rev_no when editing prop updates to newer rev_no", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const submissions: RegistrationUpdate[] = [];
 
     client.setConfig({

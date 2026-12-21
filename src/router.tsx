@@ -9,37 +9,24 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { AlertCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, ExternalLink, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useRef } from "react";
 
-import { type MeResponse, patchSettings } from "@/api";
+import { type MeResponse, type NotCheckedItem, patchSettings } from "@/api";
+import { OFFICIAL_BRIEFING_URL } from "@/components/aviation/before-you-go-card";
+import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation/not-checked-card";
 import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
+import { QuickCheckSubmitBanner } from "@/components/quick-check/quick-check-submit-banner";
 import { Button } from "@/components/ui/button";
 import { unwrapApiResult } from "@/lib/api-client";
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
+import { resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { useIsOffline } from "@/lib/online";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
+import { resetQuickCheckSubmit } from "@/lib/quick-check-submit";
 import type { ThemePreference } from "@/lib/theme";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
-
-function useIsOffline(): boolean {
-  const [offline, setOffline] = useState(() =>
-    typeof navigator !== "undefined" ? !navigator.onLine : false,
-  );
-
-  useEffect(() => {
-    const handleOnline = () => setOffline(false);
-    const handleOffline = () => setOffline(true);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, []);
-
-  return offline;
-}
 
 export function NotFoundPage() {
   return (
@@ -72,6 +59,21 @@ function AuthenticatedLayout() {
   const hash = useRouterState({ select: (state) => state.location.hash });
   const safeNext = sanitizeNextPath(`${pathname}${searchStr}${hash}`);
   const isOffline = useIsOffline();
+  const previousUserIdRef = useRef<string | null>(auth.user?.id ?? null);
+
+  useEffect(() => {
+    const currentUserId = auth.user?.id ?? null;
+    if (
+      auth.status === "unauthenticated" ||
+      (previousUserIdRef.current !== null && previousUserIdRef.current !== currentUserId)
+    ) {
+      resetQuickCheckSubmit();
+      resetBriefingTrustStore();
+    }
+    if (currentUserId !== null || auth.status === "unauthenticated") {
+      previousUserIdRef.current = currentUserId;
+    }
+  }, [auth.status, auth.user?.id]);
 
   useEffect(() => {
     if (auth.status === "unauthenticated" && pathname !== "/login") {
@@ -120,28 +122,63 @@ function AuthenticatedLayout() {
   }
 
   if (auth.status === "error") {
+    const detail = isOffline
+      ? "Device is offline. Could not reach the briefing server to verify your session."
+      : (auth.errorMessage ?? "Could not reach the briefing server.");
+    const unavailableNotChecked: NotCheckedItem[] = [
+      {
+        scope: "Briefing",
+        item: "Live weather, aerodrome data, and all automated briefing checks",
+        reason: "missing",
+        detail: isOffline
+          ? "Could not be verified while offline."
+          : "Could not be verified while the briefing server is unreachable.",
+      },
+      ...DEFAULT_LATER_NOT_CHECKED,
+    ];
+
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-8 text-foreground">
-        <main className="flex w-full max-w-md flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card">
-          <div className="flex items-center gap-2 text-destructive">
-            <AlertCircle className="size-5 shrink-0" aria-hidden="true" />
-            <h1 className="text-lg font-bold tracking-tight">Unable to verify session</h1>
-          </div>
-          <p role="alert" className="text-sm text-muted-foreground">
-            {auth.errorMessage ?? "Could not reach the briefing server."}
-          </p>
-          <Button
-            type="button"
-            onClick={() => {
-              void auth.refresh();
-            }}
-            className="min-h-11 w-full font-semibold"
-          >
-            Retry
-          </Button>
-          <p className="border-t border-dashed border-border-strong pt-4 text-xs leading-relaxed text-muted-foreground">
+        <main className="flex w-full max-w-xl flex-col gap-4">
+          <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card">
+            <div className="flex items-center gap-2 text-destructive">
+              {isOffline ? (
+                <WifiOff className="size-5 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="size-5 shrink-0" aria-hidden="true" />
+              )}
+              <h1 className="text-lg font-bold tracking-tight">Unable to verify session</h1>
+            </div>
+            <p role="alert" className="text-sm text-muted-foreground">
+              {detail}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                onClick={() => {
+                  void auth.refresh();
+                }}
+                className="min-h-11 px-4 font-semibold"
+              >
+                Retry
+              </Button>
+              <a
+                href={OFFICIAL_BRIEFING_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-sm font-semibold text-primary transition-colors visited:text-primary hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring active:text-primary"
+              >
+                <span>Austro Control Flugwetter</span>
+                <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
+              </a>
+            </div>
+          </section>
+
+          <NotCheckedCard items={unavailableNotChecked} />
+
+          <footer className="border-t border-dashed border-border-strong pt-3 text-xs leading-relaxed text-muted-foreground">
             {ADVISORY_NOTICE}
-          </p>
+          </footer>
         </main>
       </div>
     );
@@ -161,6 +198,8 @@ function AuthenticatedLayout() {
       activePath={pathname}
       user={auth.user}
       onLogout={() => {
+        resetQuickCheckSubmit();
+        resetBriefingTrustStore();
         void auth.logout();
       }}
       onThemeChange={handleThemeChange}
@@ -169,6 +208,7 @@ function AuthenticatedLayout() {
           <SessionExpiredBanner onSignIn={() => auth.login()} />
         ) : undefined
       }
+      quickCheckBanner={<QuickCheckSubmitBanner activePath={pathname} />}
       offlineIndicator={
         isOffline ? (
           <span className="rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-foreground">
@@ -229,6 +269,11 @@ const routeTree = rootRoute.addChildren([
       getParentRoute: () => authenticatedRoute,
       path: "/quick-check",
       component: lazyRouteComponent(() => import("@/routes/quick-check"), "QuickCheckPage"),
+    }),
+    createRoute({
+      getParentRoute: () => authenticatedRoute,
+      path: "/flights/$flightId",
+      component: lazyRouteComponent(() => import("@/routes/flight-briefing"), "FlightBriefingPage"),
     }),
     createRoute({
       getParentRoute: () => authenticatedRoute,

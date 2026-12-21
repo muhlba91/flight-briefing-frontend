@@ -31,7 +31,7 @@ test("authenticated shell navigates across home, quick check, settings, and prof
   });
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Flights" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Flights", exact: true })).toBeVisible();
   await expect(page.getByText("2026-12-01-stub")).toBeVisible();
   await expect(page.getByText(/Aircraft profile unverified/i)).toBeVisible();
 
@@ -44,7 +44,7 @@ test("authenticated shell navigates across home, quick check, settings, and prof
     .getByRole("navigation", { name: "Primary navigation" })
     .getByRole("link", { name: "Quick Check" })
     .click();
-  await expect(page.getByRole("heading", { name: "Quick Check" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Quick Check", exact: true })).toBeVisible();
   await expect(page.getByText("Alpha Test Field")).toBeVisible();
 
   await page
@@ -89,7 +89,7 @@ test("mobile viewport displays bottom navigation and hides desktop sidebar", asy
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
 
-  await expect(page.getByRole("heading", { name: "Flights" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Flights", exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Desktop sidebar" })).toBeHidden();
 

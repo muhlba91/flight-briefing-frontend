@@ -982,16 +982,20 @@ describe("ProfilesPage", () => {
       expect(importCalls).toBe(1);
     });
 
-    expect(within(dialog).getByText("Import accepted")).toBeInTheDocument();
-    expect(within(dialog).getByText("unverified")).toBeInTheDocument();
-    expect(within(dialog).getByText("unusual_crosswind_limit")).toBeInTheDocument();
-    expect(within(dialog).getByText("Added")).toBeInTheDocument();
-    expect(within(dialog).getByText("18")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Import Profile YAML / JSON" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Import warnings")).toBeInTheDocument();
+    expect(screen.getByText("unusual_crosswind_limit")).toBeInTheDocument();
 
-    await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]);
+    await user.click(screen.getByRole("button", { name: "Dismiss warnings" }));
+    expect(screen.queryByText("unusual_crosswind_limit")).not.toBeInTheDocument();
+
     await user.click(screen.getByRole("button", { name: "Import YAML / JSON" }));
     const reopened = await screen.findByRole("dialog", { name: "Import Profile YAML / JSON" });
     expect(within(reopened).getByLabelText("Document text")).toHaveValue("");
-    expect(within(reopened).queryByText("Import accepted")).not.toBeInTheDocument();
+    expect(within(reopened).queryByText("Import rejected")).not.toBeInTheDocument();
   });
 });

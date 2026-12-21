@@ -10,7 +10,14 @@ import type {
 import { client } from "@/api/client.gen";
 import { CSRF_HEADER_NAME, isMutatingMethod } from "@/lib/csrf";
 
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+// 5 s above the backend's 60 s writeTimeout so server responses arrive before client abort
+export const BRIEFING_ACTION_TIMEOUT_MS = 65_000;
+export const SLOW_REQUEST_NOTICE_MS = 10_000;
+
 let activeCsrfToken: string | null = null;
+let activeRequestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
+let activeBriefingActionTimeoutMs = BRIEFING_ACTION_TIMEOUT_MS;
 let configured = false;
 const unauthorizedListeners = new Set<() => void>();
 
@@ -76,6 +83,71 @@ export function subscribeUnauthorized(listener: () => void): () => void {
   };
 }
 
+export function setRequestTimeoutMs(timeoutMs: number): void {
+  activeRequestTimeoutMs = timeoutMs;
+}
+
+export function getRequestTimeoutMs(): number {
+  return activeRequestTimeoutMs;
+}
+
+export function setBriefingActionTimeoutMs(timeoutMs: number): void {
+  activeBriefingActionTimeoutMs = timeoutMs;
+}
+
+export function getBriefingActionTimeoutMs(): number {
+  return activeBriefingActionTimeoutMs;
+}
+
+export function resetRequestTimeoutMs(): void {
+  activeRequestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
+  activeBriefingActionTimeoutMs = BRIEFING_ACTION_TIMEOUT_MS;
+}
+
+const BRIEFING_REFRESH_PATH_PATTERN = /^\/api\/flights\/[^/]+\/refresh$/;
+
+function isBriefingActionRequest(request: Request): boolean {
+  if (request.method.toUpperCase() !== "POST") {
+    return false;
+  }
+  const resolved = resolveSameOriginApiUrl(request.url);
+  if (!resolved) {
+    return false;
+  }
+  return (
+    resolved.pathname === "/api/flights" || BRIEFING_REFRESH_PATH_PATTERN.test(resolved.pathname)
+  );
+}
+
+function resolveRequestTimeoutMs(request: Request, opts: unknown): number {
+  if (isRecord(opts)) {
+    if (typeof opts.timeoutMs === "number") {
+      return opts.timeoutMs;
+    }
+    if (isRecord(opts.meta) && typeof opts.meta.timeoutMs === "number") {
+      return opts.meta.timeoutMs;
+    }
+  }
+  if (isBriefingActionRequest(request)) {
+    return activeBriefingActionTimeoutMs;
+  }
+  return activeRequestTimeoutMs;
+}
+
+export function isTimeoutError(error: unknown): boolean {
+  if (error instanceof ApiRequestError) {
+    return error.payload instanceof Error && error.payload.name === "TimeoutError";
+  }
+  return error instanceof Error && error.name === "TimeoutError";
+}
+
+export function isOfflineAbortError(error: unknown): boolean {
+  if (error instanceof ApiRequestError) {
+    return error.payload instanceof Error && error.payload.name === "OfflineError";
+  }
+  return error instanceof Error && error.name === "OfflineError";
+}
+
 export function configureApiClient(): void {
   if (configured) {
     return;
@@ -86,7 +158,7 @@ export function configureApiClient(): void {
     credentials: "same-origin",
   });
 
-  client.interceptors.request.use((request) => {
+  client.interceptors.request.use((request, opts) => {
     if (
       isMutatingMethod(request.method) &&
       activeCsrfToken &&
@@ -96,7 +168,95 @@ export function configureApiClient(): void {
         request.headers.set(CSRF_HEADER_NAME, activeCsrfToken);
       }
     }
-    return request;
+
+    const timeoutMs = resolveRequestTimeoutMs(request, opts);
+    const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+
+    const controller = new AbortController();
+    const callerSignal = request.signal;
+    const onCallerAbort = () => {
+      controller.abort(callerSignal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        onCallerAbort();
+      } else {
+        callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+    }
+
+    const baseFetch = opts.fetch ?? globalThis.fetch;
+    opts.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (controller.signal.aborted) {
+        throw controller.signal.reason ?? new DOMException("Aborted", "AbortError");
+      }
+      const timeoutError = new Error("Request timed out.");
+      timeoutError.name = "TimeoutError";
+      const offlineError = new Error("Network connection lost.");
+      offlineError.name = "OfflineError";
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      let wentOffline = false;
+      let onOffline: (() => void) | undefined;
+
+      const racers: Array<Promise<Response>> = [];
+
+      const fetchPromise = Promise.resolve().then(() => baseFetch(input, init));
+      fetchPromise.catch(() => {
+        // prevent unhandled rejection if timeout or offline abort wins the race
+      });
+      racers.push(fetchPromise);
+
+      if (hasTimeout) {
+        racers.push(
+          new Promise<never>((_, reject) => {
+            timerId = setTimeout(() => {
+              timedOut = true;
+              controller.abort(timeoutError);
+              reject(timeoutError);
+            }, timeoutMs);
+          }),
+        );
+      }
+
+      if (typeof window !== "undefined") {
+        racers.push(
+          new Promise<never>((_, reject) => {
+            onOffline = () => {
+              wentOffline = true;
+              controller.abort(offlineError);
+              reject(offlineError);
+            };
+            window.addEventListener("offline", onOffline, { once: true });
+          }),
+        );
+      }
+
+      try {
+        return await Promise.race(racers);
+      } catch (err) {
+        if (wentOffline) {
+          throw offlineError;
+        }
+        if (timedOut) {
+          throw timeoutError;
+        }
+        throw err;
+      } finally {
+        if (timerId !== undefined) {
+          clearTimeout(timerId);
+        }
+        if (onOffline && typeof window !== "undefined") {
+          window.removeEventListener("offline", onOffline);
+        }
+        if (callerSignal) {
+          callerSignal.removeEventListener("abort", onCallerAbort);
+        }
+      }
+    };
+
+    return new Request(request, { signal: controller.signal });
   });
 
   client.interceptors.response.use((response, request) => {
@@ -147,22 +307,37 @@ function isImportRevisionSummary(value: unknown): value is ImportRevisionSummary
   );
 }
 
-export function isImportResponse(value: unknown): value is ImportResponse {
+function isOptionalImportKind(value: unknown): boolean {
   return (
-    isRecord(value) &&
-    typeof value.import_id === "string" &&
-    typeof value.kind === "string" &&
-    VALID_IMPORT_KINDS.has(value.kind as ImportKind) &&
-    (value.result === "ok" || value.result === "rejected") &&
-    typeof value.file_sha256 === "string" &&
-    Array.isArray(value.messages) &&
-    value.messages.every(isPlausibilityMessage) &&
-    (value.revision === undefined ||
-      value.revision === null ||
-      isImportRevisionSummary(value.revision)) &&
-    Array.isArray(value.diff_from_previous) &&
-    value.diff_from_previous.every(isRevisionDiffItem)
+    value === undefined ||
+    value === null ||
+    (typeof value === "string" && VALID_IMPORT_KINDS.has(value as ImportKind))
   );
+}
+
+export function isImportResponse(value: unknown): value is ImportResponse {
+  if (
+    !isRecord(value) ||
+    (value.result !== "ok" && value.result !== "rejected") ||
+    typeof value.file_sha256 !== "string" ||
+    !Array.isArray(value.messages) ||
+    !value.messages.every(isPlausibilityMessage) ||
+    (value.revision !== undefined &&
+      value.revision !== null &&
+      !isImportRevisionSummary(value.revision)) ||
+    !Array.isArray(value.diff_from_previous) ||
+    !value.diff_from_previous.every(isRevisionDiffItem)
+  ) {
+    return false;
+  }
+  if (value.result === "ok") {
+    return (
+      typeof value.import_id === "string" &&
+      typeof value.kind === "string" &&
+      VALID_IMPORT_KINDS.has(value.kind as ImportKind)
+    );
+  }
+  return isOptionalStringOrNull(value.import_id) && isOptionalImportKind(value.kind);
 }
 
 export function isValidationError(value: unknown): value is ValidationError {
@@ -193,6 +368,17 @@ export function extractValidationMessages(error: unknown): PlausibilityMessage[]
     }
   }
   return [];
+}
+
+export function getApiErrorStatus(error: unknown): number | null {
+  if (error instanceof ApiRequestError) {
+    return error.status;
+  }
+  return null;
+}
+
+export function isApiErrorStatus(error: unknown, status: number): boolean {
+  return getApiErrorStatus(error) === status;
 }
 
 export function extractErrorMessage(error: unknown, fallback = "Request failed."): string {

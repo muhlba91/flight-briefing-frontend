@@ -1,11 +1,117 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { cn } from "cn";
 import { XIcon } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
 import { Button } from "@/components/ui/button";
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "area[href]",
+  "button:not([disabled])",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+  "summary",
+].join(", ");
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) =>
+      !element.hidden &&
+      element.getAttribute("aria-hidden") !== "true" &&
+      element.tabIndex >= 0 &&
+      element.closest('[hidden], [aria-hidden="true"]') === null,
+  );
+}
+
+const POPUP_SELECTOR =
+  '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="drawer-popup"]';
+
+function trapFocusEvent(event: KeyboardEvent, container: HTMLElement): void {
+  if (event.key !== "Tab" || container.hidden || container.hasAttribute("data-closed")) {
+    return;
+  }
+  const active = document.activeElement;
+  if (active instanceof Element) {
+    const activePopup = active.closest(POPUP_SELECTOR);
+    if (activePopup && activePopup !== container) {
+      return;
+    }
+  }
+
+  const focusables = getFocusableElements(container);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    container.focus();
+    return;
+  }
+
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+
+  if (event.shiftKey) {
+    if (!container.contains(active) || active === container || active === first) {
+      event.preventDefault();
+      last.focus();
+    }
+    return;
+  }
+
+  if (!container.contains(active) || active === container || active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function usePopupFocusTrap(): (node: HTMLDivElement | null) => void {
+  const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!container) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      trapFocusEvent(event, container);
+    };
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [container]);
+
+  return setContainer;
+}
+
+function useMergedRef<T>(
+  first: React.Ref<T> | undefined,
+  second: React.Ref<T> | undefined,
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      for (const ref of [first, second]) {
+        if (!ref) {
+          continue;
+        }
+        if (typeof ref === "function") {
+          ref(node);
+        } else {
+          (ref as React.MutableRefObject<T | null>).current = node;
+        }
+      }
+    },
+    [first, second],
+  );
+}
+
+const DialogOpenContext = React.createContext<boolean | undefined>(undefined);
+
+function Dialog({ open, ...props }: DialogPrimitive.Root.Props) {
+  return (
+    <DialogOpenContext.Provider value={open}>
+      <DialogPrimitive.Root data-slot="dialog" open={open} {...props} />
+    </DialogOpenContext.Provider>
+  );
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -37,17 +143,51 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  initialFocus,
+  ref,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
 }) {
+  const isOpen = React.useContext(DialogOpenContext);
+  const trapRef = usePopupFocusTrap();
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const innerRef = useMergedRef(contentRef, ref);
+  const popupRef = useMergedRef(trapRef, innerRef);
+
+  const resolvedInitialFocus: DialogPrimitive.Popup.Props["initialFocus"] =
+    initialFocus ??
+    ((interactionType) => {
+      const node = contentRef.current;
+      if (node?.contains(document.activeElement)) {
+        return false;
+      }
+      return interactionType === "touch" ? node : true;
+    });
+
+  React.useLayoutEffect(() => {
+    if (isOpen === false) {
+      return;
+    }
+    const node = contentRef.current;
+    if (!node) {
+      return;
+    }
+    node.scrollTop = 0;
+    for (const scrollable of node.querySelectorAll<HTMLElement>('[data-slot="dialog-body"]')) {
+      scrollable.scrollTop = 0;
+    }
+  }, [isOpen]);
+
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
+        ref={popupRef}
         data-slot="dialog-content"
+        initialFocus={resolvedInitialFocus}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover p-0 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
@@ -56,7 +196,9 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm" />}
+            render={
+              <Button variant="ghost" className="absolute top-2.5 right-2.5" size="icon-sm" />
+            }
           >
             <XIcon />
             <span className="sr-only">Close</span>
@@ -69,7 +211,35 @@ function DialogContent({
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div data-slot="dialog-header" className={cn("flex flex-col gap-2", className)} {...props} />
+    <div
+      data-slot="dialog-header"
+      className={cn("flex shrink-0 flex-col gap-2 px-4 py-4 pr-12", className)}
+      {...props}
+    />
+  );
+}
+
+function DialogBody({ className, ref, ...props }: React.ComponentProps<"div">) {
+  const isOpen = React.useContext(DialogOpenContext);
+  const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const mergedRef = useMergedRef(bodyRef, ref);
+
+  React.useLayoutEffect(() => {
+    if (isOpen !== false && bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [isOpen]);
+
+  return (
+    <div
+      ref={mergedRef}
+      data-slot="dialog-body"
+      className={cn(
+        "min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border/60 px-4 py-4",
+        className,
+      )}
+      {...props}
+    />
   );
 }
 
@@ -85,7 +255,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+        "flex shrink-0 flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 px-4 py-3 sm:flex-row sm:justify-end",
         className,
       )}
       {...props}
@@ -123,6 +293,7 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -132,4 +303,6 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  useMergedRef,
+  usePopupFocusTrap,
 };

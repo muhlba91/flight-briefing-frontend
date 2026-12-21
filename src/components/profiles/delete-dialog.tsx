@@ -7,6 +7,7 @@ import type { DeleteTarget } from "@/components/profiles/aircraft-status";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -88,25 +89,27 @@ function DeleteAircraftDialogBody({
       </DialogHeader>
 
       {deleteError ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-        >
-          <div className="flex items-start gap-2 font-semibold">
-            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>{deleteError}</span>
-          </div>
-          {blockingRegistrations.length > 0 ? (
-            <div className="pl-6 text-xs">
-              <p className="font-medium">Delete these registrations first:</p>
-              <ul className="mt-1 list-disc pl-4 font-mono">
-                {blockingRegistrations.map((regName) => (
-                  <li key={regName}>{regName}</li>
-                ))}
-              </ul>
+        <DialogBody>
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            <div className="flex items-start gap-2 font-semibold">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>{deleteError}</span>
             </div>
-          ) : null}
-        </div>
+            {blockingRegistrations.length > 0 ? (
+              <div className="pl-6 text-xs">
+                <p className="font-medium">Delete these registrations first:</p>
+                <ul className="mt-1 list-disc pl-4 font-mono">
+                  {blockingRegistrations.map((regName) => (
+                    <li key={regName}>{regName}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        </DialogBody>
       ) : null}
 
       <DialogFooter>

@@ -57,6 +57,7 @@ export function ProfilesPage() {
   const [regEditorOpen, setRegEditorOpen] = useState(false);
   const [editingReg, setEditingReg] = useState<RegistrationDetail | null>(null);
   const [aircraftWarnings, setAircraftWarnings] = useState<PlausibilityMessage[]>([]);
+  const [importWarnings, setImportWarnings] = useState<PlausibilityMessage[]>([]);
 
   const typesQuery = useQuery<AircraftTypeList>({
     queryKey: AIRCRAFT_TYPES_QUERY_KEY,
@@ -135,6 +136,12 @@ export function ProfilesPage() {
           <span>Unverified aircraft profile detected.</span>
         </div>
       ) : null}
+
+      <PlausibilityWarningsBanner
+        title="Import warnings"
+        messages={importWarnings}
+        onDismiss={() => setImportWarnings([])}
+      />
 
       <Tabs
         value={activeTab}
@@ -277,7 +284,10 @@ export function ProfilesPage() {
       <ImportProfileDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        onImported={invalidateAllProfiles}
+        onImported={(response) => {
+          setImportWarnings(response.messages ?? []);
+          invalidateAllProfiles();
+        }}
       />
     </div>
   );
