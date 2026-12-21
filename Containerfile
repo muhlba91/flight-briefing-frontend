@@ -1,9 +1,12 @@
-FROM docker.io/library/node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS builder
 
 WORKDIR /src
+ENV YARN_ENABLE_GLOBAL_CACHE=true \
+    YARN_GLOBAL_FOLDER=/root/.yarn/berry
 COPY package.json yarn.lock .yarnrc.yml ./
 # node ships no yarn: take the version of the packageManager field
-RUN npm install --global "@yarnpkg/cli-dist@$(node -p 'require("./package.json").packageManager.split("@")[1]')" \
+RUN --mount=type=cache,target=/root/.yarn/berry/cache \
+    npm install --global "@yarnpkg/cli-dist@$(node -p 'require("./package.json").packageManager.split("@")[1]')" \
     && yarn install --immutable
 COPY index.html vite.config.ts csp.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
 COPY public ./public
@@ -26,8 +29,8 @@ LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.revision="${GITSHA}"
 
 COPY Caddyfile /etc/caddy/Caddyfile
-COPY --from=build /src/csp.caddy /etc/caddy/csp.caddy
-COPY --from=build /src/dist /srv
+COPY --from=builder /src/csp.caddy /etc/caddy/csp.caddy
+COPY --from=builder /src/dist /srv
 
 USER 20000:20000
 

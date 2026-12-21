@@ -5,6 +5,7 @@ GITLEAKS   ?= gitleaks
 HADOLINT   ?= hadolint
 NODE       ?= node
 RUMDL      ?= rumdl
+SHELLCHECK ?= shellcheck
 TRIVY      ?= trivy
 YARN       ?= yarn
 
@@ -15,7 +16,7 @@ SBOM          := node_modules/.cache/sbom.cdx.json
 IMAGE_ARCHIVE := node_modules/.cache/image.tar
 
 .DEFAULT_GOAL := help
-.PHONY: help install check fix lint lint-code lint-markdown lint-actions lint-containerfile image image-scan typecheck test build size e2e e2e-login api api-check scan secrets
+.PHONY: help install check fix lint lint-code lint-markdown lint-actions lint-containerfile lint-shell image image-scan typecheck test build size e2e e2e-login api api-check scan secrets
 
 help:  ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -29,7 +30,7 @@ check: lint typecheck test api-check build size e2e scan secrets  ## everything 
 fix:  ## apply the safe fixes and the formatting
 	$(YARN) biome check --write .
 
-lint: lint-code lint-markdown lint-actions lint-containerfile  ## all linters, read-only
+lint: lint-code lint-markdown lint-actions lint-containerfile lint-shell  ## all linters, read-only
 
 lint-code:  ## Biome lint and format check (biome.json)
 	$(YARN) biome ci .
@@ -42,6 +43,13 @@ lint-actions:  ## actionlint on the workflows
 
 lint-containerfile:  ## hadolint on the Containerfile
 	$(HADOLINT) Containerfile
+
+lint-shell:  ## shellcheck on shell scripts
+	@dirs=""; \
+	for d in scripts .github/scripts; do [ -d "$$d" ] && dirs="$$dirs $$d"; done; \
+	if [ -n "$$dirs" ]; then \
+		find $$dirs -type f -name '*.sh' -exec $(SHELLCHECK) {} +; \
+	fi
 
 image:  ## build the container image with Podman
 	podman build --build-arg VERSION="$(VERSION)" --build-arg GITSHA="$(GITSHA)" --tag $(IMAGE):$(VERSION) --file Containerfile .
