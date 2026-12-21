@@ -1,0 +1,149 @@
+import { cn } from "cn";
+
+import { formatAviationTime, type TimeDisplay } from "@/lib/time";
+
+import type { NotCheckedItem, NotCheckedReason } from "./types";
+
+export interface NotCheckedCardProps {
+  items: readonly NotCheckedItem[];
+  timeDisplay?: TimeDisplay;
+  id?: string;
+  className?: string;
+}
+
+export const DEFAULT_LATER_NOT_CHECKED: readonly NotCheckedItem[] = [
+  {
+    scope: "En route",
+    item: "Winds aloft and freezing level",
+    reason: "later_phase",
+    detail: "Not included yet",
+  },
+  {
+    scope: "Fuel",
+    item: "Fuel and endurance calculation",
+    reason: "later_phase",
+    detail: "Not included yet",
+  },
+  {
+    scope: "Preparation",
+    item: "Preparation checklists",
+    reason: "later_phase",
+    detail: "Not included yet",
+  },
+  {
+    scope: "Aircraft",
+    item: "Weight and balance, runway performance",
+    reason: "later_phase",
+    detail: "Not included yet",
+  },
+  {
+    scope: "En route",
+    item: "Airspace, terrain and minimum altitudes",
+    reason: "later_phase",
+    detail: "Not included yet",
+  },
+  {
+    scope: "Whole flight",
+    item: "NOTAMs, AUP/UUP, GAFOR and Low-Level SWC",
+    reason: "later_phase",
+    detail: "Check officially before flight",
+  },
+];
+
+const REASON_TAGS: Readonly<Record<NotCheckedReason, string>> = {
+  later_phase: "Later",
+  missing: "Missing",
+  stale: "Stale",
+  unknown_group: "Unknown group",
+  not_yet_available: "Not yet available",
+  not_provided: "Not provided",
+};
+
+function formatExplanation(item: NotCheckedItem, timeDisplay: TimeDisplay): string {
+  if (item.reason === "not_yet_available" && item.resolves_at) {
+    try {
+      const resolves = formatAviationTime(item.resolves_at, timeDisplay);
+      return item.detail ? `${item.detail} (expected ${resolves})` : `Expected around ${resolves}`;
+    } catch {
+      return item.detail ?? "Expected later";
+    }
+  }
+  if (item.detail) {
+    return item.detail;
+  }
+  switch (item.reason) {
+    case "later_phase":
+      return "Not included yet";
+    case "missing":
+      return "Source data unavailable";
+    case "stale":
+      return "Reference or weather data expired";
+    case "unknown_group":
+      return "Unrecognized group in source report";
+    case "not_yet_available":
+      return "Station or forecast window not yet open";
+    case "not_provided":
+      return "Not supplied for this briefing";
+  }
+}
+
+function resolveScope(item: NotCheckedItem): string {
+  if (item.scope) {
+    return item.scope;
+  }
+  return item.reason === "later_phase" ? "Planned" : "Briefing";
+}
+
+export function NotCheckedCard({
+  items,
+  timeDisplay = "utc",
+  id = "not-checked",
+  className,
+}: NotCheckedCardProps) {
+  return (
+    <section
+      id={id}
+      data-slot="not-checked-card"
+      aria-label="Not checked"
+      className={cn(
+        "overflow-hidden rounded-xl border border-border-soft bg-card shadow-card",
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-2 bg-surface-subtle px-4 py-2.5">
+        <h2 className="text-[11px] font-bold tracking-[0.08em] text-muted-foreground uppercase">
+          {`Not checked · ${items.length}`}
+        </h2>
+        <span className="text-[11px] font-semibold text-muted-foreground">Never rated</span>
+      </div>
+
+      <ul className="divide-y divide-border-soft">
+        {items.map((item) => {
+          const scope = resolveScope(item);
+          const explanation = formatExplanation(item, timeDisplay);
+          const tag = REASON_TAGS[item.reason];
+          const key = `${scope}-${item.item}-${item.reason}-${item.resolves_at ?? ""}`;
+
+          return (
+            <li key={key} className="flex items-start gap-3 px-4 py-2.5">
+              <span className="w-22 shrink-0 pt-0.5 text-[11px] font-bold tracking-[0.04em] text-muted-foreground uppercase">
+                {scope}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-foreground">{item.item}</p>
+                <p className="text-xs text-muted-foreground">{explanation}</p>
+              </div>
+              <span className="shrink-0 rounded-full border border-border-strong px-2 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap text-muted-foreground">
+                {tag}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+
+      <p className="border-t border-border-soft px-4 py-2.5 text-xs text-muted-foreground">
+        Check these yourself or in the official briefing before flight.
+      </p>
+    </section>
+  );
+}

@@ -11,6 +11,7 @@
   --popover-foreground: #0c1722;
   --surface-subtle: #f1f5fa;
   --instrument-bg: #d9e4f0;
+  --instrument-link: #0852a8;
   --primary: #0a63c9;
   --primary-foreground: #ffffff;
   --accent-soft: #e0ecfc;
@@ -20,7 +21,7 @@
   --muted-foreground: #4f5f70;
   --accent: #e0ecfc;
   --accent-foreground: #0a63c9;
-  --destructive: #cf2323;
+  --destructive: #9e1717;
   --destructive-foreground: #ffffff;
   --border: #d2dce6;
   --border-strong: #b6c3d1;
@@ -28,6 +29,7 @@
   --input: #7d8da0;
   --ring: #0a63c9;
   --scrim: rgba(10, 22, 36, 0.45);
+  --skeleton: #e1e7ed;
   --shadow-card: 0 1px 2px rgba(20, 45, 80, 0.05), 0 8px 24px rgba(20, 45, 80, 0.07);
 
   /* rating colors (strictly for briefing ratings) */
@@ -68,12 +70,16 @@
   --rating-unknown-fg: #2f3d4a;
   --rating-unknown-border: #5b6b7a;
   --rating-unknown-rail: #aab6c3;
+  --rating-stale-stripe: rgba(0, 0, 0, 0.09);
 
   --zone-safe: #13783f;
   --zone-amber: #e09b00;
+  --xbar-amber-dot: rgba(0, 0, 0, 0.48);
+  --xbar-red-hatch: rgba(255, 255, 255, 0.6);
 
   /* awareness notes and neutral accents */
   --note: #5878a0;
+  --note-heading: #235796;
   --note-foreground: #ffffff;
   --info-border: #4c7cb5;
   --info-icon: #235796;
@@ -97,6 +103,7 @@
   --popover-foreground: #eef3f8;
   --surface-subtle: #202c3b;
   --instrument-bg: #060a10;
+  --instrument-link: #69cbff;
   --primary: #3dbcff;
   --primary-foreground: #04141f;
   --accent-soft: #10293b;
@@ -106,7 +113,7 @@
   --muted-foreground: #9fb0c1;
   --accent: #10293b;
   --accent-foreground: #3dbcff;
-  --destructive: #ff5f55;
+  --destructive: #ff7b72;
   --destructive-foreground: #2b0604;
   --border: #2a3646;
   --border-strong: #3d4b5e;
@@ -114,6 +121,7 @@
   --input: #66788c;
   --ring: #3dbcff;
   --scrim: rgba(0, 0, 0, 0.62);
+  --skeleton: #1e2935;
   --shadow-card: 0 8px 26px rgba(0, 0, 0, 0.28);
 
   --rating-green-bg: #2fc474;
@@ -152,11 +160,15 @@
   --rating-unknown-fg: #d4dde6;
   --rating-unknown-border: #8795a4;
   --rating-unknown-rail: #6b7a8a;
+  --rating-stale-stripe: rgba(255, 255, 255, 0.12);
 
   --zone-safe: #1a7f4b;
   --zone-amber: #f7b928;
+  --xbar-amber-dot: rgba(0, 0, 0, 0.48);
+  --xbar-red-hatch: rgba(255, 255, 255, 0.5);
 
   --note: #7d9dc4;
+  --note-heading: #9db9dc;
   --note-foreground: #08121c;
   --info-border: #4da8ff;
   --info-icon: #79bcff;
@@ -178,6 +190,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-surface-subtle: var(--surface-subtle);
   --color-instrument-bg: var(--instrument-bg);
+  --color-instrument-link: var(--instrument-link);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-accent-soft: var(--accent-soft);
@@ -194,7 +207,12 @@
   --color-border-soft: var(--border-soft);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-scrim: var(--scrim);
+  --color-skeleton: var(--skeleton);
+  --color-zone-safe: var(--zone-safe);
+  --color-zone-amber: var(--zone-amber);
   --color-note: var(--note);
+  --color-note-heading: var(--note-heading);
   --color-note-foreground: var(--note-foreground);
   --color-info-border: var(--info-border);
   --color-info-icon: var(--info-icon);

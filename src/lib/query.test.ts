@@ -1,6 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { QueryObserver } from "@tanstack/react-query";
+import { describe, expect, test, vi } from "vitest";
 
-import { shouldRetryQuery } from "@/lib/query";
+import { getListFailureState, recordListOnlineFailure } from "@/lib/briefing-trust";
+import { attachOnlineReconnectRefetch, createQueryClient, shouldRetryQuery } from "@/lib/query";
 
 describe("shouldRetryQuery", () => {
   test("stops retrying after two failures", () => {
@@ -27,5 +29,59 @@ describe("shouldRetryQuery", () => {
     expect(shouldRetryQuery(0, new TypeError("Failed to fetch"))).toBe(true);
     expect(shouldRetryQuery(1, null)).toBe(true);
     expect(shouldRetryQuery(1, "unknown")).toBe(true);
+  });
+});
+
+describe("attachOnlineReconnectRefetch", () => {
+  test("refetches active queries when the browser transitions offline to online", async () => {
+    const queryClient = createQueryClient();
+    const refetchSpy = vi.spyOn(queryClient, "refetchQueries").mockResolvedValue();
+    const detach = attachOnlineReconnectRefetch(queryClient);
+
+    try {
+      window.dispatchEvent(new Event("offline"));
+      expect(refetchSpy).not.toHaveBeenCalled();
+
+      window.dispatchEvent(new Event("online"));
+      expect(refetchSpy).toHaveBeenCalledWith({ type: "active" });
+    } finally {
+      detach();
+      refetchSpy.mockRestore();
+    }
+  });
+
+  test("marks listFailure retrying on reconnect only when the flights list query is active", () => {
+    const queryClient = createQueryClient();
+    const refetchSpy = vi.spyOn(queryClient, "refetchQueries").mockResolvedValue();
+    const detach = attachOnlineReconnectRefetch(queryClient);
+
+    try {
+      recordListOnlineFailure("list error");
+      expect(getListFailureState()?.retrying).toBe(false);
+
+      // no active ["flights"] query: listFailure.retrying must stay false
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+      expect(getListFailureState()?.retrying).toBe(false);
+
+      // subscribe an active ["flights"] observer: reconnect marks listFailure retrying
+      queryClient.setQueryData(["flights"], { items: [] });
+      const observer = new QueryObserver(queryClient, {
+        queryKey: ["flights"],
+        queryFn: async () => ({ items: [] }),
+        staleTime: Number.POSITIVE_INFINITY,
+      });
+      const unsubscribe = observer.subscribe(() => {});
+      try {
+        window.dispatchEvent(new Event("offline"));
+        window.dispatchEvent(new Event("online"));
+        expect(getListFailureState()?.retrying).toBe(true);
+      } finally {
+        unsubscribe();
+      }
+    } finally {
+      detach();
+      refetchSpy.mockRestore();
+    }
   });
 });

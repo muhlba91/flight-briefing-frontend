@@ -2,6 +2,22 @@ export type TimeDisplay = "utc" | "local";
 export type DateInput = Date | string | number;
 
 export const LOCAL_TIME_ZONE = "Europe/Vienna";
+export const CLOCK_SKEW_TOLERANCE_MS = 2 * 60 * 1000;
+
+const UTC_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
 
 const viennaTimeFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZone: LOCAL_TIME_ZONE,
@@ -36,6 +52,16 @@ function formatViennaHHMM(date: Date): string {
   return `${hour}${minute}`;
 }
 
+export function ceilToWholeMinute(value: DateInput): Date {
+  const date = toDate(value);
+  return new Date(Math.ceil(date.getTime() / 60_000) * 60_000);
+}
+
+export function floorToWholeMinute(value: DateInput): Date {
+  const date = toDate(value);
+  return new Date(Math.floor(date.getTime() / 60_000) * 60_000);
+}
+
 export function formatAviationTime(value: DateInput, display: TimeDisplay = "utc"): string {
   const date = toDate(value);
   const utc = `${pad2(date.getUTCHours())}${pad2(date.getUTCMinutes())}Z`;
@@ -45,14 +71,56 @@ export function formatAviationTime(value: DateInput, display: TimeDisplay = "utc
   return `${utc} (${formatViennaHHMM(date)} LT)`;
 }
 
+export function formatAviationDateTime(value: DateInput, display: TimeDisplay = "utc"): string {
+  const date = toDate(value);
+  const day = pad2(date.getUTCDate());
+  const month = UTC_MONTHS[date.getUTCMonth()];
+  return `${day} ${month} ${formatAviationTime(date, display)}`;
+}
+
+export function formatDaylightEventTime(
+  iso: string | null | undefined,
+  mode: "morning" | "evening",
+  timeDisplay: TimeDisplay = "utc",
+): string {
+  if (!iso) {
+    return "";
+  }
+  try {
+    const rounded = mode === "morning" ? ceilToWholeMinute(iso) : floorToWholeMinute(iso);
+    return formatAviationTime(rounded, timeDisplay);
+  } catch {
+    return "";
+  }
+}
+
 export function formatUtcDate(value: DateInput): string {
   const date = toDate(value);
   const year = String(date.getUTCFullYear()).padStart(4, "0");
   return `${year}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
 }
 
+export function isDeviceClockBehind(
+  referenceIso: string | null | undefined,
+  now: DateInput,
+): boolean {
+  if (!referenceIso) {
+    return false;
+  }
+  const refMs = Date.parse(referenceIso);
+  if (Number.isNaN(refMs)) {
+    return false;
+  }
+  return refMs - toDate(now).getTime() > CLOCK_SKEW_TOLERANCE_MS;
+}
+
 export function formatDataAge(from: DateInput, now: DateInput): string {
-  const diffMs = Math.max(0, toDate(now).getTime() - toDate(from).getTime());
+  const fromMs = toDate(from).getTime();
+  const nowMs = toDate(now).getTime();
+  if (fromMs - nowMs > CLOCK_SKEW_TOLERANCE_MS) {
+    return "device clock behind server";
+  }
+  const diffMs = Math.max(0, nowMs - fromMs);
   const totalMinutes = Math.floor(diffMs / 60_000);
   if (totalMinutes < 1) {
     return "< 1 min ago";

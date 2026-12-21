@@ -542,12 +542,12 @@ export type ImportRevisionSummary = {
 };
 
 export type ImportResponse = {
-    import_id: string;
-    kind: ImportKind;
+    import_id?: string | null;
+    kind?: ImportKind | null;
     result: ImportResult;
     file_sha256: string;
     messages: Array<PlausibilityMessage>;
-    revision?: ImportRevisionSummary;
+    revision?: ImportRevisionSummary | null;
     diff_from_previous: Array<RevisionDiffItem>;
 };
 
@@ -572,6 +572,213 @@ export type SystemStatusResponse = {
     seed: SourceStatus;
 };
 
+export type Rating = 'green' | 'amber' | 'red' | 'purple' | 'unknown';
+
+export type RatingSubType = 'incomplete' | 'judgement' | 'stale';
+
+export type FindingBasis = 'legal' | 'aircraft' | 'safety' | 'personal';
+
+export type FindingKind = 'check' | 'note';
+
+/**
+ * Resolution state for a ceiling check finding: `measured` when a numeric cloud ceiling or vertical visibility resolved without being degraded by an unreadable ceiling group; `no_ceiling` when clear sky or no BKN/OVC/VV ceiling layer was reported; `unreadable` when a cloud or vertical visibility group was unreadable or degraded a clear measured ceiling to `purple` (`incomplete`); `unavailable` when no usable ceiling data covered the evaluation window.
+ */
+export type CeilingState = 'measured' | 'no_ceiling' | 'unreadable' | 'unavailable';
+
+export type StationCategory = 'own' | 'reference' | 'distant_proxy' | 'taf';
+
+export type InputStatus = 'ok' | 'missing' | 'stale' | 'not_yet_available' | 'failed' | 'not_provided';
+
+export type NotCheckedReason = 'later_phase' | 'missing' | 'stale' | 'unknown_group' | 'not_yet_available' | 'not_provided';
+
+export type SnapshotTrigger = 'create' | 'refresh' | 'edit' | 'scheduled';
+
+export type Direction = {
+    rating: Rating;
+    sub_type?: RatingSubType;
+};
+
+export type Finding = {
+    id: string;
+    kind: FindingKind;
+    check_code?: string | null;
+    note_id?: string | null;
+    subject: string;
+    rating?: Rating;
+    sub_type?: RatingSubType;
+    basis?: FindingBasis;
+    exceeds_red: boolean;
+    reason: string;
+    /**
+     * Check-specific structured values. Ceiling check findings include `ceiling_state`.
+     */
+    values?: {
+        ceiling_state?: CeilingState;
+        [key: string]: unknown;
+    } | null;
+    stale_at?: string | null;
+    input_ids: Array<string>;
+};
+
+export type SnapshotInput = {
+    id: string;
+    source: string;
+    subject: string;
+    station_icao?: string | null;
+    station_category?: StationCategory;
+    status: InputStatus;
+    issued_at?: string | null;
+    valid_from?: string | null;
+    valid_to?: string | null;
+    fetched_at?: string | null;
+    expected_at?: string | null;
+    distance_nm?: number | null;
+    bearing_deg?: number | null;
+    elev_diff_ft?: number | null;
+    payload?: string | null;
+};
+
+export type NotCheckedItem = {
+    item: string;
+    reason: NotCheckedReason;
+    scope?: string | null;
+    detail?: string | null;
+    resolves_at?: string | null;
+};
+
+export type SnapshotReference = {
+    kind: string;
+    ref_id?: string | null;
+    edition?: string | null;
+    valid_from?: string | null;
+    valid_to?: string | null;
+    hash?: string | null;
+    unverified: boolean;
+    label?: string | null;
+};
+
+export type InputsStatusMissingItem = {
+    subject: string;
+    source: string;
+    status: InputStatus;
+    expected_at?: string | null;
+    substitute?: string | null;
+};
+
+export type InputsStatus = {
+    degraded_checks: number;
+    missing_inputs: Array<InputsStatusMissingItem>;
+    later_phase_count: number;
+    summary: string;
+};
+
+export type BriefingSnapshotDetail = {
+    id: string;
+    created_at: string;
+    trigger: SnapshotTrigger;
+    overall: Direction;
+    auto_direction: Direction;
+    inputs_status: InputsStatus;
+    flight_params?: {
+        [key: string]: unknown;
+    } | null;
+    computed?: {
+        [key: string]: unknown;
+    } | null;
+    oldest_input_at?: string | null;
+    inputs: Array<SnapshotInput>;
+    findings: Array<Finding>;
+    not_checked: Array<NotCheckedItem>;
+    references: Array<SnapshotReference>;
+};
+
+export type SnapshotChangeItem = {
+    subject: string;
+    check_code?: string | null;
+    label: string;
+    from: string;
+    to: string;
+};
+
+export type FlightSummary = {
+    id: string;
+    title?: string | null;
+    route_id?: string | null;
+    target_aerodrome?: string | null;
+    etd_utc: string;
+    etd_before_min?: number | null;
+    etd_after_min?: number | null;
+    alternate_icao?: string | null;
+    registration_id?: string | null;
+    registration?: string | null;
+    keep: boolean;
+    keep_until?: string | null;
+    briefed_snapshot_id?: string | null;
+    briefed_at?: string | null;
+    created_at: string;
+    updated_at: string;
+    latest_snapshot_id?: string | null;
+    latest_snapshot_created_at?: string | null;
+    overall?: Direction;
+    auto_direction?: Direction;
+    oldest_input_at?: string | null;
+    earliest_green_stale_at?: string | null;
+    has_exceeds_red: boolean;
+};
+
+export type FlightList = {
+    items: Array<FlightSummary>;
+};
+
+export type FlightDetail = {
+    id: string;
+    title?: string | null;
+    route_id?: string | null;
+    target_aerodrome?: string | null;
+    etd_utc: string;
+    etd_before_min?: number | null;
+    etd_after_min?: number | null;
+    alternate_icao?: string | null;
+    registration_id?: string | null;
+    registration?: string | null;
+    keep: boolean;
+    keep_until?: string | null;
+    briefed_snapshot_id?: string | null;
+    briefed_at?: string | null;
+    created_at: string;
+    updated_at: string;
+    latest_snapshot?: BriefingSnapshotDetail;
+    change_since_mark: Array<SnapshotChangeItem>;
+};
+
+export type QuickCheckDefaults = {
+    etd_utc: string;
+    etd_before_min: number;
+    etd_after_min: number;
+    recent_aerodromes: Array<string>;
+    home_base?: string | null;
+    resolved_registration_id?: string | null;
+    resolution_source: AircraftResolutionSource;
+    preferred_registration_id?: string | null;
+    preferred_inactive: boolean;
+};
+
+export type CreateFlightRequest = {
+    /**
+     * 4-character ICAO code of the target aerodrome in the active reference seed
+     */
+    target_aerodrome: string;
+    etd_utc: string;
+    etd_before_min?: number | null;
+    etd_after_min?: number | null;
+    registration_id?: string | null;
+    title?: string | null;
+};
+
+export type MarkFlightRequest = {
+    snapshot_id?: string | null;
+};
+
 export type GetHealthData = {
     body?: never;
     path?: never;
@@ -580,6 +787,10 @@ export type GetHealthData = {
 };
 
 export type GetHealthErrors = {
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
     /**
      * the request failed
      */
@@ -611,6 +822,14 @@ export type AuthLoginData = {
 
 export type AuthLoginErrors = {
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * too many requests
+     */
+    429: Error;
+    /**
      * the request failed
      */
     default: Error;
@@ -641,6 +860,14 @@ export type AuthCallbackData = {
 
 export type AuthCallbackErrors = {
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * too many requests
+     */
+    429: Error;
+    /**
      * the request failed
      */
     default: Error;
@@ -665,6 +892,14 @@ export type AuthLogoutData = {
 };
 
 export type AuthLogoutErrors = {
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * too many requests
+     */
+    429: Error;
     /**
      * the request failed
      */
@@ -695,6 +930,10 @@ export type GetMeErrors = {
      */
     401: Error;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -723,6 +962,10 @@ export type GetSettingsErrors = {
      * the request failed
      */
     401: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
     /**
      * the request failed
      */
@@ -799,6 +1042,10 @@ export type ListStationPinsErrors = {
      */
     401: Error;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -832,6 +1079,10 @@ export type ListAerodromesErrors = {
      * the request failed
      */
     401: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
     /**
      * the request failed
      */
@@ -868,6 +1119,10 @@ export type GetAerodromeErrors = {
      */
     404: Error;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -896,6 +1151,10 @@ export type GetPilotProfileErrors = {
      * the request failed
      */
     401: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
     /**
      * the request failed
      */
@@ -963,6 +1222,10 @@ export type GetPersonalMinimaErrors = {
      */
     401: Error;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -1028,6 +1291,10 @@ export type ListAircraftTypesErrors = {
      * the request failed
      */
     401: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
     /**
      * the request failed
      */
@@ -1105,6 +1372,10 @@ export type DeleteAircraftTypeErrors = {
      */
     409: AircraftTypeDeleteConflict;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -1139,6 +1410,10 @@ export type GetAircraftTypeErrors = {
      * the request failed
      */
     404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
     /**
      * the request failed
      */
@@ -1223,6 +1498,10 @@ export type ConfirmAircraftTypeRevisionErrors = {
      */
     409: Error;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -1251,6 +1530,10 @@ export type ListRegistrationsErrors = {
      * the request failed
      */
     401: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
     /**
      * the request failed
      */
@@ -1328,6 +1611,10 @@ export type DeleteRegistrationErrors = {
      */
     404: Error;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -1362,6 +1649,10 @@ export type GetRegistrationErrors = {
      * the request failed
      */
     404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
     /**
      * the request failed
      */
@@ -1446,6 +1737,10 @@ export type ConfirmRegistrationRevisionErrors = {
      */
     409: Error;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -1516,6 +1811,10 @@ export type GetSystemStatusErrors = {
      */
     401: Error;
     /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
      * the request failed
      */
     default: Error;
@@ -1531,3 +1830,318 @@ export type GetSystemStatusResponses = {
 };
 
 export type GetSystemStatusResponse = GetSystemStatusResponses[keyof GetSystemStatusResponses];
+
+export type GetQuickCheckDefaultsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/quick-check/defaults';
+};
+
+export type GetQuickCheckDefaultsErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetQuickCheckDefaultsError = GetQuickCheckDefaultsErrors[keyof GetQuickCheckDefaultsErrors];
+
+export type GetQuickCheckDefaultsResponses = {
+    /**
+     * quick check creation defaults
+     */
+    200: QuickCheckDefaults;
+};
+
+export type GetQuickCheckDefaultsResponse = GetQuickCheckDefaultsResponses[keyof GetQuickCheckDefaultsResponses];
+
+export type ListFlightsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Maximum number of flights to return (1 to 200, default 50)
+         */
+        limit?: number;
+    };
+    url: '/api/flights';
+};
+
+export type ListFlightsErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type ListFlightsError = ListFlightsErrors[keyof ListFlightsErrors];
+
+export type ListFlightsResponses = {
+    /**
+     * user flight list
+     */
+    200: FlightList;
+};
+
+export type ListFlightsResponse = ListFlightsResponses[keyof ListFlightsResponses];
+
+export type CreateFlightData = {
+    body: CreateFlightRequest;
+    path?: never;
+    query?: never;
+    url: '/api/flights';
+};
+
+export type CreateFlightErrors = {
+    /**
+     * the request failed
+     */
+    400: Error;
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type CreateFlightError = CreateFlightErrors[keyof CreateFlightErrors];
+
+export type CreateFlightResponses = {
+    /**
+     * created flight with initial briefing snapshot
+     */
+    201: FlightDetail;
+};
+
+export type CreateFlightResponse = CreateFlightResponses[keyof CreateFlightResponses];
+
+export type DeleteFlightData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/flights/{id}';
+};
+
+export type DeleteFlightErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type DeleteFlightError = DeleteFlightErrors[keyof DeleteFlightErrors];
+
+export type DeleteFlightResponses = {
+    /**
+     * flight and its snapshots deleted
+     */
+    204: void;
+};
+
+export type DeleteFlightResponse = DeleteFlightResponses[keyof DeleteFlightResponses];
+
+export type GetFlightData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/flights/{id}';
+};
+
+export type GetFlightErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetFlightError = GetFlightErrors[keyof GetFlightErrors];
+
+export type GetFlightResponses = {
+    /**
+     * flight detail with latest briefing snapshot
+     */
+    200: FlightDetail;
+};
+
+export type GetFlightResponse = GetFlightResponses[keyof GetFlightResponses];
+
+export type RefreshFlightData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/flights/{id}/refresh';
+};
+
+export type RefreshFlightErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    409: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type RefreshFlightError = RefreshFlightErrors[keyof RefreshFlightErrors];
+
+export type RefreshFlightResponses = {
+    /**
+     * refreshed flight detail with new snapshot
+     */
+    200: FlightDetail;
+};
+
+export type RefreshFlightResponse = RefreshFlightResponses[keyof RefreshFlightResponses];
+
+export type UnmarkFlightBriefedData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/flights/{id}/mark';
+};
+
+export type UnmarkFlightBriefedErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type UnmarkFlightBriefedError = UnmarkFlightBriefedErrors[keyof UnmarkFlightBriefedErrors];
+
+export type UnmarkFlightBriefedResponses = {
+    /**
+     * flight briefed mark cleared
+     */
+    200: FlightDetail;
+};
+
+export type UnmarkFlightBriefedResponse = UnmarkFlightBriefedResponses[keyof UnmarkFlightBriefedResponses];
+
+export type MarkFlightBriefedData = {
+    body?: MarkFlightRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/flights/{id}/mark';
+};
+
+export type MarkFlightBriefedErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type MarkFlightBriefedError = MarkFlightBriefedErrors[keyof MarkFlightBriefedErrors];
+
+export type MarkFlightBriefedResponses = {
+    /**
+     * flight marked as briefed
+     */
+    200: FlightDetail;
+};
+
+export type MarkFlightBriefedResponse = MarkFlightBriefedResponses[keyof MarkFlightBriefedResponses];

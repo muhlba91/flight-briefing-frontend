@@ -1,0 +1,632 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+
+import { BeforeYouGoCard, OFFICIAL_BRIEFING_URL } from "./before-you-go-card";
+import { CeilingSkyLines } from "./ceiling-sky-lines";
+import { CrosswindScale } from "./crosswind-scale";
+import { DaylightRow } from "./daylight-row";
+import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "./not-checked-card";
+import type { Finding, NotCheckedItem } from "./types";
+import { normalizeRunwayRotation, RunwayWindDial } from "./wind-dial";
+import { YourMarkCard } from "./your-mark-card";
+
+describe("RunwayWindDial", () => {
+  test("normalizes every runway heading to [-90, 90] so labels are never upside down", () => {
+    for (let hdg = 0; hdg < 360; hdg += 15) {
+      const { angleDeg } = normalizeRunwayRotation(hdg);
+      expect(angleDeg).toBeGreaterThanOrEqual(-90);
+      expect(angleDeg).toBeLessThanOrEqual(90);
+    }
+  });
+
+  test("renders standard wind arrow, variable sector, estimated wedge, VRB and CALM with zero inline styles", () => {
+    const { container } = render(
+      <div>
+        <RunwayWindDial
+          runwayDesignator="31L"
+          reciprocalDesignator="13R"
+          runwayHeadingTrueDeg={310}
+          windDirTrueDeg={40}
+          windSpeedKt={12}
+          varFromDeg={10}
+          varToDeg={70}
+          headingSource="estimated"
+        />
+        <RunwayWindDial
+          runwayDesignator="14L"
+          runwayHeadingTrueDeg={145}
+          isVariable
+          windSpeedKt={6}
+        />
+        <RunwayWindDial runwayDesignator="09" runwayHeadingTrueDeg={90} isCalm />
+      </div>,
+    );
+
+    expect(screen.getAllByRole("img")).toHaveLength(3);
+    expect(screen.getByTestId("estimated-heading-wedge")).toBeInTheDocument();
+    expect(screen.getByTestId("variable-wind-sector")).toBeInTheDocument();
+    expect(screen.getByTestId("vrb-ring")).toBeInTheDocument();
+    expect(screen.getByText("CALM")).toBeInTheDocument();
+    expect(screen.getByText("31L")).toBeInTheDocument();
+    expect(screen.getByText("13R")).toBeInTheDocument();
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+});
+
+describe("CrosswindScale", () => {
+  test("renders safe, amber dotted and red hatched zones with steady and gust pins", () => {
+    const { container } = render(
+      <CrosswindScale
+        steadyKt={10.4}
+        steadyDisplayKt={11}
+        gustKt={17.9}
+        gustDisplayKt={18}
+        personalLimitKt={10}
+        redLimitKt={14}
+        pohLimitKt={17}
+      />,
+    );
+
+    expect(screen.getByRole("img")).toHaveAttribute(
+      "aria-label",
+      expect.stringContaining("steady 11 kt"),
+    );
+    expect(screen.getByTestId("zone-safe")).toBeInTheDocument();
+    expect(screen.getByTestId("zone-amber")).toBeInTheDocument();
+    expect(screen.getByTestId("zone-red")).toBeInTheDocument();
+    expect(screen.getByTestId("steady-pin")).toHaveTextContent("steady 11");
+    expect(screen.getByTestId("gust-pin")).toHaveTextContent("gust 18");
+    expect(screen.getByText("10 pers")).toBeInTheDocument();
+    expect(screen.getByText("14 RED")).toBeInTheDocument();
+    expect(screen.getByText("17 POH")).toBeInTheDocument();
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  test("omits RED zone and RED/POH ticks when noAircraft is set", () => {
+    const { container } = render(
+      <CrosswindScale
+        steadyKt={8.2}
+        steadyDisplayKt={9}
+        personalLimitKt={10}
+        redLimitKt={14}
+        pohLimitKt={17}
+        noAircraft
+      />,
+    );
+
+    expect(screen.getByTestId("zone-safe")).toBeInTheDocument();
+    expect(screen.getByTestId("zone-amber")).toBeInTheDocument();
+    expect(screen.queryByTestId("zone-red")).not.toBeInTheDocument();
+    expect(screen.queryByText("14 RED")).not.toBeInTheDocument();
+    expect(screen.queryByText("17 POH")).not.toBeInTheDocument();
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  test("draws zero invented limit zones or ticks when backend limits are omitted", () => {
+    const { container } = render(
+      <CrosswindScale steadyKt={6.4} steadyDisplayKt={7} personalLimitKt={null} />,
+    );
+
+    expect(screen.getByTestId("steady-pin")).toHaveTextContent("steady 7 kt");
+    expect(screen.queryByTestId("zone-safe")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("zone-amber")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("zone-red")).not.toBeInTheDocument();
+    expect(screen.queryByText(/pers/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/RED/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/POH/)).not.toBeInTheDocument();
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  test("does not paint the safe zone band green when isStale is true", () => {
+    const { container } = render(
+      <CrosswindScale
+        steadyKt={6}
+        steadyDisplayKt={6}
+        personalLimitKt={10}
+        redLimitKt={14}
+        isStale
+      />,
+    );
+
+    const safeZone = screen.getByTestId("zone-safe");
+    expect(safeZone).not.toHaveAttribute("fill", "var(--zone-safe)");
+    expect(safeZone).toHaveAttribute("data-stale", "true");
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+});
+
+describe("CeilingSkyLines", () => {
+  test("shows both field-adjusted ceiling and station base plus optional TAF trend", () => {
+    const { container } = render(
+      <CeilingSkyLines
+        rating="red"
+        ceilingFieldFt={1433}
+        baseStationFt={1600}
+        cloudLabel="BKN016"
+        personalLimitFt={2500}
+        redLimitFt={1500}
+        tafTrendLabel="TEMPO BKN012"
+        tafTrendRating="red"
+        windowLabel="Window 0945Z-1100Z"
+        sourceLabel="LZA2 METAR 0900Z"
+      />,
+    );
+
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent(
+      "BKN016 · 1,433 ft field (1,600 ft stn)",
+    );
+    expect(screen.getByTestId("ceiling-taf-trend-pill")).toHaveTextContent("TEMPO BKN012");
+    expect(screen.getByText("2,500 ft personal")).toBeInTheDocument();
+    expect(screen.getByText("1,500 ft legal RED")).toBeInTheDocument();
+
+    const redLabel = screen.getByText("1,500 ft legal RED");
+    const pillRect = screen.getByTestId("ceiling-cloud-pill").querySelector("rect");
+    expect(Number(redLabel.getAttribute("y"))).toBeLessThan(Number(pillRect?.getAttribute("y")));
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  test("renders Ceiling unavailable for unknown or purple rating when ceilingFieldFt is null even if cloudLabel is set", () => {
+    const { rerender } = render(
+      <CeilingSkyLines
+        rating="unknown"
+        ceilingFieldFt={null}
+        cloudLabel="BKN"
+        personalLimitFt={4000}
+        redLimitFt={1500}
+      />,
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
+    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/above/i);
+
+    rerender(
+      <CeilingSkyLines
+        rating="purple"
+        ceilingFieldFt={null}
+        cloudLabel="BKN"
+        personalLimitFt={4000}
+        redLimitFt={1500}
+      />,
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
+    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/above/i);
+
+    rerender(
+      <CeilingSkyLines
+        rating="green"
+        ceilingState="no_ceiling"
+        ceilingFieldFt={null}
+        personalLimitFt={4000}
+        redLimitFt={1500}
+      />,
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("No ceiling reported");
+  });
+
+  test("omits personal and legal RED threshold lines when backend limits are null", () => {
+    const { container } = render(
+      <CeilingSkyLines
+        rating="green"
+        ceilingFieldFt={3500}
+        cloudLabel="BKN035"
+        personalLimitFt={null}
+        redLimitFt={null}
+      />,
+    );
+
+    expect(screen.queryByText(/personal/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/legal RED/)).not.toBeInTheDocument();
+    expect(container.querySelectorAll("line")).toHaveLength(0);
+  });
+
+  test("renders strictly from structured ceilingState for measured, no_ceiling, unreadable, unavailable and legacy snapshots", () => {
+    const { rerender } = render(
+      <CeilingSkyLines
+        rating="green"
+        ceilingState="unreadable"
+        ceilingFieldFt={null}
+        cloudLabel="CAVOK"
+        cavok
+        personalLimitFt={2500}
+        redLimitFt={1500}
+      />,
+    );
+
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
+    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/CAVOK/);
+
+    rerender(
+      <CeilingSkyLines
+        rating="purple"
+        ceilingState="unavailable"
+        ceilingFieldFt={null}
+        cloudLabel="CAVOK"
+        cavok
+        personalLimitFt={2500}
+        redLimitFt={1500}
+      />,
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
+    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/CAVOK/);
+
+    rerender(
+      <CeilingSkyLines
+        rating="purple"
+        ceilingState="no_ceiling"
+        ceilingFieldFt={null}
+        cloudLabel="CAVOK"
+        cavok
+        personalLimitFt={2500}
+        redLimitFt={1500}
+      />,
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent(
+      "CAVOK · No ceiling reported",
+    );
+
+    rerender(
+      <CeilingSkyLines
+        rating="green"
+        ceilingState="no_ceiling"
+        ceilingFieldFt={null}
+        cloudLabel="FEW040"
+        personalLimitFt={2500}
+        redLimitFt={1500}
+      />,
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent(
+      "FEW040 · No ceiling reported",
+    );
+
+    rerender(
+      <CeilingSkyLines
+        rating="green"
+        ceilingState="no_ceiling"
+        ceilingFieldFt={null}
+        personalLimitFt={2500}
+        redLimitFt={1500}
+      />,
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("No ceiling reported");
+
+    // legacy snapshot with no ceilingState and no numeric ceiling falls back conservatively to Ceiling unavailable
+    rerender(
+      <CeilingSkyLines
+        rating="green"
+        ceilingFieldFt={null}
+        cloudLabel="CAVOK"
+        cavok
+        personalLimitFt={2500}
+        redLimitFt={1500}
+      />,
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
+  });
+
+  test("displays 0 ft instead of negative ceiling_at_field_ft when ceilingDisplayFt is 0", () => {
+    render(
+      <CeilingSkyLines
+        rating="red"
+        ceilingFieldFt={-100}
+        ceilingDisplayFt={0}
+        baseStationFt={100}
+        cloudLabel="VV001"
+        personalLimitFt={2500}
+        redLimitFt={1500}
+      />,
+    );
+
+    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent(
+      "VV001 · 0 ft field (100 ft stn)",
+    );
+    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent("-100 ft");
+  });
+
+  test("parseCeilingValues preserves raw ceiling_at_field_ft separately from clamped ceilingDisplayFt while detail values clamp display to 0 ft AAL", async () => {
+    const { parseCeilingValues } = await import("./types");
+    const { buildValuePairs } = await import("./finding-detail-values");
+
+    const values = {
+      ceiling_at_field_ft: -80,
+      ceiling_display_ft: 0,
+      base_at_station_ft: 100,
+      personal_limit_ft: 2500,
+      red_limit_ft: 1500,
+    };
+    const parsed = parseCeilingValues(values);
+    expect(parsed.ceilingFieldFt).toBe(-80);
+    expect(parsed.ceilingDisplayFt).toBe(0);
+
+    const pairs = buildValuePairs(
+      {
+        id: "f-cig-neg",
+        kind: "check",
+        check_code: "ceiling",
+        subject: "LZA1",
+        rating: "red",
+        basis: "legal",
+        reason: "CIG 0 ft at LZA1",
+        values,
+        input_ids: [],
+        stale_at: null,
+        exceeds_red: false,
+      },
+      "utc",
+    );
+    expect(pairs.find((p) => p.label === "Field ceiling")?.value).toBe("0 ft AAL");
+  });
+});
+
+describe("DaylightRow", () => {
+  test("rounds morning BCMT/SR up and evening SS/ECET down conservatively in UTC and local time", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const finding: Finding = {
+      id: "f-day",
+      kind: "check",
+      check_code: "daylight",
+      subject: "LZA1",
+      rating: "amber",
+      basis: "personal",
+      exceeds_red: false,
+      reason: "Landing 1439Z is 25 min before sunset",
+      input_ids: [],
+      values: {
+        bcmt_utc: "2026-12-21T06:05:19Z",
+        sunrise_utc: "2026-12-21T06:41:01Z",
+        sunset_utc: "2026-12-21T15:04:16Z",
+        ecet_utc: "2026-12-21T15:40:59Z",
+        margin_before_sunset_min: 25,
+      },
+    };
+
+    const { container, rerender } = render(
+      <DaylightRow
+        finding={finding}
+        deviceNow={new Date("2026-12-21T12:00:00Z")}
+        timeDisplay="utc"
+        onSelect={onSelect}
+      />,
+    );
+
+    expect(screen.getByText("BCMT 0606Z")).toBeInTheDocument();
+    expect(screen.getByText("SR 0642Z")).toBeInTheDocument();
+    expect(screen.getByText("SS 1504Z")).toBeInTheDocument();
+    expect(screen.getByText("ECET 1540Z")).toBeInTheDocument();
+
+    rerender(
+      <DaylightRow
+        finding={finding}
+        deviceNow={new Date("2026-12-21T12:00:00Z")}
+        timeDisplay="local"
+        onSelect={onSelect}
+      />,
+    );
+
+    expect(screen.getByText("BCMT 0606Z (0706 LT)")).toBeInTheDocument();
+    expect(screen.getByText("SR 0642Z (0742 LT)")).toBeInTheDocument();
+    expect(screen.getByText("SS 1504Z (1604 LT)")).toBeInTheDocument();
+    expect(screen.getByText("ECET 1540Z (1640 LT)")).toBeInTheDocument();
+    expect(screen.getByText("Landing 1439Z is 25 min before sunset")).toBeInTheDocument();
+    expect(container.textContent?.match(/25 min before sunset/g)).toHaveLength(1);
+    expect(screen.getByText("▲ AMBER")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button"));
+    expect(onSelect).toHaveBeenCalledWith(finding);
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  test("prints the relative sunset margin once when finding.reason matches marginSummary", () => {
+    const finding: Finding = {
+      id: "f-day-dup",
+      kind: "check",
+      check_code: "daylight",
+      subject: "LZA1",
+      rating: "green",
+      basis: "personal",
+      exceeds_red: false,
+      reason: "4 h before sunset",
+      input_ids: [],
+      values: {
+        bcmt_utc: "2026-12-26T06:08:00Z",
+        sunrise_utc: "2026-12-26T06:44:00Z",
+        sunset_utc: "2026-12-26T15:07:00Z",
+        ecet_utc: "2026-12-26T15:43:00Z",
+        margin_before_sunset_min: 240,
+      },
+    };
+
+    render(
+      <DaylightRow
+        finding={finding}
+        deviceNow={new Date("2026-12-26T10:00:00Z")}
+        timeDisplay="utc"
+      />,
+    );
+
+    expect(screen.getAllByText("4 h before sunset")).toHaveLength(1);
+  });
+
+  test("omits duplicate header sunset margin when finding.reason already includes real backend sunset wording", () => {
+    const baseValues = {
+      bcmt_utc: "2026-12-26T06:08:00Z",
+      sunrise_utc: "2026-12-26T06:44:00Z",
+      sunset_utc: "2026-12-26T15:30:00Z",
+      ecet_utc: "2026-12-26T16:06:00Z",
+      margin_before_sunset_min: 240,
+    };
+
+    const { container, rerender } = render(
+      <DaylightRow
+        finding={{
+          id: "f-day-backend-1",
+          kind: "check",
+          check_code: "daylight",
+          subject: "LZA1",
+          rating: "green",
+          basis: "personal",
+          exceeds_red: false,
+          reason: "Landing 1130Z is 4 h 0 min before sunset (1530Z)",
+          input_ids: [],
+          values: baseValues,
+        }}
+        deviceNow={new Date("2026-12-26T10:00:00Z")}
+        timeDisplay="utc"
+      />,
+    );
+
+    expect(
+      screen.getByText("Landing 1130Z is 4 h 0 min before sunset (1530Z)"),
+    ).toBeInTheDocument();
+    expect(container.textContent?.match(/before sunset/gi)).toHaveLength(1);
+
+    rerender(
+      <DaylightRow
+        finding={{
+          id: "f-day-backend-2",
+          kind: "check",
+          check_code: "daylight",
+          subject: "LZA1",
+          rating: "green",
+          basis: "personal",
+          exceeds_red: false,
+          reason: "Landing is 4 h before sunset",
+          input_ids: [],
+          values: baseValues,
+        }}
+        deviceNow={new Date("2026-12-26T10:00:00Z")}
+        timeDisplay="utc"
+      />,
+    );
+
+    expect(screen.getByText("Landing is 4 h before sunset")).toBeInTheDocument();
+    expect(container.textContent?.match(/before sunset/gi)).toHaveLength(1);
+  });
+});
+
+describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
+  test("NotCheckedCard renders planned items with neutral tags and formatted resolves_at", () => {
+    const items: NotCheckedItem[] = [
+      {
+        scope: "Weather",
+        item: "LZA1 METAR",
+        reason: "not_yet_available",
+        resolves_at: "2026-12-26T08:00:00Z",
+      },
+      ...DEFAULT_LATER_NOT_CHECKED,
+    ];
+
+    const { container } = render(<NotCheckedCard items={items} timeDisplay="utc" />);
+
+    expect(screen.getByText(`Not checked · ${items.length}`)).toBeInTheDocument();
+    expect(screen.getByText("Not yet available")).toBeInTheDocument();
+    expect(screen.getByText("Expected around 0800Z")).toBeInTheDocument();
+    expect(screen.getAllByText("Later")).toHaveLength(DEFAULT_LATER_NOT_CHECKED.length);
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  test("BeforeYouGoCard links to Austro Control with rel=noopener noreferrer and stale cue", async () => {
+    const user = userEvent.setup();
+    const onRefresh = vi.fn();
+
+    const { container } = render(
+      <BeforeYouGoCard
+        oldestInputAt="2026-12-26T08:00:00Z"
+        deviceNow={new Date("2026-12-26T09:15:00Z")}
+        isStale
+        onRefresh={onRefresh}
+      />,
+    );
+
+    const link = screen.getByRole("link", { name: "Austro Control Flugwetter" });
+    expect(link).toHaveAttribute("href", OFFICIAL_BRIEFING_URL);
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.getByRole("status")).toHaveTextContent("freshness window");
+
+    await user.click(screen.getByRole("button", { name: "Refresh weather" }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
+  test("BeforeYouGoCard separates offline and session-expired messages", () => {
+    const { rerender } = render(
+      <BeforeYouGoCard
+        deviceNow={new Date("2026-12-26T09:15:00Z")}
+        isOffline
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Refresh weather" })).toBeDisabled();
+    expect(
+      screen.getByText("Offline: refreshing weather requires an internet connection."),
+    ).toBeInTheDocument();
+
+    rerender(
+      <BeforeYouGoCard
+        deviceNow={new Date("2026-12-26T09:15:00Z")}
+        isSessionExpired
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Refresh weather" })).toBeDisabled();
+    expect(screen.getByText("Sign in again to refresh weather.")).toBeInTheDocument();
+  });
+
+  test("YourMarkCard preserves Briefed at when offline or session-expired and disables only actions", async () => {
+    const user = userEvent.setup();
+    const onMark = vi.fn();
+    const onUnmark = vi.fn();
+
+    const { container, rerender } = render(
+      <YourMarkCard isMarkedForLatest={false} onMark={onMark} onUnmark={onUnmark} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Briefed, going with this" }));
+    expect(onMark).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <YourMarkCard
+        isMarkedForLatest
+        briefedAt="2026-12-26T09:15:00Z"
+        onMark={onMark}
+        onUnmark={onUnmark}
+      />,
+    );
+    expect(screen.getByText("Briefed at 0915Z")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Unmark" }));
+    expect(onUnmark).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <YourMarkCard
+        isMarkedForLatest
+        briefedAt="2026-12-26T09:15:00Z"
+        isOffline
+        onMark={onMark}
+        onUnmark={onUnmark}
+      />,
+    );
+    expect(screen.getByText("Briefed at 0915Z")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unmark" })).toBeDisabled();
+    expect(screen.getByText("Marking requires an internet connection")).toBeInTheDocument();
+
+    rerender(
+      <YourMarkCard
+        isMarkedForLatest
+        briefedAt="2026-12-26T09:15:00Z"
+        isSessionExpired
+        onMark={onMark}
+        onUnmark={onUnmark}
+      />,
+    );
+    expect(screen.getByText("Briefed at 0915Z")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unmark" })).toBeDisabled();
+    expect(screen.getByText("Sign in again to update your mark")).toBeInTheDocument();
+
+    rerender(<YourMarkCard isMarkedForLatest={false} isOffline onMark={onMark} />);
+    expect(screen.getByRole("button", { name: "Briefed, going with this" })).toBeDisabled();
+    expect(screen.getByText("Marking requires an internet connection")).toBeInTheDocument();
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+});

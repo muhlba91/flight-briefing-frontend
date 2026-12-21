@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { MeResponse, SettingsPatch } from "@/api";
 import { client } from "@/api/client.gen";
+import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { setCsrfToken } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
@@ -74,6 +75,12 @@ describe("Router and AuthenticatedLayout", () => {
   });
 
   afterEach(() => {
+    Object.defineProperty(window.navigator, "onLine", {
+      configurable: true,
+      value: true,
+    });
+    onlineManager.setOnline(true);
+    window.dispatchEvent(new Event("online"));
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
     vi.restoreAllMocks();
   });
@@ -202,5 +209,36 @@ describe("Router and AuthenticatedLayout", () => {
 
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(onRedirect).toHaveBeenCalledWith("/api/auth/login?next=%2Fsettings");
+  });
+
+  test("renders offline/unreachable first-visit fallback with Austro Control link, Not checked, advisory notice, and Retry", async () => {
+    Object.defineProperty(window.navigator, "onLine", {
+      configurable: true,
+      value: false,
+    });
+    onlineManager.setOnline(false);
+    window.dispatchEvent(new Event("offline"));
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    });
+
+    renderAtPath("/");
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Unable to verify session" })).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Checking session...")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toHaveAttribute(
+      "href",
+      OFFICIAL_BRIEFING_URL,
+    );
+    expect(screen.getByLabelText("Not checked")).toBeInTheDocument();
+    expect(screen.getByText(/live weather, aerodrome data/i)).toBeInTheDocument();
+    expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
   });
 });

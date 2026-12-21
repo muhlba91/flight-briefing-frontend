@@ -106,6 +106,30 @@ export function makeStubRegistrations(status: "unverified" | "confirmed" = "unve
         diff_from_last_confirmed: [],
         messages: [],
       },
+      {
+        id: "00000000-0000-4000-8000-000000000011",
+        registration: "ZZ-TST1",
+        type_id: "00000000-0000-4000-8000-000000000100",
+        type_code: "PA-28-TST",
+        type_name: "PA-28 Test Trainer",
+        active: true,
+        is_preferred: false,
+        current_revision: {
+          id: "00000000-0000-4000-8000-000000000202",
+          rev_no: 1,
+          data: {
+            fuel_flow_factor_pct: 0,
+            weight_and_balance: { empty_mass_kg: 720, empty_arm_m: 2.2 },
+          },
+          data_hash: "reg-stub-hash-2",
+          status: "confirmed",
+          confirmed_at: "2026-12-19T12:00:00Z",
+          created_at: "2026-12-18T09:00:00Z",
+        },
+        diff_from_previous: [],
+        diff_from_last_confirmed: [],
+        messages: [],
+      },
     ],
     preferred_registration_id: "00000000-0000-4000-8000-000000000010",
     resolved_registration_id: "00000000-0000-4000-8000-000000000010",
@@ -162,6 +186,8 @@ export const STUB_STATION_PINS = {
   ],
 };
 
+export const STUB_FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
+
 export const STUB_AERODROMES = {
   items: [
     {
@@ -177,6 +203,19 @@ export const STUB_AERODROMES = {
       own_metar: false,
       own_taf: false,
     },
+    {
+      icao: "LZA1",
+      name: "Synthetic Alpha Airfield",
+      country: "ZZ",
+      ad_category: "PRI",
+      lat: 47.95,
+      lon: 16.25,
+      elevation_ft: 860,
+      primary_freq_mhz: "123.500",
+      primary_ats_callsign: "Synthetic Info",
+      own_metar: false,
+      own_taf: false,
+    },
   ],
   reference: {
     source: "stub-seed",
@@ -188,9 +227,296 @@ export const STUB_AERODROMES = {
   },
 };
 
+export const STUB_QUICK_CHECK_DEFAULTS = {
+  etd_utc: "2026-12-26T10:00:00Z",
+  etd_before_min: 15,
+  etd_after_min: 60,
+  recent_aerodromes: ["LZA1"],
+  home_base: "LZA1",
+  resolved_registration_id: "00000000-0000-4000-8000-000000000011",
+  resolution_source: "last_used",
+  preferred_registration_id: "00000000-0000-4000-8000-000000000010",
+  preferred_inactive: false,
+};
+
+export function makeStubFlightDetail(options?: {
+  id?: string;
+  icao?: string;
+  registration?: string | null;
+  registrationId?: string | null;
+  unverified?: boolean;
+  rating?: "green" | "amber" | "unknown";
+  staleAt?: string;
+}) {
+  const id = options?.id ?? STUB_FLIGHT_ID;
+  const icao = options?.icao ?? "LZA1";
+  const registration = options?.registration === undefined ? "ZZ-TST1" : options.registration;
+  const registrationId =
+    options?.registrationId === undefined
+      ? "00000000-0000-4000-8000-000000000011"
+      : options.registrationId;
+  const rating = options?.rating ?? "amber";
+  const unverified = options?.unverified ?? false;
+  const staleAt = options?.staleAt ?? "2026-12-26T09:45:00Z";
+
+  return {
+    id,
+    title: `Quick check: ${icao}`,
+    route_id: null,
+    target_aerodrome: icao,
+    etd_utc: "2026-12-26T10:00:00Z",
+    etd_before_min: 15,
+    etd_after_min: 60,
+    alternate_icao: null,
+    registration_id: registrationId,
+    registration,
+    keep: false,
+    keep_until: null,
+    briefed_snapshot_id: null as string | null,
+    briefed_at: null as string | null,
+    created_at: "2026-12-26T09:10:00Z",
+    updated_at: "2026-12-26T09:10:00Z",
+    change_since_mark: [] as Array<{
+      subject: string;
+      check_code?: string | null;
+      label: string;
+      from: string;
+      to: string;
+    }>,
+    latest_snapshot: {
+      id: "00000000-0000-4000-8000-000000000801",
+      created_at: "2026-12-26T09:10:00Z",
+      trigger: "create",
+      overall: { rating },
+      auto_direction: { rating },
+      inputs_status: {
+        degraded_checks: rating === "unknown" ? 1 : 0,
+        missing_inputs:
+          rating === "unknown" ? [{ subject: icao, source: "metar", status: "failed" }] : [],
+        later_phase_count: 6,
+        summary:
+          rating === "unknown"
+            ? "LZA2 METAR unavailable due to upstream timeout."
+            : "LZA2 reference METAR/TAF current; 6 planned items not checked yet.",
+      },
+      flight_params: {
+        target_aerodrome_name: "Synthetic Alpha Airfield",
+      },
+      computed: {
+        seed_edition: "2026-12-01-stub",
+        seed_valid_from: "2026-12-01",
+        seed_valid_to: "2026-12-28",
+      },
+      oldest_input_at: "2026-12-26T09:05:00Z",
+      inputs: [
+        {
+          id: "in-metar-lza2",
+          source: "metar",
+          subject: icao,
+          station_icao: "LZA2",
+          station_category: "reference",
+          status: rating === "unknown" ? "failed" : "ok",
+          issued_at: "2026-12-26T09:00:00Z",
+          fetched_at: "2026-12-26T09:05:00Z",
+          distance_nm: 6.8,
+          bearing_deg: 62,
+          elev_diff_ft: -63,
+          payload:
+            rating === "unknown" ? null : "METAR LZA2 260900Z 04011G18KT 9999 BKN020 04/M02 Q1022",
+        },
+      ],
+      findings:
+        rating === "unknown"
+          ? [
+              {
+                id: "f-xw",
+                kind: "check",
+                check_code: "crosswind",
+                subject: icao,
+                rating: "unknown",
+                basis: "aircraft",
+                exceeds_red: false,
+                reason: "Weather unavailable for crosswind check",
+                stale_at: staleAt,
+                input_ids: ["in-metar-lza2"],
+              },
+            ]
+          : [
+              {
+                id: "f-xw",
+                kind: "check",
+                check_code: "crosswind",
+                subject: icao,
+                rating,
+                basis: rating === "green" ? "aircraft" : "personal",
+                exceeds_red: false,
+                reason:
+                  rating === "green"
+                    ? "Steady crosswind 4 kt within limits on RWY 31L"
+                    : "Steady crosswind 11 kt exceeds 10 kt personal limit on RWY 31L",
+                stale_at: staleAt,
+                input_ids: ["in-metar-lza2"],
+                values: {
+                  chosen_designator: "31L",
+                  reciprocal_designator: "13R",
+                  heading_true_deg: 310,
+                  heading_source: "estimated",
+                  surface: "Bitumen",
+                  length_m: 950,
+                  steady_crosswind_kt: rating === "green" ? 3.4 : 10.4,
+                  steady_crosswind_display_kt: rating === "green" ? 4 : 11,
+                  gust_crosswind_kt: rating === "green" ? 5.2 : 13.4,
+                  gust_crosswind_display_kt: rating === "green" ? 6 : 14,
+                  crosswind_side: "R",
+                  wind_dir_true_deg: 40,
+                  wind_speed_kt: rating === "green" ? 6 : 11,
+                  personal_limit_kt: 10,
+                  red_limit_kt: 14,
+                  poh_limit_kt: 17,
+                  runway_ends: [
+                    {
+                      designator: "31L",
+                      reciprocal: "13R",
+                      heading_true_deg: 310,
+                      heading_source: "estimated",
+                      steady_crosswind_kt: rating === "green" ? 3.4 : 10.4,
+                      steady_crosswind_display_kt: rating === "green" ? 4 : 11,
+                      gust_crosswind_kt: rating === "green" ? 5.2 : 13.4,
+                      gust_crosswind_display_kt: rating === "green" ? 6 : 14,
+                      surface: "Bitumen",
+                      length_m: 950,
+                    },
+                    {
+                      designator: "13R",
+                      reciprocal: "31L",
+                      heading_true_deg: 130,
+                      heading_source: "estimated",
+                      steady_crosswind_kt: rating === "green" ? 3.4 : 10.4,
+                      steady_crosswind_display_kt: rating === "green" ? 4 : 11,
+                      gust_crosswind_kt: rating === "green" ? 5.2 : 13.4,
+                      gust_crosswind_display_kt: rating === "green" ? 6 : 14,
+                      surface: "Bitumen",
+                      length_m: 950,
+                    },
+                  ],
+                },
+              },
+              {
+                id: "f-cig",
+                kind: "check",
+                check_code: "ceiling",
+                subject: icao,
+                rating,
+                basis: "personal",
+                exceeds_red: false,
+                reason:
+                  rating === "green"
+                    ? "Ceiling 4,500 ft AAL above 2,500 ft personal limit"
+                    : "BKN020 at 2,000 ft AAL below 2,500 ft personal limit",
+                stale_at: staleAt,
+                input_ids: ["in-metar-lza2"],
+                values: {
+                  ceiling_state: "measured",
+                  ceiling_at_field_ft: rating === "green" ? 4500 : 2000,
+                  base_at_station_ft: rating === "green" ? 4500 : 2000,
+                  cloud_label: rating === "green" ? "FEW045" : "BKN020",
+                  personal_limit_ft: 2500,
+                  red_limit_ft: 1500,
+                },
+              },
+              {
+                id: "f-day",
+                kind: "check",
+                check_code: "daylight",
+                subject: icao,
+                rating: "green",
+                basis: "legal",
+                exceeds_red: false,
+                reason: "4 h before sunset",
+                stale_at: "2027-01-20T23:59:59Z",
+                input_ids: [],
+                values: {
+                  bcmt_utc: "2026-12-26T06:08:00Z",
+                  sunrise_utc: "2026-12-26T06:44:00Z",
+                  sunset_utc: "2026-12-26T15:07:00Z",
+                  ecet_utc: "2026-12-26T15:43:00Z",
+                  margin_before_sunset_min: 240,
+                },
+              },
+              {
+                id: "note-estimated-heading",
+                kind: "note",
+                note_id: "estimated_runway_heading",
+                subject: icao,
+                exceeds_red: false,
+                reason: "Runway heading estimated with ±7 deg band",
+                input_ids: [],
+              },
+            ],
+      not_checked: [
+        {
+          scope: "Whole flight",
+          item: "NOTAMs, AUP/UUP, GAFOR and Low-Level SWC",
+          reason: "later_phase",
+          detail: "Check officially before flight",
+        },
+      ],
+      references: [
+        {
+          kind: "reference",
+          edition: "2026-12-01-stub",
+          valid_from: "2026-12-01",
+          valid_to: "2026-12-28",
+          unverified: false,
+        },
+        ...(registration
+          ? [
+              {
+                kind: "profile",
+                label: `registration:${registration}`,
+                unverified,
+              },
+            ]
+          : []),
+      ],
+    },
+  };
+}
+
 async function installDefaultApiStubs(page: Page) {
   let settings = structuredClone(STUB_SETTINGS);
   let regStatus: "unverified" | "confirmed" = "unverified";
+  const flightStore = new Map<string, ReturnType<typeof makeStubFlightDetail>>([
+    [STUB_FLIGHT_ID, makeStubFlightDetail()],
+  ]);
+  let nextFlightSeq = 2;
+
+  const toSummary = (detail: ReturnType<typeof makeStubFlightDetail>) => ({
+    id: detail.id,
+    title: detail.title,
+    route_id: detail.route_id,
+    target_aerodrome: detail.target_aerodrome,
+    etd_utc: detail.etd_utc,
+    etd_before_min: detail.etd_before_min,
+    etd_after_min: detail.etd_after_min,
+    alternate_icao: detail.alternate_icao,
+    registration_id: detail.registration_id,
+    registration: detail.registration,
+    keep: detail.keep,
+    keep_until: detail.keep_until,
+    briefed_snapshot_id: detail.briefed_snapshot_id,
+    briefed_at: detail.briefed_at,
+    created_at: detail.created_at,
+    updated_at: detail.updated_at,
+    latest_snapshot_id: detail.latest_snapshot?.id ?? null,
+    latest_snapshot_created_at: detail.latest_snapshot?.created_at ?? null,
+    overall: detail.latest_snapshot?.overall,
+    auto_direction: detail.latest_snapshot?.auto_direction,
+    oldest_input_at: detail.latest_snapshot?.oldest_input_at ?? null,
+    earliest_green_stale_at: null,
+    has_exceeds_red:
+      detail.latest_snapshot?.findings.some((finding) => finding.exceeds_red) ?? false,
+  });
 
   await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok" } }));
   await page.route("**/api/me", (route) =>
@@ -236,7 +562,127 @@ async function installDefaultApiStubs(page: Page) {
     await route.fulfill({ json: settings });
   });
   await page.route("**/api/station-pins**", (route) => route.fulfill({ json: STUB_STATION_PINS }));
-  await page.route("**/api/aerodromes**", (route) => route.fulfill({ json: STUB_AERODROMES }));
+  await page.route("**/api/aerodromes/*", (route) => {
+    const icao = route.request().url().split("/").pop()?.toUpperCase() ?? "LZA1";
+    const summary =
+      STUB_AERODROMES.items.find((item) => item.icao === icao) ?? STUB_AERODROMES.items[0];
+    return route.fulfill({
+      json: {
+        ...summary,
+        runways: [
+          {
+            designator: "31L",
+            status: "open",
+            usage: "normal",
+            eligible_for_powered: true,
+            true_heading: 310,
+            heading_source: "estimated",
+            heading_band_deg: 7,
+            length_m: 950,
+            surface: "Bitumen",
+            has_declared_distances: false,
+          },
+        ],
+        stations: [],
+        reference: STUB_AERODROMES.reference,
+      },
+    });
+  });
+  await page.route("**/api/aerodromes", (route) => route.fulfill({ json: STUB_AERODROMES }));
+  await page.route("**/api/aerodromes?*", (route) => route.fulfill({ json: STUB_AERODROMES }));
+  await page.route("**/api/quick-check/defaults", (route) =>
+    route.fulfill({ json: STUB_QUICK_CHECK_DEFAULTS }),
+  );
+  await page.route("**/api/flights/*/refresh", (route) => {
+    const parts = route.request().url().split("/");
+    const id = parts[parts.length - 2] ?? "";
+    const existing = flightStore.get(id);
+    if (!existing) {
+      return route.fulfill({ status: 404, json: { message: "flight not found" } });
+    }
+    const nextSnap = {
+      ...existing.latest_snapshot,
+      id: `00000000-0000-4000-8000-0000000008${String(nextFlightSeq++).padStart(2, "0")}`,
+      trigger: "refresh",
+    };
+    const updated = {
+      ...existing,
+      latest_snapshot: nextSnap,
+      change_since_mark: existing.briefed_snapshot_id
+        ? [
+            {
+              subject: existing.target_aerodrome ?? "LZA1",
+              check_code: "crosswind",
+              label: `${existing.target_aerodrome ?? "LZA1"} crosswind`,
+              from: "GREEN",
+              to: "AMBER",
+            },
+          ]
+        : [],
+    };
+    flightStore.set(id, updated);
+    return route.fulfill({ json: updated });
+  });
+  await page.route("**/api/flights/*/mark", (route) => {
+    const parts = route.request().url().split("/");
+    const id = parts[parts.length - 2] ?? "";
+    const existing = flightStore.get(id);
+    if (!existing) {
+      return route.fulfill({ status: 404, json: { message: "flight not found" } });
+    }
+    if (route.request().method() === "DELETE") {
+      const updated = {
+        ...existing,
+        briefed_snapshot_id: null,
+        briefed_at: null,
+        change_since_mark: [],
+      };
+      flightStore.set(id, updated);
+      return route.fulfill({ json: updated });
+    }
+    const updated = {
+      ...existing,
+      briefed_snapshot_id: existing.latest_snapshot.id,
+      briefed_at: "2026-12-26T09:15:00Z",
+      change_since_mark: [],
+    };
+    flightStore.set(id, updated);
+    return route.fulfill({ json: updated });
+  });
+  await page.route("**/api/flights/*", (route) => {
+    const id = route.request().url().split("/").pop() ?? "";
+    const existing = flightStore.get(id);
+    if (!existing) {
+      return route.fulfill({ status: 404, json: { message: "flight not found" } });
+    }
+    if (route.request().method() === "DELETE") {
+      flightStore.delete(id);
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: existing });
+  });
+  await page.route("**/api/flights", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      const id = `00000000-0000-4000-8000-0000000007${String(nextFlightSeq++).padStart(2, "0")}`;
+      const regItem = makeStubRegistrations(regStatus).items.find(
+        (item) => item.id === body.registration_id,
+      );
+      const created = makeStubFlightDetail({
+        id,
+        icao: body.target_aerodrome ?? "LZA1",
+        registration: regItem ? regItem.registration : null,
+        registrationId: body.registration_id ?? null,
+        unverified: regItem ? regItem.current_revision.status !== "confirmed" : false,
+      });
+      flightStore.set(id, created);
+      await route.fulfill({ status: 201, json: created });
+      return;
+    }
+    await route.fulfill({
+      json: { items: Array.from(flightStore.values()).map(toSummary) },
+    });
+  });
   await page.route("**/api/profiles/pilot", async (route) => {
     if (route.request().method() === "PUT") {
       const body = route.request().postDataJSON();

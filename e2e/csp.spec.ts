@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Page } from "@playwright/test";
 
 import { contentSecurityPolicy } from "../csp.ts";
-import { expect, test } from "./fixtures.ts";
+import { expect, STUB_FLIGHT_ID, test } from "./fixtures.ts";
 
 const clean = { violations: [], styles: [], errors: [] };
 
@@ -90,5 +90,42 @@ test("the map renders within the policy", async ({ page, findings, baseURL }) =>
   await page.getByRole("button", { name: "Zoom in" }).click();
 
   expect(external).toEqual([]);
+  expect(findings).toEqual(clean);
+});
+
+test("quick check and briefing view stay within the policy", async ({ page, findings }) => {
+  await page.goto("/quick-check");
+  await expect(page.getByRole("heading", { name: "Quick Check", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "LZA1", exact: true }).click();
+  await expect(page.getByText("RWY 31L")).toBeVisible();
+
+  await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+  await expect(page.getByRole("heading", { name: "Quick check: LZA1" })).toBeVisible();
+
+  const trigger = page.getByRole("button", { name: "LZA1 Synthetic Alpha Airfield" });
+  await trigger.click();
+  await trigger.click();
+  await page.getByRole("button", { name: "Raw & limits ›" }).first().click();
+  await expect(page.getByText("Verbatim source text")).toBeVisible();
+  await close(page);
+
+  await page.getByRole("button", { name: "Delete Quick check: LZA1" }).click();
+  await expect(page.getByRole("dialog", { name: "Delete Quick check: LZA1?" })).toBeVisible();
+  await close(page);
+
+  expect(findings).toEqual(clean);
+});
+
+test("mobile briefing drawer stays within the policy", async ({ page, findings }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+  await expect(page.getByRole("heading", { name: "Quick check: LZA1" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Raw & limits ›" }).first().click();
+  await expect(page.locator('[data-slot="drawer-popup"]')).toBeVisible();
+  await expect(page.getByText("Verbatim source text")).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator('[data-slot="drawer-popup"]')).toHaveCount(0);
+
   expect(findings).toEqual(clean);
 });

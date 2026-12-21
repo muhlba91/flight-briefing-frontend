@@ -128,6 +128,30 @@ describe("AppShell", () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
+  test("pins the desktop sidebar to viewport height with a scrollable nav region", () => {
+    render(
+      <AppShell activePath="/settings" user={{ email: "pilot@example.test" }}>
+        <p>Long settings page</p>
+      </AppShell>,
+    );
+
+    const sidebar = screen.getByLabelText("Desktop sidebar");
+    expect(sidebar.className).toContain("md:sticky");
+    expect(sidebar.className).toContain("md:top-0");
+    expect(sidebar.className).toContain("md:h-dvh");
+    expect(sidebar.className).toContain("md:overflow-hidden");
+
+    const sidebarNav = screen.getByRole("navigation", { name: "Primary navigation" });
+    expect(sidebarNav.className).toContain("min-h-0");
+    expect(sidebarNav.className).toContain("flex-1");
+    expect(sidebarNav.className).toContain("overflow-y-auto");
+
+    const separators = within(sidebarNav).getAllByRole("separator");
+    expect(separators).toHaveLength(1);
+    const mobileNav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    expect(within(mobileNav).queryByRole("separator")).not.toBeInTheDocument();
+  });
+
   test("renders no inline style attributes", () => {
     const { container } = render(
       <AppShell activePath="/" user={{ email: "pilot@example.test" }}>

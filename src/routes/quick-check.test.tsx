@@ -1,16 +1,68 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import type { AerodromeList, DefaultSeedStatus } from "@/api";
+import type {
+  AerodromeDetail,
+  AerodromeList,
+  AircraftTypeList,
+  DefaultSeedStatus,
+  FlightDetail,
+  FlightList,
+  MeResponse,
+  QuickCheckDefaults,
+  RegistrationList,
+} from "@/api";
 import { client } from "@/api/client.gen";
+import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-banner";
+import { AuthProvider } from "@/lib/auth";
+import { getFlightFailureState, recordFlightOnlineFailure } from "@/lib/briefing-trust";
+import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY, QUICK_CHECK_DEFAULTS_QUERY_KEY } from "@/lib/query-keys";
+import { getQuickCheckSubmitState } from "@/lib/quick-check-submit";
+import { ThemeProvider } from "@/lib/theme";
+import { NotFoundPage, router } from "@/router";
 import { QuickCheckPage } from "@/routes/quick-check";
+
+function makeMe(timeDisplay: "utc" | "local" = "utc"): MeResponse {
+  return {
+    user_id: "00000000-0000-4000-8000-000000000001",
+    email: "pilot@example.test",
+    csrf_token: "qc-csrf-token",
+    settings: {
+      display_name: "Test Pilot",
+      units: {
+        distance: "nm",
+        altitude: "ft",
+        wind: "kt",
+        mass: "kg",
+        fuel: "l",
+        temperature: "degC",
+      },
+      time_display: timeDisplay,
+      theme: "system",
+    },
+    has_unverified_aircraft: false,
+    default_seed_edition: "2026-12-01-test",
+    default_seed_valid_from: "2026-12-01",
+    default_seed_valid_to: "2026-12-28",
+    default_seed_status: "ok",
+  };
+}
 
 function makeAerodromes(status: DefaultSeedStatus): AerodromeList {
   return {
     items: [
       {
-        icao: "LZZ1",
+        icao: "LZA1",
         name: "Alpha Test Field",
         country: "ZZ",
         ad_category: "PRI",
@@ -21,6 +73,19 @@ function makeAerodromes(status: DefaultSeedStatus): AerodromeList {
         primary_ats_callsign: "Alpha Info",
         own_metar: false,
         own_taf: false,
+      },
+      {
+        icao: "LZA2",
+        name: "Bravo Test Field",
+        country: "ZZ",
+        ad_category: "PRI",
+        lat: 48.2,
+        lon: 16.5,
+        elevation_ft: 650,
+        primary_freq_mhz: "118.400",
+        primary_ats_callsign: "Bravo Tower",
+        own_metar: true,
+        own_taf: true,
       },
     ],
     reference: {
@@ -34,6 +99,182 @@ function makeAerodromes(status: DefaultSeedStatus): AerodromeList {
   };
 }
 
+const SAMPLE_AERODROME_DETAIL: AerodromeDetail = {
+  icao: "LZA1",
+  name: "Alpha Test Field",
+  country: "ZZ",
+  ad_category: "PRI",
+  lat: 47.9,
+  lon: 16.2,
+  elevation_ft: 900,
+  primary_freq_mhz: "122.700",
+  primary_ats_callsign: "Alpha Info",
+  own_metar: false,
+  own_taf: false,
+  runways: [
+    {
+      designator: "31L",
+      status: "open",
+      usage: "normal",
+      eligible_for_powered: true,
+      true_heading: 310,
+      heading_source: "published",
+      heading_band_deg: 0,
+      length_m: 950,
+      surface: "Bitumen",
+      has_declared_distances: false,
+    },
+  ],
+  stations: [],
+  reference: {
+    source: "test-seed",
+    edition: "2026-12-01-test",
+    valid_from: "2026-12-01",
+    valid_to: "2026-12-28",
+    expired: false,
+    default_seed_status: "ok",
+  },
+};
+
+const SAMPLE_TYPES: AircraftTypeList = {
+  items: [
+    {
+      id: "00000000-0000-4000-8000-000000000100",
+      code: "PA-TST",
+      name: "PA Test Trainer",
+      current_revision: {
+        id: "00000000-0000-4000-8000-000000000101",
+        rev_no: 1,
+        data: {
+          limitations: { max_demonstrated_crosswind_kt: 17, mtow_kg: 1150 },
+          fuel: { total_l: 180, unusable_l: 8, usable_l: 172 },
+          cruise_default: { tas_kt: 112, fuel_flow_l_h: 34 },
+        },
+        data_hash: "type-hash-1",
+        status: "confirmed",
+        confirmed_at: "2026-12-18T10:00:00Z",
+        created_at: "2026-12-18T09:00:00Z",
+      },
+      diff_from_previous: [],
+      diff_from_last_confirmed: [],
+      messages: [],
+    },
+  ],
+};
+
+function makeRegistrations(options?: {
+  reg1Status?: "confirmed" | "unverified";
+  preferredInactive?: boolean;
+}): RegistrationList {
+  const reg1Status = options?.reg1Status ?? "confirmed";
+  return {
+    items: [
+      {
+        id: "00000000-0000-4000-8000-000000000010",
+        registration: "ZZ-TST1",
+        type_id: "00000000-0000-4000-8000-000000000100",
+        type_code: "PA-TST",
+        type_name: "PA Test Trainer",
+        active: true,
+        is_preferred: true,
+        current_revision: {
+          id: "00000000-0000-4000-8000-000000000201",
+          rev_no: 1,
+          data: { weight_and_balance: { empty_mass_kg: 725, empty_arm_m: 2.21 } },
+          data_hash: "reg-hash-1",
+          status: reg1Status,
+          confirmed_at: reg1Status === "confirmed" ? "2026-12-18T10:00:00Z" : null,
+          created_at: "2026-12-18T09:00:00Z",
+        },
+        diff_from_previous: [],
+        diff_from_last_confirmed: [],
+        messages: [],
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000020",
+        registration: "ZZ-TST2",
+        type_id: "00000000-0000-4000-8000-000000000100",
+        type_code: "PA-TST",
+        type_name: "PA Test Trainer",
+        active: true,
+        is_preferred: false,
+        current_revision: {
+          id: "00000000-0000-4000-8000-000000000202",
+          rev_no: 1,
+          data: { weight_and_balance: { empty_mass_kg: 730, empty_arm_m: 2.2 } },
+          data_hash: "reg-hash-2",
+          status: "unverified",
+          confirmed_at: null,
+          created_at: "2026-12-18T09:00:00Z",
+        },
+        diff_from_previous: [],
+        diff_from_last_confirmed: [],
+        messages: [],
+      },
+    ],
+    preferred_registration_id: "00000000-0000-4000-8000-000000000010",
+    resolved_registration_id: "00000000-0000-4000-8000-000000000010",
+    resolution_source: "preferred",
+    preferred_inactive: options?.preferredInactive ?? false,
+  };
+}
+
+function makeDefaults(overrides?: Partial<QuickCheckDefaults>): QuickCheckDefaults {
+  return {
+    etd_utc: "2026-12-26T10:00:00Z",
+    etd_before_min: 15,
+    etd_after_min: 60,
+    recent_aerodromes: ["LZA1"],
+    home_base: "LZA2",
+    resolved_registration_id: "00000000-0000-4000-8000-000000000010",
+    resolution_source: "preferred",
+    preferred_registration_id: "00000000-0000-4000-8000-000000000010",
+    preferred_inactive: false,
+    ...overrides,
+  };
+}
+
+const SAMPLE_FLIGHTS: FlightList = {
+  items: [
+    {
+      id: "00000000-0000-4000-8000-000000000701",
+      title: "Quick check: LZA1",
+      target_aerodrome: "LZA1",
+      etd_utc: "2026-12-26T10:00:00Z",
+      etd_before_min: 15,
+      etd_after_min: 60,
+      registration_id: "00000000-0000-4000-8000-000000000010",
+      registration: "ZZ-TST1",
+      keep: false,
+      created_at: "2026-12-26T09:00:00Z",
+      updated_at: "2026-12-26T09:00:00Z",
+      latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+      latest_snapshot_created_at: "2026-12-26T09:00:00Z",
+      overall: { rating: "amber" },
+      auto_direction: { rating: "amber" },
+      oldest_input_at: "2026-12-26T08:55:00Z",
+      has_exceeds_red: false,
+    },
+  ],
+};
+
+function makeCreatedFlight(id = "00000000-0000-4000-8000-000000000799"): FlightDetail {
+  return {
+    id,
+    title: "Quick check: LZA1",
+    target_aerodrome: "LZA1",
+    etd_utc: "2026-12-26T10:00:00Z",
+    etd_before_min: 15,
+    etd_after_min: 60,
+    registration_id: "00000000-0000-4000-8000-000000000010",
+    registration: "ZZ-TST1",
+    keep: false,
+    created_at: "2026-12-26T09:15:00Z",
+    updated_at: "2026-12-26T09:15:00Z",
+    change_since_mark: [],
+  };
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -43,17 +284,83 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function renderQuickCheck() {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <QuickCheckPage />
-    </QueryClientProvider>,
+
+  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const quickCheckRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/quick-check",
+    component: QuickCheckPage,
+  });
+  const briefingRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/flights/$flightId",
+    component: function StubBriefing() {
+      const { flightId } = briefingRoute.useParams();
+      return <div data-testid="briefing-destination">{`Briefing ${flightId}`}</div>;
+    },
+  });
+  const profilesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/profiles",
+    component: () => <div>Profiles destination</div>,
+  });
+
+  const testRouter = createRouter({
+    routeTree: rootRoute.addChildren([quickCheckRoute, briefingRoute, profilesRoute]),
+    history: createMemoryHistory({ initialEntries: ["/quick-check"] }),
+  });
+
+  const view = render(
+    <ThemeProvider defaultPreference="system">
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <RouterProvider router={testRouter} />
+        </AuthProvider>
+      </QueryClientProvider>
+    </ThemeProvider>,
   );
+
+  return { ...view, queryClient, testRouter };
+}
+
+function renderAppAtQuickCheck() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  const testRouter = createRouter({
+    routeTree: router.routeTree,
+    history: createMemoryHistory({ initialEntries: ["/quick-check"] }),
+    defaultNotFoundComponent: NotFoundPage,
+  });
+
+  const view = render(
+    <ThemeProvider defaultPreference="system">
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <RouterProvider router={testRouter} />
+        </AuthProvider>
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+
+  return { ...view, queryClient, testRouter };
+}
+
+function setOnline(online: boolean) {
+  Object.defineProperty(window.navigator, "onLine", {
+    configurable: true,
+    value: online,
+  });
+  onlineManager.setOnline(online);
+  window.dispatchEvent(new Event(online ? "online" : "offline"));
 }
 
 afterEach(() => {
   vi.useRealTimers();
+  setOnline(true);
   client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
   vi.restoreAllMocks();
 });
@@ -62,7 +369,21 @@ describe("QuickCheckPage", () => {
   test("renders Not yet effective separately from Expired", async () => {
     client.setConfig({
       baseUrl: window.location.origin,
-      fetch: vi.fn(async () => jsonResponse(makeAerodromes("not_yet_effective"))),
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") {
+          return jsonResponse(makeAerodromes("not_yet_effective"));
+        }
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        return jsonResponse({ message: "not found" }, 404);
+      }),
     });
 
     renderQuickCheck();
@@ -75,42 +396,1896 @@ describe("QuickCheckPage", () => {
 
   test("debounces search input by 200ms and forwards AbortSignal to listAerodromes", async () => {
     vi.useFakeTimers();
-    const seenUrls: string[] = [];
-    const seenSignals: Array<AbortSignal | undefined> = [];
+    const aerodromeUrls: string[] = [];
+    const aerodromeSignals: Array<AbortSignal | undefined> = [];
 
     client.setConfig({
       baseUrl: window.location.origin,
       fetch: vi.fn(async (input: RequestInfo | URL) => {
         const req = input instanceof Request ? input : new Request(input);
-        seenUrls.push(req.url);
-        seenSignals.push(req.signal);
-        return jsonResponse(makeAerodromes("ok"));
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") {
+          aerodromeUrls.push(req.url);
+          aerodromeSignals.push(req.signal);
+          return jsonResponse(makeAerodromes("ok"));
+        }
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        return jsonResponse({ message: "not found" }, 404);
       }),
     });
 
     renderQuickCheck();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(10);
     });
-    expect(seenUrls).toHaveLength(1);
-    expect(seenSignals[0]).toBeInstanceOf(AbortSignal);
+    expect(aerodromeUrls).toHaveLength(1);
+    expect(aerodromeSignals[0]).toBeInstanceOf(AbortSignal);
 
     const searchInput = screen.getByLabelText("Filter aerodromes by ICAO or name");
     fireEvent.change(searchInput, { target: { value: "L" } });
     fireEvent.change(searchInput, { target: { value: "LZ" } });
-    fireEvent.change(searchInput, { target: { value: "LZZ1" } });
+    fireEvent.change(searchInput, { target: { value: "LZA1" } });
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(150);
     });
-    expect(seenUrls).toHaveLength(1);
+    expect(aerodromeUrls).toHaveLength(1);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60);
     });
-    expect(seenUrls).toHaveLength(2);
-    expect(seenUrls[1]).toContain("q=LZZ1");
-    expect(seenSignals[1]).toBeInstanceOf(AbortSignal);
+    expect(aerodromeUrls).toHaveLength(2);
+    expect(aerodromeUrls[1]).toContain("q=LZA1");
+    expect(aerodromeSignals[1]).toBeInstanceOf(AbortSignal);
+  });
+
+  test("pre-fills preferred aircraft, shows preferred_inactive and unverified banner, supports No aircraft without mutating settings, sends X-CSRF-Token and navigates on submit", async () => {
+    const user = userEvent.setup();
+    let settingsPatched = false;
+    let submittedBody: Record<string, unknown> | null = null;
+    let createCsrfToken: string | null = null;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe("local"));
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") {
+          return jsonResponse(makeDefaults({ preferred_inactive: true }));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations({ preferredInactive: true }));
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          createCsrfToken = req.headers.get("X-CSRF-Token");
+          submittedBody = JSON.parse(await req.text());
+          return jsonResponse(makeCreatedFlight("00000000-0000-4000-8000-000000000799"), 201);
+        }
+        if (url.pathname === "/api/settings" && req.method === "PATCH") {
+          settingsPatched = true;
+          return jsonResponse(makeMe("local").settings);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { testRouter } = renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /ZZ-TST1/ })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    });
+    expect(screen.getByText(/preferred aircraft is currently inactive/i)).toBeInTheDocument();
+    expect(screen.getByText(/Local preview: 1000Z \(1100 LT\)/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Checks cover 0945Z \(1045 LT\) - 1100Z \(1200 LT\)/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /ZZ-TST2/ }));
+    expect(screen.getByText(UNVERIFIED_AIRCRAFT_MESSAGE)).toBeInTheDocument();
+    expect(settingsPatched).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "No aircraft" }));
+    expect(screen.getByRole("button", { name: "No aircraft" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.queryByText(UNVERIFIED_AIRCRAFT_MESSAGE)).not.toBeInTheDocument();
+    expect(settingsPatched).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await waitFor(() => {
+      expect(screen.getByText("RWY 31L")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe(
+        "/flights/00000000-0000-4000-8000-000000000799",
+      );
+    });
+    expect(createCsrfToken).toBe("qc-csrf-token");
+    expect(submittedBody).toMatchObject({
+      target_aerodrome: "LZA1",
+      etd_utc: "2026-12-26T10:00:00.000Z",
+      etd_before_min: 15,
+      etd_after_min: 60,
+      registration_id: null,
+    });
+    expect(settingsPatched).toBe(false);
+  });
+
+  test("disables submit when offline and lets users delete recent quick checks via confirmation dialog", async () => {
+    const user = userEvent.setup();
+    let flights = structuredClone(SAMPLE_FLIGHTS);
+    let deletedFlightId: string | null = null;
+    let deleteCsrfToken: string | null = null;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse(flights);
+        }
+        if (url.pathname.startsWith("/api/flights/") && req.method === "DELETE") {
+          deleteCsrfToken = req.headers.get("X-CSRF-Token");
+          deletedFlightId = url.pathname.split("/").pop() ?? null;
+          flights = { items: flights.items.filter((item) => item.id !== deletedFlightId) };
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
+    });
+    expect(screen.getByText("▲ AMBER")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete Quick check: LZA1" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Quick check: LZA1?" });
+    expect(dialog).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete flight" }));
+    await waitFor(() => {
+      expect(deletedFlightId).toBe("00000000-0000-4000-8000-000000000701");
+    });
+    expect(deleteCsrfToken).toBe("qc-csrf-token");
+
+    act(() => {
+      setOnline(false);
+    });
+    expect(screen.getByRole("button", { name: "Run quick check" })).toBeDisabled();
+    expect(
+      screen.getByText(/Offline: running a new quick check requires an internet connection/i),
+    ).toBeInTheDocument();
+  });
+
+  test("shows inline alert with Retry when registrations or defaults fail, resets delete error on dialog close, and disables actions on session expiry", async () => {
+    const user = userEvent.setup();
+    let registrationsFailed = true;
+    let defaultsFailed = true;
+    let deleteAttempts = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/quick-check/defaults") {
+          if (defaultsFailed) {
+            return jsonResponse({ message: "defaults service error" }, 503);
+          }
+          return jsonResponse(makeDefaults());
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          if (registrationsFailed) {
+            return jsonResponse({ message: "registrations service error" }, 503);
+          }
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse(SAMPLE_FLIGHTS);
+        }
+        if (url.pathname.startsWith("/api/flights/") && req.method === "DELETE") {
+          deleteAttempts += 1;
+          if (deleteAttempts === 1) {
+            return jsonResponse({ message: "temporary delete failure" }, 500);
+          }
+          return jsonResponse({ message: "session expired" }, 401);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Could not load quick check defaults. Please try again."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Could not load aircraft registrations. Please try again."),
+      ).toBeInTheDocument();
+    });
+    expect(document.body.textContent).not.toContain("defaults service error");
+    expect(document.body.textContent).not.toContain("registrations service error");
+
+    defaultsFailed = false;
+    registrationsFailed = false;
+    const retryButtons = screen.getAllByRole("button", { name: "Retry" });
+    for (const button of retryButtons) {
+      await user.click(button);
+    }
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /ZZ-TST1/ })).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText("Could not load quick check defaults. Please try again."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Could not load aircraft registrations. Please try again."),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete Quick check: LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Delete flight" }));
+    await waitFor(() => {
+      expect(
+        screen.getByText("Could not delete the flight. Please try again."),
+      ).toBeInTheDocument();
+    });
+    expect(document.body.textContent).not.toContain("temporary delete failure");
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Delete Quick check: LZA1" }));
+    expect(
+      screen.queryByText("Could not delete the flight. Please try again."),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete flight" }));
+    await waitFor(() => {
+      expect(screen.getByText("Sign in again to run a quick check.")).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Run quick check" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete Quick check: LZA1" })).toBeDisabled();
+  });
+
+  test("disables submit with Loading defaults while defaults or registrations are still pending", async () => {
+    let resolveDefaults: ((res: Response) => void) | null = null;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/quick-check/defaults") {
+          return await new Promise<Response>((resolve) => {
+            resolveDefaults = resolve;
+          });
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Loading defaults..." })).toBeDisabled();
+    });
+
+    act(() => {
+      resolveDefaults?.(jsonResponse(makeDefaults()));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+  });
+
+  test("fails validation and never sends 0 when a departure window field is cleared", async () => {
+    const user = userEvent.setup();
+    let createCalled = false;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse(SAMPLE_FLIGHTS);
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          createCalled = true;
+          return jsonResponse(makeCreatedFlight(), 201);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+    expect(screen.getByText(/26 Dec 1000Z/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    const beforeInput = screen.getByLabelText("Before ETD (min)");
+    await user.clear(beforeInput);
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Enter a value between 0 and 1440")).toBeInTheDocument();
+    });
+    expect(createCalled).toBe(false);
+  });
+
+  test("shows error alert with Retry and degrades cached GREEN ratings in Recent quick checks when flights refetch fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const user = userEvent.setup();
+    let failFlights = false;
+
+    const greenFlights: FlightList = {
+      items: [
+        {
+          id: "00000000-0000-4000-8000-000000000701",
+          title: "Quick check: LZA1",
+          target_aerodrome: "LZA1",
+          etd_utc: "2026-12-26T10:00:00Z",
+          etd_before_min: 15,
+          etd_after_min: 60,
+          registration_id: "00000000-0000-4000-8000-000000000010",
+          registration: "ZZ-TST1",
+          keep: false,
+          created_at: "2026-12-26T09:00:00Z",
+          updated_at: "2026-12-26T09:00:00Z",
+          latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+          latest_snapshot_created_at: "2026-12-26T09:00:00Z",
+          overall: { rating: "green" },
+          auto_direction: { rating: "green" },
+          oldest_input_at: "2026-12-26T08:55:00Z",
+          earliest_green_stale_at: "2026-12-26T11:00:00Z",
+          has_exceeds_red: false,
+        },
+      ],
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          if (failFlights) {
+            return jsonResponse({ message: "recent checks refresh failed" }, 500);
+          }
+          return jsonResponse(greenFlights);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { container, queryClient } = renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByText("● GREEN")).toBeInTheDocument();
+    });
+
+    failFlights = true;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY });
+    });
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/could not load recent quick checks/i);
+      expect(alert).not.toHaveTextContent(/recent checks refresh failed/i);
+      expect(alert).toHaveTextContent(/Retry/);
+    });
+    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
+    expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
+    expect(screen.getByText("◆ PURPLE · stale")).toBeInTheDocument();
+
+    failFlights = false;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("● GREEN")).toBeInTheDocument();
+    });
+  });
+
+  test("blocks submission and never submits an unseen default aircraft when registrations fail to load", async () => {
+    const user = userEvent.setup();
+    let createCalls = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse({ message: "registrations unavailable" }, 500);
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          createCalls += 1;
+          return jsonResponse(makeCreatedFlight(), 201);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Could not load aircraft registrations. Please try again."),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    const submitBtn = screen.getByRole("button", { name: "Run quick check" });
+    expect(submitBtn).toBeDisabled();
+
+    const form = submitBtn.closest("form");
+    if (form) {
+      fireEvent.submit(form);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(createCalls).toBe(0);
+  });
+
+  test("does not overwrite untouched ETD and departure date when defaults refetch returns newer values", async () => {
+    let defaultsCalls = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/quick-check/defaults") {
+          defaultsCalls += 1;
+          if (defaultsCalls === 1) {
+            return jsonResponse(makeDefaults({ etd_utc: "2026-12-26T10:00:00Z" }));
+          }
+          return jsonResponse(
+            makeDefaults({
+              etd_utc: "2026-12-27T14:30:00Z",
+              etd_before_min: 30,
+              etd_after_min: 90,
+            }),
+          );
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { queryClient } = renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Departure date (UTC)")).toHaveValue("2026-12-26");
+      expect(screen.getByLabelText("ETD (UTC)")).toHaveValue("10:00");
+    });
+
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(defaultsCalls).toBe(2);
+    expect(screen.getByLabelText("Departure date (UTC)")).toHaveValue("2026-12-26");
+    expect(screen.getByLabelText("ETD (UTC)")).toHaveValue("10:00");
+    expect(screen.getByLabelText("Before ETD (min)")).toHaveValue("15");
+    expect(screen.getByLabelText("After ETD (min)")).toHaveValue("60");
+  });
+
+  test("shows status note and Retry while defaults request is hanging and shows offline error instead of endless Loading defaults when offline", async () => {
+    const user = userEvent.setup();
+    let defaultsAttempts = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/quick-check/defaults") {
+          defaultsAttempts += 1;
+          if (defaultsAttempts === 1) {
+            return await new Promise<Response>((_, reject) => {
+              req.signal.addEventListener("abort", () => {
+                reject(new DOMException("Aborted", "AbortError"));
+              });
+            });
+          }
+          return jsonResponse(makeDefaults());
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Loading defaults..." })).toBeDisabled();
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(/loading default/i);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+  });
+
+  test("shows single offline state instead of endless Loading defaults when offline with no cached defaults", async () => {
+    setOnline(false);
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        throw new TypeError("Failed to fetch");
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Loading defaults..." })).not.toBeInTheDocument();
+      expect(
+        screen.getByText(/Offline: running a new quick check requires an internet connection/i),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Run quick check" })).toBeDisabled();
+    expect(screen.queryByText(/Could not load aerodromes/i)).not.toBeInTheDocument();
+  });
+
+  test("allows submitting with No aircraft after registrations fail to load while still showing error and Retry", async () => {
+    const user = userEvent.setup();
+    let submittedBody: Record<string, unknown> | null = null;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse({ message: "registrations unavailable" }, 500);
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          submittedBody = JSON.parse(await req.text());
+          return jsonResponse(makeCreatedFlight(), 201);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { testRouter } = renderQuickCheck();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Could not load aircraft registrations. Please try again."),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    // still blocked until No aircraft is explicitly chosen
+    expect(screen.getByRole("button", { name: "Run quick check" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "No aircraft" }));
+    expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    expect(
+      screen.getByText("Could not load aircraft registrations. Please try again."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe(
+        "/flights/00000000-0000-4000-8000-000000000799",
+      );
+    });
+    expect(submittedBody).toMatchObject({
+      target_aerodrome: "LZA1",
+      registration_id: null,
+    });
+  });
+
+  test("allows submitting with No aircraft while registrations request is hanging", async () => {
+    const user = userEvent.setup();
+    let submittedBody: Record<string, unknown> | null = null;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return await new Promise<Response>(() => {});
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          submittedBody = JSON.parse(await req.text());
+          return jsonResponse(makeCreatedFlight(), 201);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { testRouter } = renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Departure date (UTC)")).toHaveValue("2026-12-26");
+    });
+    expect(screen.getByRole("button", { name: "Loading defaults..." })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "No aircraft" }));
+
+    const submitBtn = screen.getByRole("button", { name: "Run quick check" });
+    expect(submitBtn).toBeEnabled();
+    await user.click(submitBtn);
+
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe(
+        "/flights/00000000-0000-4000-8000-000000000799",
+      );
+    });
+    expect(submittedBody).toMatchObject({
+      target_aerodrome: "LZA1",
+      registration_id: null,
+    });
+  });
+
+  test("keeps explicit No aircraft selection when slow registrations resolve later with a preferred aircraft", async () => {
+    const user = userEvent.setup();
+    let resolveRegistrations: ((res: Response) => void) | null = null;
+    let submittedBody: Record<string, unknown> | null = null;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return await new Promise<Response>((resolve) => {
+            resolveRegistrations = resolve;
+          });
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          submittedBody = JSON.parse(await req.text());
+          return jsonResponse(makeCreatedFlight(), 201);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { testRouter } = renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Departure date (UTC)")).toHaveValue("2026-12-26");
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "No aircraft" }));
+    expect(screen.getByRole("button", { name: "No aircraft" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // slow registrations finally resolve with preferred aircraft ZZ-TST1
+    act(() => {
+      resolveRegistrations?.(jsonResponse(makeRegistrations()));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /ZZ-TST1/ })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "No aircraft" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: /ZZ-TST1/ })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe(
+        "/flights/00000000-0000-4000-8000-000000000799",
+      );
+    });
+    expect(submittedBody).toMatchObject({
+      target_aerodrome: "LZA1",
+      registration_id: null,
+    });
+  });
+
+  test("warns when form ETD falls into the past, blocks submit once departure window ends, and resets ETD to now", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:50:00Z"));
+    const user = userEvent.setup();
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") {
+          return jsonResponse(makeDefaults({ etd_utc: "2026-12-26T10:00:00Z", etd_after_min: 60 }));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("ETD (UTC)")).toHaveValue("10:00");
+    });
+    expect(screen.queryByRole("button", { name: "Reset to now" })).not.toBeInTheDocument();
+
+    // advance past ETD (10:00Z) while window (+60 min -> 11:00Z) is still open
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/selected etd is in the past/i);
+    expect(screen.getByRole("button", { name: "Reset to now" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+
+    // advance past ETD + windowAfter (11:00Z -> 11:10Z): window ended, submit blocked
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/departure window has already ended/i);
+    expect(screen.getByRole("button", { name: "Run quick check" })).toBeDisabled();
+
+    // click Reset to now: updates ETD to current time and re-enables submit
+    await user.click(screen.getByRole("button", { name: "Reset to now" }));
+    expect(screen.getByLabelText("ETD (UTC)")).toHaveValue("11:10");
+    expect(screen.queryByRole("button", { name: "Reset to now" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+  });
+
+  test("shows 3-stage waiting feedback (0s, 10s, 65s timeout) on Quick Check create and refetches Recent quick checks on timeout", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    let flightsGetCalls = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          flightsGetCalls += 1;
+          return jsonResponse(flightsGetCalls > 1 ? SAMPLE_FLIGHTS : { items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "LZA1" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    const flightsBeforeSubmit = flightsGetCalls;
+    const submitBtn = screen.getByRole("button", { name: "Run quick check" });
+    await act(async () => {
+      fireEvent.click(submitBtn);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Stage 1 (0s): disabled submit + visible role="status" reading "Checking weather..."
+    expect(screen.getByRole("button", { name: "Checking weather..." })).toBeDisabled();
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Checking weather...");
+    expect(status).not.toHaveTextContent("Still working, this can take up to a minute.");
+
+    // Stage 2 (10s): status updates to include slow-request notice
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Still working, this can take up to a minute.",
+    );
+
+    // Still pending at 60s (5s below the 65s client timeout)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50_000);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Checking weather..." })).toBeDisabled();
+
+    // Stage 3 (65s): unknown-result alert mentioning Recent quick checks + auto refetch of flights
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/longer than a minute/i);
+    expect(alert).toHaveTextContent(/Recent quick checks/i);
+    expect(alert.textContent).not.toBe("Request timed out.");
+    expect(flightsGetCalls).toBeGreaterThan(flightsBeforeSubmit);
+    expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
+  });
+
+  test("shows plain-language error without raw server text on 500 create error and logs detail via console.error", async () => {
+    const user = userEvent.setup();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return jsonResponse({ message: "upstream exploded" }, 500);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not start the quick check/i);
+    expect(document.body.textContent).not.toContain("upstream exploded");
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  test("preserves pending quick check across navigation away and back, restoring slow notice and blocking duplicate submits", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    let postCalls = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          postCalls += 1;
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { testRouter } = renderAppAtQuickCheck();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "LZA1" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run quick check" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(postCalls).toBe(1);
+    expect(screen.getByRole("button", { name: "Checking weather..." })).toBeDisabled();
+
+    // Navigate away to Home while request is in flight
+    await act(async () => {
+      await testRouter.navigate({ to: "/" });
+      await vi.advanceTimersByTimeAsync(10_500);
+    });
+    expect(testRouter.state.location.pathname).toBe("/");
+
+    // Return to /quick-check: pending state and 10s slow message must be restored, submit stays disabled
+    await act(async () => {
+      await testRouter.navigate({ to: "/quick-check" });
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(testRouter.state.location.pathname).toBe("/quick-check");
+    const pendingBtn = screen.getByRole("button", { name: "Checking weather..." });
+    expect(pendingBtn).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Still working, this can take up to a minute.",
+    );
+
+    fireEvent.click(pendingBtn);
+    expect(postCalls).toBe(1);
+  });
+
+  test("does not jump unprompted when create resolves on another route, shows AppShell notice with link, and dismisses when opened", async () => {
+    let resolveCreate: ((res: Response) => void) | null = null;
+    let flightsGetCalls = 0;
+    const created = makeCreatedFlight();
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          flightsGetCalls += 1;
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === `/api/flights/${created.id}` && req.method === "GET") {
+          return jsonResponse(created);
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return await new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const user = userEvent.setup();
+    const { testRouter } = renderAppAtQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Checking weather..." })).toBeDisabled();
+    });
+
+    // Leave /quick-check for Home
+    await act(async () => {
+      await testRouter.navigate({ to: "/" });
+    });
+    expect(testRouter.state.location.pathname).toBe("/");
+    const flightsBeforeResolve = flightsGetCalls;
+
+    // Resolve create while user is on Home
+    await act(async () => {
+      resolveCreate?.(jsonResponse(created, 201));
+    });
+
+    // User stays on Home (no unprompted jump) and sees polite notice naming LZA1 with link and Dismiss
+    await waitFor(() => {
+      const notice = screen.getByRole("status");
+      expect(notice).toHaveTextContent(/LZA1/i);
+    });
+    expect(testRouter.state.location.pathname).toBe("/");
+    await waitFor(() => {
+      expect(flightsGetCalls).toBeGreaterThan(flightsBeforeResolve);
+    });
+
+    const openLink = screen.getByRole("link", { name: /open briefing/i });
+    expect(openLink).toHaveAttribute("href", `/flights/${created.id}`);
+    expect(screen.getByRole("button", { name: /dismiss/i })).toBeInTheDocument();
+
+    // Clicking the link navigates to the briefing and dismisses the notice
+    await user.click(openLink);
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe(`/flights/${created.id}`);
+    });
+    expect(screen.queryByRole("link", { name: /open briefing/i })).not.toBeInTheDocument();
+  });
+
+  test("navigates to briefing without lingering notice when user stays on Quick Check until create resolves", async () => {
+    let resolveCreate: ((res: Response) => void) | null = null;
+    const created = makeCreatedFlight();
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === `/api/flights/${created.id}` && req.method === "GET") {
+          return jsonResponse(created);
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return await new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const user = userEvent.setup();
+    const { testRouter } = renderAppAtQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await act(async () => {
+      resolveCreate?.(jsonResponse(created, 201));
+    });
+
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe(`/flights/${created.id}`);
+    });
+    expect(screen.queryByRole("link", { name: /open briefing/i })).not.toBeInTheDocument();
+  });
+
+  test("does not steal focus from a text input when the 65s timeout alert appears, but moves focus when activeElement was disabled or body", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    renderQuickCheck();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "LZA1" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    // Attempt 1: user focuses search input while pending -> 65s timeout must NOT steal focus
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run quick check" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const searchInput = screen.getByLabelText("Filter aerodromes by ICAO or name");
+    searchInput.focus();
+    expect(document.activeElement).toBe(searchInput);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(/longer than a minute/i);
+    expect(document.activeElement).toBe(searchInput);
+
+    // Attempt 2: focus starts on the submit button (which becomes disabled) -> 65s timeout DOES move focus to the alert
+    const retryBtn = screen.getByRole("button", { name: "Run quick check" });
+    retryBtn.focus();
+    expect(document.activeElement).toBe(retryBtn);
+    await act(async () => {
+      fireEvent.click(retryBtn);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/longer than a minute/i);
+    expect(document.activeElement).toBe(alert);
+  });
+
+  test("warns that the server may already have created the check on offline abort and refetches flights when back online", async () => {
+    let flightsGetCalls = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          flightsGetCalls += 1;
+          return jsonResponse(flightsGetCalls > 1 ? SAMPLE_FLIGHTS : { items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const user = userEvent.setup();
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Checking weather..." })).toBeDisabled();
+    });
+
+    const flightsBeforeOffline = flightsGetCalls;
+    act(() => {
+      setOnline(false);
+    });
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/connection dropped/i);
+      expect(alert).toHaveTextContent(/may (still|already) have created/i);
+      expect(alert).toHaveTextContent(/Recent quick checks/i);
+    });
+
+    // Browser comes back online -> automatically refetches flights list and updates alert wording
+    act(() => {
+      setOnline(true);
+    });
+
+    await waitFor(() => {
+      expect(flightsGetCalls).toBeGreaterThan(flightsBeforeOffline);
+      expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Connection dropped while the quick check was being created, so the result is unknown. Back online: the Recent quick checks list has been refreshed; check the list before retrying.",
+      );
+    });
+  });
+
+  test("suppresses Could not load aerodromes and stacked query errors when offline on Quick Check", async () => {
+    setOnline(false);
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        throw new TypeError("Failed to fetch");
+      }),
+    });
+
+    renderQuickCheck();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Offline: running a new quick check requires an internet connection/i),
+      ).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole("button", { name: "Loading defaults..." })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not load aerodromes/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not load quick check defaults/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not load aircraft registrations/i)).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  });
+
+  test("shows alert notice with Quick Check link and Dismiss when quick check fails while user is on another route", async () => {
+    let resolveCreate: ((res: Response) => void) | null = null;
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return await new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const user = userEvent.setup();
+    const { testRouter } = renderAppAtQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await act(async () => {
+      await testRouter.navigate({ to: "/" });
+    });
+    expect(testRouter.state.location.pathname).toBe("/");
+
+    await act(async () => {
+      resolveCreate?.(jsonResponse({ message: "upstream failure" }, 500));
+    });
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/LZA1/);
+      expect(alert).toHaveTextContent(/failed/i);
+    });
+    expect(testRouter.state.location.pathname).toBe("/");
+    expect(errorSpy).toHaveBeenCalled();
+
+    const alert = screen.getByRole("alert");
+    const quickCheckLink = alert.querySelector("a");
+    expect(quickCheckLink).not.toBeNull();
+    expect(quickCheckLink).toHaveAttribute("href", "/quick-check");
+    const dismissBtn = screen.getByRole("button", { name: /dismiss quick check notice/i });
+    await user.click(dismissBtn);
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("shows unknown-result alert notice with link and Dismiss when quick check times out at 65s while user is on another route", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { testRouter } = renderAppAtQuickCheck();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "LZA1" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run quick check" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    await act(async () => {
+      await testRouter.navigate({ to: "/" });
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(testRouter.state.location.pathname).toBe("/");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(/LZA1/);
+    expect(alert).toHaveTextContent(/result is unknown/i);
+    expect(errorSpy).toHaveBeenCalled();
+
+    const alertLink = alert.querySelector("a");
+    expect(alertLink).not.toBeNull();
+    expect(alertLink).toHaveAttribute("href", "/quick-check");
+    expect(screen.getByRole("button", { name: /dismiss quick check notice/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /dismiss quick check notice/i }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("shows offline-aborted alert notice while away when connection drops mid-create", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse(SAMPLE_FLIGHTS);
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const user = userEvent.setup();
+    const { testRouter } = renderAppAtQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await act(async () => {
+      await testRouter.navigate({ to: "/" });
+    });
+    expect(testRouter.state.location.pathname).toBe("/");
+
+    act(() => {
+      setOnline(false);
+    });
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Quick check for LZA1: connection dropped while creating it, so the result is unknown.",
+      );
+      expect(alert).toHaveTextContent(
+        "The server may already have created it. Check Quick Check once back online before retrying.",
+      );
+    });
+    expect(errorSpy).toHaveBeenCalled();
+
+    const alertLink = screen.getByRole("alert").querySelector("a");
+    expect(alertLink).toHaveAttribute("href", "/quick-check");
+    expect(screen.getByRole("button", { name: /dismiss quick check notice/i })).toBeInTheDocument();
+
+    // Browser reconnects while user is still away -> banner updates to post-reconnect wording
+    act(() => {
+      setOnline(true);
+    });
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Quick check for LZA1: connection dropped while creating it, so the result is unknown.",
+      );
+      expect(alert).toHaveTextContent("Back online. Check Quick Check before retrying.");
+      expect(alert).not.toHaveTextContent("once back online");
+    });
+  });
+
+  test("renders only the single inline alert without a duplicate QuickCheckSubmitBanner alert when create fails or times out on /quick-check", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let postAttempt = 0;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          postAttempt += 1;
+          if (postAttempt === 1) {
+            return jsonResponse({ message: "upstream failure" }, 500);
+          }
+          return await new Promise<Response>((_, reject) => {
+            req.signal.addEventListener("abort", () => {
+              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { testRouter } = renderAppAtQuickCheck();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(testRouter.state.location.pathname).toBe("/quick-check");
+
+    fireEvent.click(screen.getByRole("button", { name: "LZA1" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    // Case 1: server error on /quick-check -> only one alert (inline form alert, no global banner)
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run quick check" }));
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    const failureAlerts = screen.getAllByRole("alert");
+    expect(failureAlerts).toHaveLength(1);
+    expect(failureAlerts[0]).toHaveTextContent(
+      "Could not start the quick check. Please try again.",
+    );
+    expect(
+      screen.queryByRole("button", { name: /dismiss quick check notice/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /retry in quick check/i })).not.toBeInTheDocument();
+
+    // Case 2: 65s timeout on /quick-check -> only one alert (inline form alert, no global banner)
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run quick check" }));
+      await vi.advanceTimersByTimeAsync(65_000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    const timeoutAlerts = screen.getAllByRole("alert");
+    expect(timeoutAlerts).toHaveLength(1);
+    expect(timeoutAlerts[0]).toHaveTextContent(/longer than a minute/i);
+    expect(
+      screen.queryByRole("button", { name: /dismiss quick check notice/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /check quick check/i })).not.toBeInTheDocument();
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  test("aborts in-flight quick-check create and resets pending store to idle on logout", async () => {
+    const createSignals: AbortSignal[] = [];
+    let resolveCreate: ((res: Response) => void) | null = null;
+    let abortedBeforeLogoutRequest = false;
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          createSignals.push(req.signal);
+          return await new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        if (url.pathname === "/api/auth/logout" && req.method === "POST") {
+          abortedBeforeLogoutRequest = Boolean(createSignals.at(-1)?.aborted);
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const user = userEvent.setup();
+    const { testRouter } = renderAppAtQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    await waitFor(() => {
+      expect(createSignals).toHaveLength(1);
+      expect(getQuickCheckSubmitState().status).toBe("pending");
+    });
+
+    await user.click(screen.getAllByRole("button", { name: "Sign out" })[0]);
+
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe("/login");
+    });
+
+    expect(createSignals[0]?.aborted).toBe(true);
+    expect(abortedBeforeLogoutRequest).toBe(true);
+    expect(getQuickCheckSubmitState().status).toBe("idle");
+
+    // Late resolution after abort/logout must not show any notice or navigate
+    await act(async () => {
+      resolveCreate?.(jsonResponse(makeCreatedFlight(), 201));
+    });
+    expect(getQuickCheckSubmitState().status).toBe("idle");
+    expect(testRouter.state.location.pathname).toBe("/login");
+  });
+
+  test("aborts in-flight create and clears completed notice and trust state on session change (user A -> user B and user A -> unauthenticated)", async () => {
+    let activeMe: MeResponse | null = makeMe();
+    const createSignals: AbortSignal[] = [];
+    let resolveCreate: ((res: Response) => void) | null = null;
+    const created = makeCreatedFlight();
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          if (!activeMe) {
+            return jsonResponse({ message: "unauthorized" }, 401);
+          }
+          return jsonResponse(activeMe);
+        }
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          createSignals.push(req.signal);
+          return await new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const user = userEvent.setup();
+    const { queryClient, testRouter } = renderAppAtQuickCheck();
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+
+    // User A starts quick check and navigates away; it completes so notice is visible
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+    await act(async () => {
+      await testRouter.navigate({ to: "/" });
+    });
+    await act(async () => {
+      resolveCreate?.(jsonResponse(created, 201));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: /open briefing/i })).toBeInTheDocument();
+    });
+
+    recordFlightOnlineFailure(created.id, "error", "User A refresh failed");
+    expect(getFlightFailureState(created.id)).not.toBeNull();
+
+    // Session switches from user A to user B -> user A's completed notice and trust state clear
+    activeMe = {
+      ...makeMe(),
+      user_id: "00000000-0000-4000-8000-000000000002",
+      email: "pilot-b@example.test",
+      settings: {
+        ...makeMe().settings,
+        display_name: "Pilot B",
+      },
+    };
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ME_QUERY_KEY });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Pilot B")).toBeInTheDocument();
+    });
+    expect(getQuickCheckSubmitState().status).toBe("idle");
+    expect(screen.queryByRole("link", { name: /open briefing/i })).not.toBeInTheDocument();
+    expect(getFlightFailureState(created.id)).toBeNull();
+
+    // Now user B starts an in-flight quick check and session switches to user C -> aborts in-flight create
+    await act(async () => {
+      await testRouter.navigate({ to: "/quick-check" });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+    await waitFor(() => {
+      expect(createSignals).toHaveLength(2);
+      expect(getQuickCheckSubmitState().status).toBe("pending");
+    });
+
+    activeMe = {
+      ...makeMe(),
+      user_id: "00000000-0000-4000-8000-000000000003",
+      email: "pilot-c@example.test",
+      settings: {
+        ...makeMe().settings,
+        display_name: "Pilot C",
+      },
+    };
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ME_QUERY_KEY });
+    });
+    expect(createSignals[1]?.aborted).toBe(true);
+    expect(getQuickCheckSubmitState().status).toBe("idle");
+
+    // Now user C starts an in-flight quick check and session becomes unauthenticated (401 -> null)
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+    await waitFor(() => {
+      expect(createSignals).toHaveLength(3);
+      expect(getQuickCheckSubmitState().status).toBe("pending");
+    });
+
+    activeMe = null;
+    await act(async () => {
+      await queryClient.resetQueries({ queryKey: ME_QUERY_KEY });
+    });
+
+    await waitFor(() => {
+      expect(testRouter.state.location.pathname).toBe("/login");
+    });
+    expect(createSignals[2]?.aborted).toBe(true);
+    expect(getQuickCheckSubmitState().status).toBe("idle");
   });
 });

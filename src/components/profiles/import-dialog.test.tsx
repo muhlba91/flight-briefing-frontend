@@ -22,14 +22,18 @@ function renderImportDialog() {
       mutations: { retry: false },
     },
   });
+  const onClose = vi.fn<() => void>();
+  const onImported = vi.fn<(response: ImportResponse) => void>();
 
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <Toaster>
-        <ImportProfileDialog open={true} onClose={vi.fn()} onImported={vi.fn()} />
+        <ImportProfileDialog open={true} onClose={onClose} onImported={onImported} />
       </Toaster>
     </QueryClientProvider>,
   );
+
+  return { ...view, onClose, onImported };
 }
 
 describe("ImportProfileDialog file handling", () => {
@@ -101,7 +105,7 @@ describe("ImportProfileDialog outcome reset on edit", () => {
     vi.restoreAllMocks();
   });
 
-  test("clears previous import outcome and generic error banners when document text is edited", async () => {
+  test("closes automatically on accepted import and passes response to onImported", async () => {
     const user = userEvent.setup();
     const acceptedResponse: ImportResponse = {
       import_id: "imp-1",
@@ -119,6 +123,28 @@ describe("ImportProfileDialog outcome reset on edit", () => {
       },
       diff_from_previous: [],
     };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(jsonResponse(acceptedResponse, 201)),
+    });
+
+    const { onClose, onImported } = renderImportDialog();
+
+    const dialog = screen.getByRole("dialog", { name: "Import Profile YAML / JSON" });
+    await user.type(within(dialog).getByLabelText("Document text"), "format_version: 1");
+    await user.click(within(dialog).getByRole("button", { name: "Validate and import" }));
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(onImported).toHaveBeenCalledWith(acceptedResponse);
+  });
+
+  test("keeps dialog open on rejected import or error and clears banners when document text is edited", async () => {
+    const user = userEvent.setup();
     const rejectedResponse: ImportResponse = {
       import_id: "imp-2",
       kind: "aircraft_type",
@@ -137,7 +163,6 @@ describe("ImportProfileDialog outcome reset on edit", () => {
 
     const fetchMock = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(jsonResponse(acceptedResponse, 201))
       .mockResolvedValueOnce(jsonResponse(rejectedResponse, 422))
       .mockResolvedValueOnce(jsonResponse({ message: "Upstream import failure" }, 500));
 
@@ -146,7 +171,7 @@ describe("ImportProfileDialog outcome reset on edit", () => {
       fetch: fetchMock,
     });
 
-    renderImportDialog();
+    const { onClose, onImported } = renderImportDialog();
 
     const dialog = screen.getByRole("dialog", { name: "Import Profile YAML / JSON" });
     const textarea = within(dialog).getByLabelText("Document text");
@@ -154,30 +179,59 @@ describe("ImportProfileDialog outcome reset on edit", () => {
 
     await user.type(textarea, "format_version: 1");
     await user.click(importButton);
-
-    await waitFor(() => {
-      expect(within(dialog).getByText("Import accepted")).toBeInTheDocument();
-    });
-    expect(within(dialog).getByText("sha256: abcdef123456")).toBeInTheDocument();
-
-    await user.type(textarea, "\nkind: aircraft_type");
-    expect(within(dialog).queryByText("Import accepted")).not.toBeInTheDocument();
-    expect(within(dialog).queryByText("sha256: abcdef123456")).not.toBeInTheDocument();
-
-    await user.click(importButton);
     await waitFor(() => {
       expect(within(dialog).getByText("Import rejected")).toBeInTheDocument();
     });
+    expect(within(dialog).getByText("sha256: 123456abcdef")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onImported).not.toHaveBeenCalled();
 
     await user.type(textarea, "\ncode: PA-28-TST");
     expect(within(dialog).queryByText("Import rejected")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("sha256: 123456abcdef")).not.toBeInTheDocument();
 
     await user.click(importButton);
     await waitFor(() => {
       expect(within(dialog).getByRole("alert")).toHaveTextContent("Upstream import failure");
     });
+    expect(onClose).not.toHaveBeenCalled();
 
     await user.type(textarea, "\nname: Test");
     expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("handles rejected ImportResponse payloads with nullable import_id and kind", async () => {
+    const user = userEvent.setup();
+    const rejectedWithoutIds = {
+      import_id: null,
+      kind: null,
+      result: "rejected",
+      file_sha256: "999999abcdef7890abcdef1234567890abcdef1234567890abcdef1234567890",
+      messages: [
+        {
+          severity: "error",
+          code: "invalid_yaml",
+          field: null,
+          message: "YAML syntax error on line 1.",
+        },
+      ],
+      diff_from_previous: [],
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse(rejectedWithoutIds, 422)),
+    });
+
+    renderImportDialog();
+
+    const dialog = screen.getByRole("dialog", { name: "Import Profile YAML / JSON" });
+    await user.type(within(dialog).getByLabelText("Document text"), "bad: yaml");
+    await user.click(within(dialog).getByRole("button", { name: "Validate and import" }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByText("Import rejected")).toBeInTheDocument();
+    });
+    expect(within(dialog).getByText("YAML syntax error on line 1.")).toBeInTheDocument();
   });
 });

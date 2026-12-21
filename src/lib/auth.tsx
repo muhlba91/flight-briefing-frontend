@@ -21,7 +21,10 @@ import {
   subscribeUnauthorized,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { useReconnectRefetch } from "@/lib/query";
 import { ME_QUERY_KEY } from "@/lib/query-keys";
+import { resetQuickCheckSubmit } from "@/lib/quick-check-submit";
 import { isThemePreference, useOptionalTheme } from "@/lib/theme";
 
 export const LOGIN_URL = "/api/auth/login";
@@ -150,6 +153,8 @@ async function clearLocalCache(): Promise<void> {
 async function runLogoutCleanup(queryClient: QueryClient): Promise<boolean> {
   const serverRevoked = await revokeServerSession();
   setCsrfToken(null);
+  resetQuickCheckSubmit();
+  resetBriefingTrustStore();
   await queryClient.cancelQueries();
   queryClient.clear();
   await clearLocalCache();
@@ -182,6 +187,7 @@ export function AuthProvider({
   configureApiClient();
 
   const queryClient = useQueryClient();
+  useReconnectRefetch(queryClient);
   const theme = useOptionalTheme();
 
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -192,16 +198,29 @@ export function AuthProvider({
   const hadSessionRef = useRef(false);
   const loggingOutRef = useRef(false);
   const syncedServerThemeRef = useRef<string | null>(null);
+  const lastAuthenticatedUserIdRef = useRef<string | null>(null);
 
   const meQuery = useQuery<MeResponse>({
     queryKey: ME_QUERY_KEY,
     enabled: enabled && !loggedOut && !loggingOut,
+    networkMode: "always",
     queryFn: async ({ signal }) => {
       const result = await getMe({ signal });
       const data = unwrapApiResult(result);
       if (signal.aborted || loggingOutRef.current) {
         return data;
       }
+      if (
+        lastAuthenticatedUserIdRef.current !== null &&
+        lastAuthenticatedUserIdRef.current !== data.user_id
+      ) {
+        resetQuickCheckSubmit();
+        resetBriefingTrustStore();
+        void queryClient.resetQueries({
+          predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0],
+        });
+      }
+      lastAuthenticatedUserIdRef.current = data.user_id;
       setCsrfToken(data.csrf_token);
       hadSessionRef.current = true;
       setSessionExpired(false);
@@ -209,6 +228,9 @@ export function AuthProvider({
       return data;
     },
     retry: (failureCount, error) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        return false;
+      }
       if (error instanceof ApiRequestError && error.status === 401) {
         return false;
       }
@@ -250,11 +272,14 @@ export function AuthProvider({
     }
     loggingOutRef.current = true;
     setLoggingOut(true);
+    resetQuickCheckSubmit();
+    resetBriefingTrustStore();
     const cleanupPromise = runLogoutCleanup(queryClient);
     let serverRevoked = false;
     try {
       serverRevoked = await cleanupPromise;
       hadSessionRef.current = false;
+      lastAuthenticatedUserIdRef.current = null;
       syncedServerThemeRef.current = null;
       setLogoutFailed(!serverRevoked);
       setSessionExpired(false);
@@ -275,12 +300,15 @@ export function AuthProvider({
   }, [queryClient]);
 
   const activeMe = loggedOut ? null : (meQuery.data ?? null);
+  const isPausedWithoutSession =
+    enabled && !loggedOut && !loggingOut && !activeMe && meQuery.fetchStatus === "paused";
   const isAuthError =
     enabled &&
     !loggedOut &&
     !loggingOut &&
-    meQuery.isError &&
-    !(meQuery.error instanceof ApiRequestError && meQuery.error.status === 401);
+    (isPausedWithoutSession ||
+      (meQuery.isError &&
+        !(meQuery.error instanceof ApiRequestError && meQuery.error.status === 401)));
 
   let status: AuthStatus;
   if (loggingOut) {
@@ -289,16 +317,26 @@ export function AuthProvider({
     status = "session-expired";
   } else if (activeMe) {
     status = "authenticated";
-  } else if (enabled && !loggedOut && meQuery.isPending) {
-    status = "loading";
   } else if (isAuthError) {
     status = "error";
+  } else if (enabled && !loggedOut && meQuery.isPending) {
+    status = "loading";
   } else {
     status = "unauthenticated";
   }
 
+  useEffect(() => {
+    if (status === "unauthenticated") {
+      lastAuthenticatedUserIdRef.current = null;
+      resetQuickCheckSubmit();
+      resetBriefingTrustStore();
+    }
+  }, [status]);
+
   const errorMessage = isAuthError
-    ? extractErrorMessage(meQuery.error, "Could not reach the briefing server.")
+    ? isPausedWithoutSession
+      ? "Device is offline. Could not reach the briefing server."
+      : extractErrorMessage(meQuery.error, "Could not reach the briefing server.")
     : null;
 
   const value = useMemo<AuthContextValue>(
