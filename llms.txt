@@ -1,6 +1,6 @@
 # Flight Briefing Frontend
 
-> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft and reference aerodrome views are implemented, with briefing evaluation planned.
+> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft, reference aerodromes, single-aerodrome quick checks and briefing views are implemented, with route flights, fuel, weight and balance, airspace overlays and NOTAM summaries planned.
 
 ## Start Here
 
@@ -9,5 +9,8 @@
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): CLA, checks, commit style
 - [`docs/README.md`](docs/README.md): documentation index
 - [`docs/architecture.md`](docs/architecture.md): stack, Content Security Policy, API contract
+- [`docs/maintenance.md`](docs/maintenance.md): manual upkeep files, OpenAPI sync, CSP and tokens
 - [`docs/adr/`](docs/adr/): architecture decision records
+  - [`docs/adr/0004-client-side-staleness-only-boundary.md`](docs/adr/0004-client-side-staleness-only-boundary.md): client-side staleness and degraded-refresh trust boundary
+  - [`docs/adr/0005-asynchronous-briefing-polling-and-sse.md`](docs/adr/0005-asynchronous-briefing-polling-and-sse.md): asynchronous briefing polling contract and SSE seams
 - [`docs/development.md`](docs/development.md): run, test, release

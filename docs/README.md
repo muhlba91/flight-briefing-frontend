@@ -2,7 +2,10 @@
 
 - `architecture.md`: how the app is built and why
 - `development.md`: run, test and release
+- `maintenance.md`: manual upkeep files, contracts, CSP and token contrast rules
 - `adr/`: architecture decision records, one file per decision
   - `adr/0001-react-single-page-app.md`: React 19 SPA with Vite and TanStack Router
   - `adr/0002-strict-csp-without-nonces.md`: static Content Security Policy without nonces or unsafe directives
   - `adr/0003-shadcn-ui-on-base-ui.md`: shadcn/ui on Base UI with Tailwind CSS v4 tokens
+  - `adr/0004-client-side-staleness-only-boundary.md`: client-side staleness-only degradation boundary
+  - `adr/0005-asynchronous-briefing-polling-and-sse.md`: asynchronous briefing polling contract and SSE seams
