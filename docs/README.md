@@ -9,3 +9,4 @@
   - `adr/0003-shadcn-ui-on-base-ui.md`: shadcn/ui on Base UI with Tailwind CSS v4 tokens
   - `adr/0004-client-side-staleness-only-boundary.md`: client-side staleness-only degradation boundary
   - `adr/0005-asynchronous-briefing-polling-and-sse.md`: asynchronous briefing polling contract and SSE seams
+  - `adr/0006-briefing-job-cancellation-activity-and-offline-cache.md`: briefing job cancellation, activity view and IndexedDB offline cache
