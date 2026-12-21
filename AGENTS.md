@@ -1,6 +1,6 @@
 # Flight Briefing Frontend (Read Me First)
 
-The web frontend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The authenticated platform, settings, profiles, aircraft management and reference aerodrome views are implemented; live weather ingestion and briefing evaluation are planned.
+The web frontend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The authenticated platform, settings, profiles, aircraft management, reference aerodrome browsing, single-aerodrome quick checks and briefing views are implemented; route flights, fuel, weight and balance, airspace overlays and NOTAM summaries are planned.
 
 ## Layout
 
@@ -21,7 +21,7 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - Advisory only: never make or suggest a go/no-go decision.
 - Official briefing sources remain mandatory, and the output says so.
 - Unknown is never green: missing, stale, unparseable or conflicting data can only make a result worse.
-- Ratings and calculations come from the backend; the frontend displays them and never derives or downgrades them.
+- Ratings and calculations come from the backend; the frontend displays them and never computes or upgrades them; it applies only client-side staleness degradation (`GREEN` past `stale_at` becomes `PURPLE · stale`).
 - Show the source, timestamp and age of the data behind every flag, and the original text next to any summary.
 - List everything that could not be checked.
 
