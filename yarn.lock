@@ -1561,9 +1561,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@hookform/resolvers@npm:7.0.22":
-  version: 7.0.22
-  resolution: "@hookform/resolvers@npm:7.0.22"
+"@hookform/resolvers@npm:7.0.23":
+  version: 7.0.23
+  resolution: "@hookform/resolvers@npm:7.0.23"
   dependencies:
     "@standard-schema/utils": "npm:^0.3.0"
   peerDependencies:
@@ -1638,7 +1638,7 @@ __metadata:
       optional: true
     zod:
       optional: true
-  checksum: 10c0/bfef000e4ce66366cf3f7d1c5c5f120d14be0c4017e8d479a9908bce1d1d0a999cf170c7a7b5ecf144acf3bf36ae90db9228b900ed7134e3a374883fcbd5f156
+  checksum: 10c0/049b32f055cda51ebab928c0c6a57bd9c4839a686b5e2f8e6e9cf2a9beb09954a22767baf7b865cfd7195b94e7dcf2a59c8d0fe76a6b08686650eb287dfd1ef9
   languageName: node
   linkType: hard
 
@@ -4057,7 +4057,7 @@ __metadata:
     "@fontsource-variable/inter": "npm:5.3.2"
     "@fontsource/maple-mono": "npm:5.3.1"
     "@hey-api/openapi-ts": "npm:0.99.0"
-    "@hookform/resolvers": "npm:7.0.22"
+    "@hookform/resolvers": "npm:7.0.23"
     "@playwright/test": "npm:1.66.1"
     "@tailwindcss/vite": "npm:4.3.5"
     "@tanstack/react-query": "npm:5.108.9"
