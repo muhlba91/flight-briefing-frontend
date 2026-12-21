@@ -1773,7 +1773,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@maplibre/maplibre-gl-style-spec@npm:^27.0.0":
+"@maplibre/maplibre-gl-style-spec@npm:^27.6.0":
   version: 27.6.0
   resolution: "@maplibre/maplibre-gl-style-spec@npm:27.6.0"
   dependencies:
@@ -1791,7 +1791,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@maplibre/mlt@npm:^1.4.0":
+"@maplibre/mlt@npm:^1.6.0":
   version: 1.6.1
   resolution: "@maplibre/mlt@npm:1.6.1"
   dependencies:
@@ -1800,7 +1800,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@maplibre/vt-pbf@npm:^4.3.3":
+"@maplibre/vt-pbf@npm:^4.3.5":
   version: 4.3.5
   resolution: "@maplibre/vt-pbf@npm:4.3.5"
   dependencies:
@@ -4076,7 +4076,7 @@ __metadata:
     dexie-react-hooks: "npm:4.4.0"
     jsdom: "npm:31.3.0"
     lucide-react: "npm:1.94.0"
-    maplibre-gl: "npm:6.22.0"
+    maplibre-gl: "npm:6.23.0"
     react: "npm:19.3.1"
     react-dom: "npm:19.3.1"
     react-hook-form: "npm:7.93.0"
@@ -5265,18 +5265,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"maplibre-gl@npm:6.22.0":
-  version: 6.22.0
-  resolution: "maplibre-gl@npm:6.22.0"
+"maplibre-gl@npm:6.23.0":
+  version: 6.23.0
+  resolution: "maplibre-gl@npm:6.23.0"
   dependencies:
     "@mapbox/point-geometry": "npm:^1.1.0"
     "@mapbox/tiny-sdf": "npm:^2.3.0"
     "@mapbox/unitbezier": "npm:^1.0.0"
     "@mapbox/vector-tile": "npm:^3.0.0"
     "@maplibre/geojson-vt": "npm:^7.0.1"
-    "@maplibre/maplibre-gl-style-spec": "npm:^27.0.0"
-    "@maplibre/mlt": "npm:^1.4.0"
-    "@maplibre/vt-pbf": "npm:^4.3.3"
+    "@maplibre/maplibre-gl-style-spec": "npm:^27.6.0"
+    "@maplibre/mlt": "npm:^1.6.0"
+    "@maplibre/vt-pbf": "npm:^4.3.5"
     "@types/geojson": "npm:^7946.0.16"
     bidi-js: "npm:^1.1.0"
     earcut: "npm:^3.2.4"
@@ -5285,10 +5285,9 @@ __metadata:
     murmurhash-js: "npm:^1.0.0"
     pbf: "npm:^5.2.1"
     potpack: "npm:^2.1.0"
-    quickselect: "npm:^3.0.0"
     tinyqueue: "npm:^3.0.0"
     zustand: "npm:^5.1.0"
-  checksum: 10c0/bd70f33865941babc3ac4fa9ae847c00ecd7ced8270affbb1a792ccb6e7aac3f1b193cbaebf2ff8b36d18ef1ee389583140ee1c86f8e9598cce9bd6ef0f642e4
+  checksum: 10c0/c6131e725bb128f175a86bc97a63d906604c94b80fc8f0c5931faf9f55aebabd8caf16ebe68405ef7713c621e1ee0054ba604eb12fdf0fd193600d9482513d92
   languageName: node
   linkType: hard
 
