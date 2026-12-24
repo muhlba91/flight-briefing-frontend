@@ -10,3 +10,4 @@
   - `adr/0004-client-side-staleness-only-boundary.md`: client-side staleness-only degradation boundary
   - `adr/0005-asynchronous-briefing-polling-and-sse.md`: asynchronous briefing polling contract and SSE seams
   - `adr/0006-briefing-job-cancellation-activity-and-offline-cache.md`: briefing job cancellation, activity view and IndexedDB offline cache
+  - `adr/0007-one-request-timeout-and-server-reported-refresh-failure.md`: changes to 4, 5 and 6 for the timeout, refresh failures and list polling
