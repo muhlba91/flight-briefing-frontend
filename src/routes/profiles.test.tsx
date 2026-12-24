@@ -1327,4 +1327,52 @@ describe("ProfilesPage requests and reads", () => {
     });
     expect(screen.queryByText(/updated elsewhere/i)).toBeNull();
   });
+
+  test("aborts the reads of the page when it is left", async () => {
+    const signals = new Map<string, AbortSignal>();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn((input: RequestInfo | URL) => {
+        const req = input as Request;
+        signals.set(new URL(req.url).pathname, req.signal);
+        return new Promise<Response>(() => {});
+      }),
+    });
+    const { unmount } = renderProfiles();
+    await waitFor(() => expect(signals.size).toBeGreaterThanOrEqual(4));
+    unmount();
+    for (const path of Object.keys(READS)) {
+      expect(signals.get(path)?.aborted, path).toBe(true);
+    }
+  });
+
+  test("keeps the error of the preferred aircraft when the tab changes", async () => {
+    const user = userEvent.setup();
+    stubApi({ onWrite: async () => jsonResponse({ message: "refused by the server" }, 422) });
+    renderProfiles();
+    await user.click((await screen.findAllByRole("button", { name: /preferred/i }))[0]);
+    await screen.findByText("refused by the server");
+
+    await openTab(user, "Pilot Profile");
+    await openTab(user, "Aircraft");
+    expect(screen.getByText("refused by the server")).toBeVisible();
+  });
+
+  test("keeps unsaved edits when the tab changes and hides the other panels", async () => {
+    const user = userEvent.setup();
+    stubApi();
+    renderProfiles();
+
+    await openTab(user, "Pilot Profile");
+    await typeInto(user, "Home base (ICAO)", "LZZ9");
+    await openTab(user, "Personal Minima");
+    await typeInto(user, "Crosswind max (kt)", "7");
+
+    expect(screen.queryByRole("textbox", { name: "Home base (ICAO)" })).toBeNull();
+    await openTab(user, "Pilot Profile");
+    expect(screen.getByRole("textbox", { name: "Home base (ICAO)" })).toHaveValue("LZZ9");
+    expect(screen.queryByRole("spinbutton", { name: "Crosswind max (kt)" })).toBeNull();
+    await openTab(user, "Personal Minima");
+    expect(screen.getByRole("spinbutton", { name: "Crosswind max (kt)" })).toHaveValue(7);
+  });
 });
