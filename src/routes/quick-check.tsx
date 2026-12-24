@@ -32,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
+import { forgetBriefingRun, receiveFlightList } from "@/lib/briefing-runs";
 import {
   clearFlightFailure,
   clearListFailure,
@@ -128,7 +129,7 @@ export function QuickCheckPage() {
       try {
         const data = unwrapApiResult(await listFlights({ signal }));
         clearListFailure();
-        return data;
+        return receiveFlightList(queryClient, data);
       } catch (error) {
         if (!signal.aborted) {
           console.error("Failed to load recent quick checks:", error);
@@ -157,8 +158,9 @@ export function QuickCheckPage() {
     onSuccess: (deletedId) => {
       setDeleteTarget(null);
       clearFlightFailure(deletedId);
+      forgetBriefingRun(deletedId);
       queryClient.removeQueries({ queryKey: flightDetailQueryKey(deletedId) });
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
       void queryClient.invalidateQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });
     },
     onError: (error) => {

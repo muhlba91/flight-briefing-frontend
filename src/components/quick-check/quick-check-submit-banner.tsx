@@ -40,7 +40,7 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
       >
         <div className="flex items-center gap-2">
           <CheckCircle2 className="size-4 shrink-0 text-info-icon" aria-hidden="true" />
-          <span className="font-semibold">{`Briefing ready for ${label}.`}</span>
+          <span className="font-semibold">{`Weather check started for ${label}.`}</span>
         </div>
         <div className="flex items-center gap-2">
           <Link
@@ -49,7 +49,7 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
             onClick={() => dismissQuickCheckSubmitNotice()}
             className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
           >
-            Open briefing
+            Open flight
           </Link>
           <Button
             type="button"
@@ -81,7 +81,7 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
   let detail: string;
   let actionLabel: string;
   if (submitState.status === "timed_out") {
-    heading = `${subject} timed out after a minute, so the result is unknown.`;
+    heading = `${subject} timed out, so the result is unknown.`;
     detail = "The server may still have created it. Check Quick Check before retrying.";
     actionLabel = "Check Quick Check";
   } else if (submitState.status === "offline_aborted") {

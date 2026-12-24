@@ -32,7 +32,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NumberField } from "@/components/ui/number-field";
-import { SLOW_REQUEST_NOTICE_MS, unwrapApiResult } from "@/lib/api-client";
+import { unwrapApiResult } from "@/lib/api-client";
 import { formatCheckedWindow } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { aerodromeDetailQueryKey } from "@/lib/query-keys";
@@ -45,7 +45,6 @@ import {
   useQuickCheckSubmitState,
 } from "@/lib/quick-check-submit";
 import { ceilToWholeMinute, formatAviationTime, formatUtcDate, type TimeDisplay } from "@/lib/time";
-import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 
 const ICAO_PATTERN = /^[A-Z0-9]{4}$/;
 
@@ -377,12 +376,6 @@ export function QuickCheckForm({
     setLocalSubmitError(null);
     clearQuickCheckSubmitError();
   };
-
-  const isCreateSlow = useSlowPendingNotice(
-    isCreatePending,
-    SLOW_REQUEST_NOTICE_MS,
-    submitState.startedAt,
-  );
 
   useEffect(() => {
     if (isCreatePending) {
@@ -869,7 +862,7 @@ export function QuickCheckForm({
             <div className="flex items-center gap-2">
               <CheckCircle2 className="size-4 shrink-0 text-info-icon" aria-hidden="true" />
               <span className="font-semibold">
-                {`Briefing ready for ${submitState.createdFlightTitle ?? (submitState.icao ? `Quick check: ${submitState.icao}` : "Quick check")}.`}
+                {`Weather check started for ${submitState.createdFlightTitle ?? (submitState.icao ? `Quick check: ${submitState.icao}` : "Quick check")}.`}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -879,7 +872,7 @@ export function QuickCheckForm({
                 onClick={() => dismissQuickCheckSubmitNotice()}
                 className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
               >
-                Open briefing
+                Open flight
               </Link>
               <Button
                 type="button"
@@ -929,14 +922,10 @@ export function QuickCheckForm({
               className="flex items-center gap-2 text-xs font-semibold text-foreground focus:outline-2 focus:outline-ring"
             >
               <RefreshCw
-                className="size-3.5 shrink-0 animate-spin text-info-icon"
+                className="size-3.5 shrink-0 animate-spin text-info-icon motion-reduce:animate-none"
                 aria-hidden="true"
               />
-              <span>
-                {isCreateSlow
-                  ? "Checking weather... Still working, this can take up to a minute."
-                  : "Checking weather..."}
-              </span>
+              <span>Checking weather...</span>
             </div>
           ) : defaultsLoading ? (
             <div

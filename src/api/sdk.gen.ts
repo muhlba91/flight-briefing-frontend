@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AuthCallbackData, AuthCallbackErrors, AuthCallbackResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutErrors, AuthLogoutResponses, ConfirmAircraftTypeRevisionData, ConfirmAircraftTypeRevisionErrors, ConfirmAircraftTypeRevisionResponses, ConfirmRegistrationRevisionData, ConfirmRegistrationRevisionErrors, ConfirmRegistrationRevisionResponses, CreateAircraftTypeData, CreateAircraftTypeErrors, CreateAircraftTypeResponses, CreateFlightData, CreateFlightErrors, CreateFlightResponses, CreateImportData, CreateImportErrors, CreateImportResponses, CreateRegistrationData, CreateRegistrationErrors, CreateRegistrationResponses, DeleteAircraftTypeData, DeleteAircraftTypeErrors, DeleteAircraftTypeResponses, DeleteFlightData, DeleteFlightErrors, DeleteFlightResponses, DeleteRegistrationData, DeleteRegistrationErrors, DeleteRegistrationResponses, GetAerodromeData, GetAerodromeErrors, GetAerodromeResponses, GetAircraftTypeData, GetAircraftTypeErrors, GetAircraftTypeResponses, GetFlightData, GetFlightErrors, GetFlightResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetMeData, GetMeErrors, GetMeResponses, GetPersonalMinimaData, GetPersonalMinimaErrors, GetPersonalMinimaResponses, GetPilotProfileData, GetPilotProfileErrors, GetPilotProfileResponses, GetQuickCheckDefaultsData, GetQuickCheckDefaultsErrors, GetQuickCheckDefaultsResponses, GetRegistrationData, GetRegistrationErrors, GetRegistrationResponses, GetSettingsData, GetSettingsErrors, GetSettingsResponses, GetSystemStatusData, GetSystemStatusErrors, GetSystemStatusResponses, ListAerodromesData, ListAerodromesErrors, ListAerodromesResponses, ListAircraftTypesData, ListAircraftTypesErrors, ListAircraftTypesResponses, ListFlightsData, ListFlightsErrors, ListFlightsResponses, ListRegistrationsData, ListRegistrationsErrors, ListRegistrationsResponses, ListStationPinsData, ListStationPinsErrors, ListStationPinsResponses, MarkFlightBriefedData, MarkFlightBriefedErrors, MarkFlightBriefedResponses, PatchSettingsData, PatchSettingsErrors, PatchSettingsResponses, PutPersonalMinimaData, PutPersonalMinimaErrors, PutPersonalMinimaResponses, PutPilotProfileData, PutPilotProfileErrors, PutPilotProfileResponses, RefreshFlightData, RefreshFlightErrors, RefreshFlightResponses, UnmarkFlightBriefedData, UnmarkFlightBriefedErrors, UnmarkFlightBriefedResponses, UpdateAircraftTypeData, UpdateAircraftTypeErrors, UpdateAircraftTypeResponses, UpdateRegistrationData, UpdateRegistrationErrors, UpdateRegistrationResponses } from './types.gen';
+import type { AuthCallbackData, AuthCallbackErrors, AuthCallbackResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutErrors, AuthLogoutResponses, CancelBriefingJobData, CancelBriefingJobErrors, CancelBriefingJobResponses, ConfirmAircraftTypeRevisionData, ConfirmAircraftTypeRevisionErrors, ConfirmAircraftTypeRevisionResponses, ConfirmRegistrationRevisionData, ConfirmRegistrationRevisionErrors, ConfirmRegistrationRevisionResponses, CreateAircraftTypeData, CreateAircraftTypeErrors, CreateAircraftTypeResponses, CreateFlightData, CreateFlightErrors, CreateFlightResponses, CreateImportData, CreateImportErrors, CreateImportResponses, CreateRegistrationData, CreateRegistrationErrors, CreateRegistrationResponses, DeleteAircraftTypeData, DeleteAircraftTypeErrors, DeleteAircraftTypeResponses, DeleteFlightData, DeleteFlightErrors, DeleteFlightResponses, DeleteRegistrationData, DeleteRegistrationErrors, DeleteRegistrationResponses, GetAerodromeData, GetAerodromeErrors, GetAerodromeResponses, GetAircraftTypeData, GetAircraftTypeErrors, GetAircraftTypeResponses, GetBriefingStatusData, GetBriefingStatusErrors, GetBriefingStatusResponses, GetFlightData, GetFlightErrors, GetFlightResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetMeData, GetMeErrors, GetMeResponses, GetPersonalMinimaData, GetPersonalMinimaErrors, GetPersonalMinimaResponses, GetPilotProfileData, GetPilotProfileErrors, GetPilotProfileResponses, GetQuickCheckDefaultsData, GetQuickCheckDefaultsErrors, GetQuickCheckDefaultsResponses, GetRegistrationData, GetRegistrationErrors, GetRegistrationResponses, GetSettingsData, GetSettingsErrors, GetSettingsResponses, GetSystemStatusData, GetSystemStatusErrors, GetSystemStatusResponses, ListAerodromesData, ListAerodromesErrors, ListAerodromesResponses, ListAircraftTypesData, ListAircraftTypesErrors, ListAircraftTypesResponses, ListFlightsData, ListFlightsErrors, ListFlightsResponses, ListRegistrationsData, ListRegistrationsErrors, ListRegistrationsResponses, ListStationPinsData, ListStationPinsErrors, ListStationPinsResponses, MarkFlightBriefedData, MarkFlightBriefedErrors, MarkFlightBriefedResponses, PatchSettingsData, PatchSettingsErrors, PatchSettingsResponses, PutPersonalMinimaData, PutPersonalMinimaErrors, PutPersonalMinimaResponses, PutPilotProfileData, PutPilotProfileErrors, PutPilotProfileResponses, RefreshFlightData, RefreshFlightErrors, RefreshFlightResponses, UnmarkFlightBriefedData, UnmarkFlightBriefedErrors, UnmarkFlightBriefedResponses, UpdateAircraftTypeData, UpdateAircraftTypeErrors, UpdateAircraftTypeResponses, UpdateRegistrationData, UpdateRegistrationErrors, UpdateRegistrationResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -225,7 +225,7 @@ export const getQuickCheckDefaults = <ThrowOnError extends boolean = false>(opti
 export const listFlights = <ThrowOnError extends boolean = false>(options?: Options<ListFlightsData, ThrowOnError>): RequestResult<ListFlightsResponses, ListFlightsErrors, ThrowOnError> => (options?.client ?? client).get<ListFlightsResponses, ListFlightsErrors, ThrowOnError>({ url: '/api/flights', ...options });
 
 /**
- * Create a single-aerodrome quick-check flight and evaluate its initial briefing snapshot
+ * Create a single-aerodrome quick-check flight and queue its first briefing run
  */
 export const createFlight = <ThrowOnError extends boolean = false>(options: Options<CreateFlightData, ThrowOnError>): RequestResult<CreateFlightResponses, CreateFlightErrors, ThrowOnError> => (options.client ?? client).post<CreateFlightResponses, CreateFlightErrors, ThrowOnError>({
     url: '/api/flights',
@@ -247,9 +247,25 @@ export const deleteFlight = <ThrowOnError extends boolean = false>(options: Opti
 export const getFlight = <ThrowOnError extends boolean = false>(options: Options<GetFlightData, ThrowOnError>): RequestResult<GetFlightResponses, GetFlightErrors, ThrowOnError> => (options.client ?? client).get<GetFlightResponses, GetFlightErrors, ThrowOnError>({ url: '/api/flights/{id}', ...options });
 
 /**
- * Re-fetch weather for a flight and create a new briefing snapshot
+ * Queue a briefing run which re-fetches weather and creates a new snapshot
+ *
+ * While a run of the flight is queued or running, that run is returned with `already_running: true`, and neither the cooldown nor the queue limits apply.
  */
 export const refreshFlight = <ThrowOnError extends boolean = false>(options: Options<RefreshFlightData, ThrowOnError>): RequestResult<RefreshFlightResponses, RefreshFlightErrors, ThrowOnError> => (options.client ?? client).post<RefreshFlightResponses, RefreshFlightErrors, ThrowOnError>({ url: '/api/flights/{id}/refresh', ...options });
+
+/**
+ * Return the state and progress of the flight's newest briefing run
+ *
+ * Poll with `If-None-Match` set to the last `ETag`. The status never carries a rating, a direction or weather text: read the flight once the run ended.
+ */
+export const getBriefingStatus = <ThrowOnError extends boolean = false>(options: Options<GetBriefingStatusData, ThrowOnError>): RequestResult<GetBriefingStatusResponses, GetBriefingStatusErrors, ThrowOnError> => (options.client ?? client).get<GetBriefingStatusResponses, GetBriefingStatusErrors, ThrowOnError>({ url: '/api/flights/{id}/briefing-status', ...options });
+
+/**
+ * Cancel one briefing run of a flight
+ *
+ * Cancels the run while it is queued or running. A run which already ended is left alone. Both answer with the current status of the flight.
+ */
+export const cancelBriefingJob = <ThrowOnError extends boolean = false>(options: Options<CancelBriefingJobData, ThrowOnError>): RequestResult<CancelBriefingJobResponses, CancelBriefingJobErrors, ThrowOnError> => (options.client ?? client).post<CancelBriefingJobResponses, CancelBriefingJobErrors, ThrowOnError>({ url: '/api/flights/{id}/briefing-jobs/{job_id}/cancel', ...options });
 
 /**
  * Clear the briefed mark on a flight

@@ -19,11 +19,9 @@ import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { QuickCheckSubmitBanner } from "@/components/quick-check/quick-check-submit-banner";
 import { Button } from "@/components/ui/button";
 import { unwrapApiResult } from "@/lib/api-client";
-import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
-import { resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { resetSessionStores, SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
 import { useIsOffline } from "@/lib/online";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
-import { resetQuickCheckSubmit } from "@/lib/quick-check-submit";
 import type { ThemePreference } from "@/lib/theme";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
@@ -67,8 +65,7 @@ function AuthenticatedLayout() {
       auth.status === "unauthenticated" ||
       (previousUserIdRef.current !== null && previousUserIdRef.current !== currentUserId)
     ) {
-      resetQuickCheckSubmit();
-      resetBriefingTrustStore();
+      resetSessionStores();
     }
     if (currentUserId !== null || auth.status === "unauthenticated") {
       previousUserIdRef.current = currentUserId;
@@ -198,8 +195,7 @@ function AuthenticatedLayout() {
       activePath={pathname}
       user={auth.user}
       onLogout={() => {
-        resetQuickCheckSubmit();
-        resetBriefingTrustStore();
+        resetSessionStores();
         void auth.logout();
       }}
       onThemeChange={handleThemeChange}

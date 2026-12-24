@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { latestNowMs } from "@/lib/api-client";
 import { isDeviceClockBehind } from "@/lib/time";
 
 import type { BriefingSnapshotDetail, Direction, Finding, Rating, RatingSubType } from "./types";
@@ -74,7 +75,8 @@ export function getEffectiveFindingRating(
   }
 
   const staleAt = new Date(finding.stale_at);
-  const isStale = Number.isNaN(staleAt.getTime()) || deviceNow.getTime() >= staleAt.getTime();
+  const isStale =
+    Number.isNaN(staleAt.getTime()) || latestNowMs(deviceNow.getTime()) >= staleAt.getTime();
   if (!isStale) {
     return { rating: finding.rating, subType: baseSubType, isStale: false };
   }

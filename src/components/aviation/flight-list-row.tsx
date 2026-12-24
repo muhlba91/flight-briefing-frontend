@@ -1,10 +1,14 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, Clock, Trash2 } from "lucide-react";
+import { cn } from "cn";
+import { ChevronRight, Clock, RefreshCw, Trash2 } from "lucide-react";
 
 import type { FlightDetail, FlightSummary } from "@/api";
 import { Button } from "@/components/ui/button";
+import { isResultUnknown, useBriefingRun } from "@/lib/briefing-runs";
 import {
-  resolveEffectiveSummaryDirection,
+  isActiveRun,
+  isFailedRun,
+  resolveSummaryTrust,
   useFlightFailureState,
   useListFailureState,
 } from "@/lib/briefing-trust";
@@ -50,12 +54,37 @@ export function FlightListRow({
 }: FlightListRowProps) {
   const flightFailure = useFlightFailureState(flight.id);
   const listFailure = useListFailureState();
-  const effective = resolveEffectiveSummaryDirection(flight, deviceNow, {
+  const run = useBriefingRun(flight.id, flight);
+  const { trust, effective } = resolveSummaryTrust(flight, deviceNow, {
+    report: run.report,
+    isOverdue: run.overdue,
     cachedDetail,
     forceStale,
     flightFailure,
     listFailure,
   });
+  let runLabel: string | null = null;
+  if (trust.isOutdated) {
+    runLabel = "Loading new briefing";
+  } else if (isActiveRun(run.job)) {
+    runLabel = isResultUnknown(run, trust)
+      ? "Result unknown"
+      : effective
+        ? "Refreshing"
+        : "Checking";
+  } else if (effective) {
+    runLabel = trust.failureSource === "refresh" ? "Refresh failed" : null;
+  } else if (run.job?.state === "canceled") {
+    runLabel = "Canceled";
+  } else if (isFailedRun(run.job)) {
+    runLabel = "Could not check";
+  }
+  const isSpinning = (runLabel === "Checking" || runLabel === "Refreshing") && !run.paused;
+  // what did not work out stands out by weight, without a rating color
+  const isProblem =
+    runLabel === "Refresh failed" ||
+    runLabel === "Could not check" ||
+    runLabel === "Result unknown";
   const title = formatFlightTitle(flight);
   const etdLabel = tryFormatDateTime(flight.etd_utc, timeDisplay);
 
@@ -85,18 +114,36 @@ export function FlightListRow({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        {effective ? (
-          <DirectionChip
-            rating={effective.rating}
-            subType={effective.subType}
-            hasExceedsRed={effective.hasExceedsRed}
-            variant="compact"
-          />
-        ) : (
-          <span className="font-mono text-xs text-muted-foreground">
-            {`Briefing ${tryFormatUtcTime(flight.etd_utc)}`}
-          </span>
-        )}
+        <div className="flex flex-col items-end gap-0.5">
+          {effective ? (
+            <DirectionChip
+              rating={effective.rating}
+              subType={effective.subType}
+              hasExceedsRed={effective.hasExceedsRed}
+              variant="compact"
+            />
+          ) : runLabel ? null : (
+            <span className="font-mono text-xs text-muted-foreground">
+              {`Briefing ${tryFormatUtcTime(flight.etd_utc)}`}
+            </span>
+          )}
+          {runLabel ? (
+            <span
+              className={cn(
+                "flex items-center gap-1 text-xs whitespace-nowrap",
+                isProblem ? "font-semibold text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {isSpinning ? (
+                <RefreshCw
+                  className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              ) : null}
+              {runLabel}
+            </span>
+          ) : null}
+        </div>
         <ChevronRight
           className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
           aria-hidden="true"
