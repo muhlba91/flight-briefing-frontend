@@ -7,7 +7,7 @@ import { getSettings, type MeResponse, patchSettings } from "@/api";
 import { client } from "@/api/client.gen";
 import { getCsrfToken, setCsrfToken } from "@/lib/api-client";
 import { AuthProvider, buildLoginUrl, SessionExpiredBanner, useAuth } from "@/lib/auth";
-import { receiveFlight } from "@/lib/briefing-runs";
+import { nextReadNumber, receiveFlight } from "@/lib/briefing-runs";
 import { getFlightFailureState, recordFlightOnlineFailure } from "@/lib/briefing-trust";
 import { db } from "@/lib/db";
 import { ThemeProvider } from "@/lib/theme";
@@ -531,12 +531,16 @@ describe("the end of a session", () => {
       }),
     });
     const take = (sequence: number) =>
-      receiveFlight(new QueryClient(), {
-        id: "session-flight",
-        briefing_sequence: sequence,
-        briefing_job: null,
-        refresh_failed: false,
-      } as FlightDetail).isCurrent;
+      receiveFlight(
+        new QueryClient(),
+        {
+          id: "session-flight",
+          briefing_sequence: sequence,
+          briefing_job: null,
+          refresh_failed: false,
+        } as FlightDetail,
+        nextReadNumber(),
+      ).isCurrent;
     render(
       <ThemeProvider defaultPreference="system">
         <QueryClientProvider client={createTestQueryClient()}>
@@ -567,12 +571,16 @@ describe("the end of a session", () => {
       fetch: vi.fn(async () => jsonResponse(me)),
     });
     const take = (sequence: number) =>
-      receiveFlight(new QueryClient(), {
-        id: "switch-flight",
-        briefing_sequence: sequence,
-        briefing_job: null,
-        refresh_failed: false,
-      } as FlightDetail).isCurrent;
+      receiveFlight(
+        new QueryClient(),
+        {
+          id: "switch-flight",
+          briefing_sequence: sequence,
+          briefing_job: null,
+          refresh_failed: false,
+        } as FlightDetail,
+        nextReadNumber(),
+      ).isCurrent;
     render(
       <ThemeProvider defaultPreference="system">
         <QueryClientProvider client={createTestQueryClient()}>

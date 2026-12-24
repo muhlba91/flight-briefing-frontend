@@ -9,6 +9,7 @@ import {
   type BriefingJobListItem,
   type BriefingRunAccepted,
   type BriefingStatus,
+  type ChangedProfile,
   cancelBriefingJob,
   type FlightDetail,
   type FlightList,
@@ -70,6 +71,8 @@ interface Run {
   attempt: number;
   // the server no longer knows the flight or run, or the session ended
   halted: boolean;
+  // of the answer with the highest sequence; of several, from the read which started last
+  profiles: { sequence: number; readNumber: number; changed: ChangedProfile[] } | null;
   // the queries which were read again for the current report, to read each only once
   readAgain: Set<"detail" | "list">;
   // one entry per mounted view
@@ -89,6 +92,16 @@ const IDLE_VIEW: BriefingRunView = {
 const runs = new Map<string, Run>();
 const listeners = new Set<() => void>();
 let listening = false;
+// numbers the reads in the order of their start, as a slow answer can arrive after a newer one
+let readCount = 0;
+// taken at the last profile save: a read with a lower number may not know of the save
+let lastSaveNumber = 0;
+
+// to be taken before the request is sent
+export function nextReadNumber(): number {
+  readCount += 1;
+  return readCount;
+}
 
 function notify(): void {
   for (const listener of listeners) {
@@ -125,6 +138,82 @@ function setView(run: Run, view: BriefingRunView): void {
   notify();
 }
 
+function withProfiles({ profiles }: Run, report: FlightReport): FlightReport {
+  return profiles
+    ? {
+        ...report,
+        changedProfiles: profiles.changed,
+        isProfileReadDue: profiles.readNumber < lastSaveNumber,
+      }
+    : report;
+}
+
+function isSameProfiles(a: readonly ChangedProfile[] = [], b: readonly ChangedProfile[] = []) {
+  return a.join() === b.join();
+}
+
+function updateProfiles(run: Run): void {
+  const { report } = run.view;
+  if (!report) {
+    return;
+  }
+  const next = withProfiles(run, report);
+  if (
+    Boolean(next.isProfileReadDue) !== Boolean(report.isProfileReadDue) ||
+    !isSameProfiles(next.changedProfiles, report.changedProfiles)
+  ) {
+    setView(run, { ...run.view, report: next });
+  }
+}
+
+// the sequence does not rise when the profiles change, so of two reads the later started one counts
+function takeInProfiles(run: Run, answer: FlightSummary | FlightDetail, readNumber: number): void {
+  const known = run.profiles;
+  const sequence = answer.briefing_sequence;
+  if (
+    known &&
+    (sequence < known.sequence || (sequence === known.sequence && readNumber < known.readNumber))
+  ) {
+    return;
+  }
+  run.profiles = { sequence, readNumber, changed: answer.changed_profiles };
+  updateProfiles(run);
+}
+
+function withKnownProfiles<T extends FlightSummary | FlightDetail>(
+  flight: T,
+  { profiles }: Run,
+): T {
+  return profiles &&
+    flight.briefing_sequence === profiles.sequence &&
+    !isSameProfiles(flight.changed_profiles, profiles.changed)
+    ? { ...flight, changed_profiles: profiles.changed }
+    : flight;
+}
+
+// patched in place: it causes no read, and keeps the age, the error and the invalidation of a query
+function alignCached(queryClient: QueryClient, flightId: string, run: Run): void {
+  const cache = queryClient.getQueryCache();
+  const detail = cache.find<FlightDetail>({
+    queryKey: flightDetailQueryKey(flightId),
+    exact: true,
+  });
+  if (detail?.state.data) {
+    const data = withKnownProfiles(detail.state.data, run);
+    if (data !== detail.state.data) {
+      detail.setState({ data });
+    }
+  }
+  const list = cache.find<FlightList>({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+  if (list?.state.data) {
+    const { items } = list.state.data;
+    const next = items.map((item) => (item.id === flightId ? withKnownProfiles(item, run) : item));
+    if (next.some((item, index) => item !== items[index])) {
+      list.setState({ data: { ...list.state.data, items: next } });
+    }
+  }
+}
+
 // keeps the report with the highest sequence; returns false for an outdated one
 function takeIn(flightId: string, report: FlightReport): boolean {
   let run = runs.get(flightId);
@@ -135,6 +224,7 @@ function takeIn(flightId: string, report: FlightReport): boolean {
       etag: null,
       attempt: 0,
       halted: false,
+      profiles: null,
       readAgain: new Set(),
       watchers: [],
       controller: null,
@@ -166,7 +256,7 @@ function takeIn(flightId: string, report: FlightReport): boolean {
   }
   const isSameActiveRun = !isNewRun && isActiveRun(job);
   setView(run, {
-    report,
+    report: withProfiles(run, report),
     unknown: isSameActiveRun && run.view.unknown,
     overdue: isSameActiveRun
       ? run.view.overdue
@@ -216,16 +306,22 @@ function readAgain(queryClient: QueryClient, flightId: string, query: "detail" |
 
 // every server answer about a flight comes in here or through applyStatus; the result may be
 // cached, because it is never older than what is cached already
+// `readNumber` was taken with `nextReadNumber` before the request was sent
 function receive<T extends FlightSummary | FlightDetail>(
   queryClient: QueryClient,
   answer: T,
   cached: T | undefined,
   query: "detail" | "list",
+  readNumber: number,
 ): { flight: T; isCurrent: boolean } {
   const isCurrent = takeIn(answer.id, toFlightReport(answer));
+  // takeIn has created the run if there was none
+  const run = runs.get(answer.id) as Run;
+  takeInProfiles(run, answer, readNumber);
+  alignCached(queryClient, answer.id, run);
   invalidateOutdated(queryClient, answer.id);
   const isOlder = cached !== undefined && cached.briefing_sequence > answer.briefing_sequence;
-  const flight = isOlder ? cached : answer;
+  const flight = withKnownProfiles(isOlder ? cached : answer, run);
   const latestId = runs.get(answer.id)?.view.report?.snapshotId;
   if (!isCurrent && toFlightReport(flight).snapshotId !== latestId) {
     readAgain(queryClient, answer.id, query);
@@ -233,16 +329,30 @@ function receive<T extends FlightSummary | FlightDetail>(
   return { flight, isCurrent };
 }
 
-export function receiveFlight(queryClient: QueryClient, answer: FlightDetail) {
+export function receiveFlight(queryClient: QueryClient, answer: FlightDetail, readNumber: number) {
   const cached = queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(answer.id));
-  return receive(queryClient, answer, cached, "detail");
+  return receive(queryClient, answer, cached, "detail", readNumber);
 }
 
-export function receiveFlightList(queryClient: QueryClient, list: FlightList): FlightList {
+export function receiveFlightList(
+  queryClient: QueryClient,
+  list: FlightList,
+  readNumber: number,
+): FlightList {
   const cached = queryClient.getQueryData<FlightList>(FLIGHTS_QUERY_KEY)?.items;
   const items = list.items.map((item) => {
     const previous = cached?.find((flight) => flight.id === item.id);
-    return receive(queryClient, item, previous, "list").flight;
+    const { flight, isCurrent } = receive(queryClient, item, previous, "list", readNumber);
+    const detail = queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(item.id));
+    // this answer confirms the briefing which the failed read of the flight could not
+    if (
+      isCurrent &&
+      getFlightFailureState(item.id)?.kind === "error" &&
+      (!detail || (detail.latest_snapshot?.id ?? null) === (item.latest_snapshot_id ?? null))
+    ) {
+      clearFlightFailure(item.id);
+    }
+    return flight;
   });
   return { ...list, items };
 }
@@ -258,28 +368,54 @@ async function reloadFlights(flightIds: readonly string[], queryClient: QueryCli
 }
 
 // also counts an offline abort, which the queries do not record, and a read which was given up
-function recordFailedReads(flightId: string, queryClient: QueryClient): void {
+function recordFailedReads(flightIds: readonly string[], queryClient: QueryClient): void {
   const hasFailed = (queryKey: readonly string[]) => {
     const state = queryClient.getQueryState(queryKey);
     const isGivenUp = state?.isInvalidated && state.fetchStatus === "idle";
     return state?.status === "error" || (state?.data !== undefined && isGivenUp);
   };
-  if (hasFailed(flightDetailQueryKey(flightId)) && !getFlightFailureState(flightId)) {
-    recordFlightOnlineFailure(flightId, "error", "Could not load the briefing from the server.");
+  for (const flightId of flightIds) {
+    if (hasFailed(flightDetailQueryKey(flightId)) && !getFlightFailureState(flightId)) {
+      recordFlightOnlineFailure(flightId, "error", "Could not load the briefing from the server.");
+    }
   }
   if (hasFailed(FLIGHTS_QUERY_KEY) && !getListFailureState()) {
     recordListOnlineFailure("Could not load your flights.");
   }
 }
 
-// after a failed request the server may know more than the cache, which only a read can rule out
-function readAfterFailure(flightId: string, queryClient: QueryClient): void {
+// after a failed request or a profile save the server may know more than the cache, which only a
+// read can rule out
+function readAndRecord(flightIds: readonly string[], queryClient: QueryClient): void {
   const started = currentSession();
-  void reloadFlights([flightId], queryClient).then(() => {
-    if (started === currentSession()) {
-      recordFailedReads(flightId, queryClient);
+  const saveNumber = lastSaveNumber;
+  void reloadFlights(flightIds, queryClient).then(() => {
+    // after a later profile save its own reads count
+    if (started === currentSession() && saveNumber === lastSaveNumber) {
+      recordFailedReads(flightIds, queryClient);
     }
   });
+}
+
+// after a profile save, also one which may only have reached the server: every GREEN is
+// unconfirmed until its flight has been read by a request which starts from now on
+export async function readAfterProfileSave(queryClient: QueryClient): Promise<void> {
+  const saveNumber = nextReadNumber();
+  lastSaveNumber = saveNumber;
+  for (const run of runs.values()) {
+    updateProfiles(run);
+  }
+  const started = currentSession();
+  const flightIds = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: FLIGHTS_QUERY_KEY })
+    .flatMap(({ queryKey }) => (typeof queryKey[1] === "string" ? [queryKey[1]] : []));
+  // a first read which is pending would be joined, and its answer may be from before the save
+  await queryClient.cancelQueries({ queryKey: FLIGHTS_QUERY_KEY });
+  // after a later save only its reads count
+  if (started === currentSession() && saveNumber === lastSaveNumber) {
+    readAndRecord(flightIds, queryClient);
+  }
 }
 
 // Taken in before the flight is read, so that no view shows the old rating meanwhile. The sequence
@@ -409,7 +545,7 @@ async function poll(flightId: string, run: Run): Promise<void> {
     // polling ends, but the limit still applies, so that the run does not stay active for good
     run.halted = true;
     if (status === 404) {
-      readAfterFailure(flightId, queryClient);
+      readAndRecord([flightId], queryClient);
     } else {
       setView(run, { ...run.view, signedOut: true });
     }
@@ -657,6 +793,7 @@ export function refreshFailureMessage(error: unknown): string {
 export async function requestRefresh(flightId: string, queryClient: QueryClient) {
   markFlightRetrying(flightId);
   let answer: BriefingRunAccepted;
+  const readNumber = nextReadNumber();
   try {
     answer = unwrapAccepted(await inSession(refreshFlight({ path: { id: flightId } })));
   } catch (error) {
@@ -664,13 +801,13 @@ export async function requestRefresh(flightId: string, queryClient: QueryClient)
     stopFlightRetrying(flightId);
     // otherwise a run may have started, one has just succeeded (429) or the flight is gone (404)
     if (!isNothingToRead(error)) {
-      readAfterFailure(flightId, queryClient);
+      readAndRecord([flightId], queryClient);
     }
     throw error;
   }
   // an accepted run confirms nothing: a degradation stays
   stopFlightRetrying(flightId);
-  const { flight, isCurrent } = receiveFlight(queryClient, answer.flight);
+  const { flight, isCurrent } = receiveFlight(queryClient, answer.flight, readNumber);
   // a query made here would have no way to load, so a flight which was never opened gets none
   queryClient.setQueryData<FlightDetail>(
     flightDetailQueryKey(flight.id),
@@ -708,6 +845,7 @@ export function resetBriefingRuns(): void {
     stopTimers(run);
   }
   runs.clear();
+  lastSaveNumber = 0;
   endSession();
   notify();
 }

@@ -106,6 +106,7 @@ function detail(
     briefing_job: job,
     refreshing: false,
     refresh_failed: refreshFailed,
+    changed_profiles: [],
     briefing_sequence: sequence,
     change_since_mark: [],
   };

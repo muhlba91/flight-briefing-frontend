@@ -21,7 +21,7 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - Advisory only: never make or suggest a go/no-go decision.
 - Official briefing sources remain mandatory, and the output says so.
 - Unknown is never green: missing, stale, unparseable or conflicting data can only make a result worse.
-- Ratings and calculations come from the backend; the frontend displays them and never computes or upgrades them; it only degrades `GREEN` to `PURPLE · stale`: past `stale_at`, after a failed read or a failed refresh the server reports, for a run without a final state after 2 minutes, when another briefing than the reported one is shown, with a skewed device clock and with an expired session.
+- Ratings and calculations come from the backend; the frontend displays them and never computes or upgrades them; it only degrades `GREEN` to `PURPLE · stale`: past `stale_at`, after a failed read or a failed refresh the server reports, for a run without a final state after 2 minutes, when another briefing than the reported one is shown, when the personal minima or the aircraft data changed after the briefing, after a save of either until the flight is read again, with a skewed device clock and with an expired session.
 - Show the source, timestamp and age of the data behind every flag, and the original text next to any summary.
 - List everything that could not be checked.
 

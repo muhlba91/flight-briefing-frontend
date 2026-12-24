@@ -155,6 +155,7 @@ function makeFlightDetail(overrides?: Partial<FlightDetail>): FlightDetail {
     briefing_job: null,
     refreshing: false,
     refresh_failed: false,
+    changed_profiles: [],
     briefing_sequence: 1,
     briefed_snapshot_id: null,
     briefed_at: null,
@@ -2134,13 +2135,18 @@ describe("a GREEN which ends 2 h before departure", () => {
 
   async function renderAt(
     now: string,
-    { createdAt = "2026-12-26T07:00:00Z", serverAheadMs = 0 } = {},
+    {
+      createdAt = "2026-12-26T07:00:00Z",
+      serverAheadMs = 0,
+      changed = [] as FlightDetail["changed_profiles"],
+    } = {},
   ) {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date(now));
     mockMatchMedia(true);
     const [visibility] = makeBaseSnapshot().findings;
     const detail = makeFlightDetail({
+      changed_profiles: changed,
       latest_snapshot: makeBaseSnapshot({
         created_at: createdAt,
         oldest_input_at: createdAt,
@@ -2171,11 +2177,19 @@ describe("a GREEN which ends 2 h before departure", () => {
     expect(notice).toHaveTextContent(DETAIL);
     expect(notice?.previousElementSibling?.tagName).toBe("HEADER");
     expect(screen.getAllByText(DETAIL)).toHaveLength(1);
-    expect(card(container)).toHaveTextContent("passed its freshness window");
+    // the weather was fetched 65 min ago, which is a hint of its own
+    expect(card(container)).toHaveTextContent("Oldest weather input fetched");
+    expect(card(container)).not.toHaveTextContent("passed its freshness window");
     expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
 
     act(() => setOnline(false));
     expect(screen.getByText(TITLE)).toBeInTheDocument();
+  });
+
+  test("does not call the weather outdated when profiles changed as well", async () => {
+    const { container } = await renderAt("2026-12-26T08:05:00Z", { changed: ["personal_minima"] });
+    expect(screen.getByText("Your personal minima changed after this briefing.")).toBeVisible();
+    expect(card(container)).not.toHaveTextContent("passed its freshness window");
   });
 
   test("appears with the clock without moving the focus", async () => {

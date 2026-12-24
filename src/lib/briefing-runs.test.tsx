@@ -9,6 +9,7 @@ import { subscribeUnauthorized } from "@/lib/api-client";
 import {
   cancelBriefingRun,
   forgetFlight,
+  nextReadNumber,
   pauseSignedOutRuns,
   receiveFlight,
   requestRefresh,
@@ -50,12 +51,13 @@ function answer(
     briefing_job: job,
     latest_snapshot: snapshotId ? { id: snapshotId } : undefined,
     refresh_failed: false,
+    changed_profiles: [] as FlightDetail["changed_profiles"],
   } as FlightDetail;
 }
 
 // a server answer which a query of the app takes in
 function take(job: BriefingJob, snapshotId?: string | null, sequence?: number) {
-  receiveFlight(new QueryClient(), answer(job, snapshotId, sequence));
+  receiveFlight(new QueryClient(), answer(job, snapshotId, sequence), nextReadNumber());
 }
 
 function follow(job: BriefingJob, snapshotId: string | null = SNAPSHOT_ID) {

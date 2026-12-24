@@ -4,6 +4,7 @@ import type {
   BriefingJob,
   BriefingSnapshotDetail,
   BriefingStatus,
+  ChangedProfile,
   Finding,
   FlightDetail,
   FlightSummary,
@@ -68,6 +69,10 @@ export interface FlightReport {
   snapshotId: string | null;
   job: BriefingJob | null;
   refreshFailed: boolean;
+  // profiles which changed after the latest snapshot; a status does not say
+  changedProfiles?: ChangedProfile[];
+  // a profile was saved and the flight has not been read since
+  isProfileReadDue?: boolean;
 }
 
 export function toFlightReport(
@@ -81,6 +86,7 @@ export function toFlightReport(
     snapshotId: snapshotId ?? null,
     job: answer.briefing_job,
     refreshFailed: answer.refresh_failed,
+    changedProfiles: (answer as FlightSummary).changed_profiles,
   };
 }
 
@@ -100,6 +106,11 @@ export interface ResolvedFlightTrust {
   errorMessage: string | null;
   asOfLabel: string;
   failureSource: TrustFailureSource | null;
+  changedProfiles: ChangedProfile[];
+  // a profile was saved and the flight has not been read since
+  isProfileReadDue: boolean;
+  // nothing but changed or unconfirmed profiles forces the staleness
+  isForcedByProfilesOnly: boolean;
 }
 
 export interface ResolveListTrustInput {
@@ -402,7 +413,12 @@ export function resolveFlightTrust({
   const hasSessionFailure = isSessionExpired || effectiveFailure?.kind === "unauthorized";
   const hasOnlineFailure = effectiveFailure !== null;
   const outdated = report !== null && report.snapshotId !== shownId;
-  const forceStale = isClockBehind || hasOnlineFailure || hasSessionFailure || outdated;
+  const changedProfiles = report?.changedProfiles ?? [];
+  // no failure: the rating only holds for the profiles which the briefing used
+  const isProfileReadDue = Boolean(report?.isProfileReadDue);
+  const isProfileOutdated = changedProfiles.length > 0 || isProfileReadDue;
+  const isForcedOtherwise = isClockBehind || hasOnlineFailure || hasSessionFailure || outdated;
+  const forceStale = isForcedOtherwise || isProfileOutdated;
 
   let isStale = forceStale;
   let greenBlockedByStaleness = forceStale;
@@ -466,6 +482,9 @@ export function resolveFlightTrust({
     errorMessage: effectiveFailure?.kind === "error" ? effectiveFailure.message : null,
     asOfLabel: formatAsOfLabel(asOfSource, timeDisplay),
     failureSource: effectiveFailure?.source ?? null,
+    changedProfiles,
+    isProfileReadDue,
+    isForcedByProfilesOnly: isProfileOutdated && !isForcedOtherwise,
   };
 }
 

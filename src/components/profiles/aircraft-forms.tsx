@@ -250,6 +250,7 @@ function AircraftTypeEditorForm({
   };
 
   const mutation = useSessionMutation<AircraftTypeDetail, AircraftTypeUpsert | AircraftTypeUpdate>({
+    changesBriefings: true,
     mutationFn: async (body) => {
       if (editing && "base_rev_no" in body) {
         return unwrapApiResult(await updateAircraftType({ path: { id: editing.id }, body }));
@@ -685,6 +686,7 @@ function RegistrationEditorForm({
   };
 
   const mutation = useSessionMutation<RegistrationDetail, RegistrationUpsert | RegistrationUpdate>({
+    changesBriefings: true,
     mutationFn: async (body) => {
       if (editing && "base_rev_no" in body) {
         return unwrapApiResult(await updateRegistration({ path: { id: editing.id }, body }));

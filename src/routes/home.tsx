@@ -27,7 +27,7 @@ import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
 import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
-import { receiveFlightList } from "@/lib/briefing-runs";
+import { nextReadNumber, receiveFlightList } from "@/lib/briefing-runs";
 import {
   clearListFailure,
   isOfflineNetworkFailure,
@@ -125,10 +125,11 @@ export function HomePage() {
     retry: shouldRetryListQuery,
     retryDelay: LIST_RETRY_DELAY_MS,
     queryFn: async ({ signal }) => {
+      const readNumber = nextReadNumber();
       try {
         const data = unwrapApiResult(await listFlights({ signal }));
         clearListFailure();
-        return receiveFlightList(queryClient, data);
+        return receiveFlightList(queryClient, data, readNumber);
       } catch (error) {
         if (!signal.aborted) {
           console.error("Failed to load flights:", error);

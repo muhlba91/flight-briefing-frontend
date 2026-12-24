@@ -84,6 +84,7 @@ function ImportProfileDialogBody({
 
   const importMutation = useSessionMutation<ImportResponse, { kind: ImportKind; document: string }>(
     {
+      changesBriefings: true,
       mutationFn: async (body) => unwrapApiResult(await createImport({ body })),
       onSuccess: (response) => {
         setGenericError(null);

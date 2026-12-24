@@ -35,7 +35,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
-import { forgetFlight, inSession, receiveFlightList, SessionEndedError } from "@/lib/briefing-runs";
+import {
+  forgetFlight,
+  inSession,
+  nextReadNumber,
+  receiveFlightList,
+  SessionEndedError,
+} from "@/lib/briefing-runs";
 import {
   clearListFailure,
   isOfflineNetworkFailure,
@@ -128,10 +134,11 @@ export function QuickCheckPage() {
     networkMode: "always",
     retry: false,
     queryFn: async ({ signal }) => {
+      const readNumber = nextReadNumber();
       try {
         const data = unwrapApiResult(await listFlights({ signal }));
         clearListFailure();
-        return receiveFlightList(queryClient, data);
+        return receiveFlightList(queryClient, data, readNumber);
       } catch (error) {
         if (!signal.aborted) {
           console.error("Failed to load recent quick checks:", error);

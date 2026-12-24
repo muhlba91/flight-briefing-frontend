@@ -12,3 +12,4 @@
   - `adr/0006-briefing-job-cancellation-activity-and-offline-cache.md`: briefing job cancellation, activity view and the planned IndexedDB offline cache
   - `adr/0007-one-request-timeout-and-server-reported-refresh-failure.md`: changes to 4, 5 and 6 for the timeout, refresh failures and list polling
   - `adr/0008-refresh-request-which-fails-keeps-the-rating.md`: changes to 4, 6 and 7, a failed refresh request keeps the rating
+  - `adr/0009-changed-profiles-end-a-green.md`: adds to 4 and 8, changed personal minima or aircraft data end a `GREEN`

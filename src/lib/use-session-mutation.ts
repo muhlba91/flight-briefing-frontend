@@ -2,24 +2,44 @@ import {
   type UseMutationOptions,
   type UseMutationResult,
   useMutation,
+  useQueryClient,
 } from "@tanstack/react-query";
 
-import { inSession, SessionEndedError } from "@/lib/briefing-runs";
+import { isApiErrorStatus, isNotSentError } from "@/lib/api-client";
+import { inSession, readAfterProfileSave, SessionEndedError } from "@/lib/briefing-runs";
+
+// Any other failure may have reached the server; a 404 or 409 says that the data changed on another device.
+function hasChangedNothing(error: Error | null): boolean {
+  return (
+    error instanceof SessionEndedError ||
+    isNotSentError(error) ||
+    [400, 401, 422].some((status) => isApiErrorStatus(error, status))
+  );
+}
 
 // a mutation whose answer is dropped once the session of its request has ended
 export function useSessionMutation<TData, TVariables>({
   mutationFn,
   onSuccess,
   onError,
+  changesBriefings = false,
 }: Pick<UseMutationOptions<TData, Error, TVariables>, "onSuccess" | "onError"> & {
   mutationFn: (variables: TVariables) => Promise<TData>;
+  // saves what a briefing is rated against: personal minima or aircraft data
+  changesBriefings?: boolean;
 }): UseMutationResult<TData, Error, TVariables> {
+  const queryClient = useQueryClient();
   const mutation = useMutation<TData, Error, TVariables>({
     mutationFn: (variables) => inSession(mutationFn(variables)),
     onSuccess,
     onError: (error, ...rest) => {
       if (!(error instanceof SessionEndedError)) {
         return onError?.(error, ...rest);
+      }
+    },
+    onSettled: (_data, error) => {
+      if (changesBriefings && !hasChangedNothing(error)) {
+        void readAfterProfileSave(queryClient);
       }
     },
   });

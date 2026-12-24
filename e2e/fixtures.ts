@@ -1,6 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
 
-import type { BriefingStationStatus } from "../src/api/types.gen.ts";
+import type { BriefingStationStatus, ChangedProfile } from "../src/api/types.gen.ts";
 
 export type Findings = {
   violations: string[];
@@ -362,6 +362,7 @@ export function makeStubFlightDetail(options?: {
     briefing_job: null as ReturnType<typeof makeStubRun> | null,
     refreshing: false,
     refresh_failed: false,
+    changed_profiles: [] as ChangedProfile[],
     briefing_sequence: 1,
     change_since_mark: [] as Array<{
       subject: string;
@@ -601,6 +602,7 @@ async function installDefaultApiStubs(page: Page) {
     briefing_job: detail.briefing_job,
     refreshing: detail.refreshing,
     refresh_failed: detail.refresh_failed,
+    changed_profiles: detail.changed_profiles,
     briefing_sequence: detail.briefing_sequence,
     latest_snapshot_id: detail.latest_snapshot?.id ?? null,
     latest_snapshot_created_at: detail.latest_snapshot?.created_at ?? null,
