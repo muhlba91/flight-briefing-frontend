@@ -42,7 +42,9 @@ import {
   getApiErrorStatus,
   isApiErrorCode,
   isApiErrorStatus,
+  isNotSentError,
   isTimeoutError,
+  isUnanswered,
   toServerTimeMs,
   unwrapApiResult,
 } from "@/lib/api-client";
@@ -395,6 +397,43 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
   return <FlightBriefing key={flightId} flightId={flightId} />;
 }
 
+function describeMarkFailure(action: "mark" | "unmark", error: unknown) {
+  const [doing, done, verb] =
+    action === "mark" ? ["Saving", "saved", "save"] : ["Removing", "removed", "remove"];
+  const subject = `${doing.toLowerCase()} your briefing mark`;
+  const title = `Could not ${verb} your briefing mark.`;
+  if (isNotSentError(error)) {
+    const message = `The app is offline, so your briefing mark was not ${done}.`;
+    return { title, message, isResultUnknown: false };
+  }
+  if (isTimeoutError(error)) {
+    return {
+      title: `${doing} your briefing mark timed out.`,
+      message: `${doing} your briefing mark took longer than 30 seconds, so the result is unknown. Check whether it was ${done} or try again.`,
+      isResultUnknown: true,
+    };
+  }
+  if (isOfflineNetworkFailure(error)) {
+    return {
+      title: `Connection dropped while ${subject}.`,
+      message: `Connection dropped while ${subject}, so the result is unknown. Check once back online before trying again.`,
+      isResultUnknown: true,
+    };
+  }
+  if (isUnanswered(error)) {
+    return {
+      title: `${doing} your briefing mark got no answer.`,
+      message: `The server did not answer, so your briefing mark may have been ${done}. Check whether it was ${done} before you try again.`,
+      isResultUnknown: true,
+    };
+  }
+  const message =
+    action === "mark" && isApiErrorCode(error, "no_snapshot")
+      ? "This flight has no briefing to mark yet."
+      : `${title} Please try again.`;
+  return { title, message, isResultUnknown: false };
+}
+
 function FlightBriefing({ flightId }: { flightId: string }) {
   const auth = useAuth();
   const navigate = useNavigate();
@@ -415,8 +454,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const [markError, setMarkError] = useState<{
     action: "mark" | "unmark";
     message: string;
-    isTimeout: boolean;
-    isOfflineAborted: boolean;
+    // whether the mark may have changed all the same
+    isResultUnknown: boolean;
     toastId: string | null;
   } | null>(null);
 
@@ -530,6 +569,19 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     },
   });
 
+  const showMarkError = (action: "mark" | "unmark", error: unknown) => {
+    const { title, message, isResultUnknown } = describeMarkFailure(action, error);
+    dismissMarkToast();
+    const toastId = toast.add({ title, type: "error" });
+    markToastIdRef.current = toastId;
+    setMarkError({ action, message, isResultUnknown, toastId });
+    // offline there is nothing to read
+    const isReadDue = isResultUnknown && !isOfflineNetworkFailure(error);
+    if (isReadDue || isApiErrorCode(error, "no_snapshot")) {
+      void queryClient.refetchQueries({ queryKey: flightDetailQueryKey(flightId) });
+    }
+  };
+
   const markMutation = useMutation({
     mutationFn: async (snapshotId: string) =>
       unwrapApiResult(
@@ -553,36 +605,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         return;
       }
       console.error("Failed to save briefing mark:", error);
-      const timedOut = isTimeoutError(error);
-      const offlineAborted = isOfflineNetworkFailure(error);
-      const noBriefing = isApiErrorCode(error, "no_snapshot");
-      const message = timedOut
-        ? "Saving your briefing mark took longer than 30 seconds, so the result is unknown. Check whether it was saved or try again."
-        : offlineAborted
-          ? "Connection dropped while saving your briefing mark, so the result is unknown. Check once back online before trying again."
-          : noBriefing
-            ? "This flight has no briefing to mark yet."
-            : "Could not save your briefing mark. Please try again.";
-      dismissMarkToast();
-      const toastId = toast.add({
-        title: timedOut
-          ? "Saving your briefing mark timed out."
-          : offlineAborted
-            ? "Connection dropped while saving your briefing mark."
-            : "Could not save your briefing mark.",
-        type: "error",
-      });
-      markToastIdRef.current = toastId;
-      setMarkError({
-        action: "mark",
-        message,
-        isTimeout: timedOut,
-        isOfflineAborted: offlineAborted,
-        toastId,
-      });
-      if (timedOut || noBriefing) {
-        void queryClient.refetchQueries({ queryKey: flightDetailQueryKey(flightId) });
-      }
+      showMarkError("mark", error);
     },
   });
 
@@ -605,33 +628,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         return;
       }
       console.error("Failed to clear briefing mark:", error);
-      const timedOut = isTimeoutError(error);
-      const offlineAborted = isOfflineNetworkFailure(error);
-      const message = timedOut
-        ? "Removing your briefing mark took longer than 30 seconds, so the result is unknown. Check whether it was removed or try again."
-        : offlineAborted
-          ? "Connection dropped while removing your briefing mark, so the result is unknown. Check once back online before trying again."
-          : "Could not remove your briefing mark. Please try again.";
-      dismissMarkToast();
-      const toastId = toast.add({
-        title: timedOut
-          ? "Removing your briefing mark timed out."
-          : offlineAborted
-            ? "Connection dropped while removing your briefing mark."
-            : "Could not clear your briefing mark.",
-        type: "error",
-      });
-      markToastIdRef.current = toastId;
-      setMarkError({
-        action: "unmark",
-        message,
-        isTimeout: timedOut,
-        isOfflineAborted: offlineAborted,
-        toastId,
-      });
-      if (timedOut) {
-        void queryClient.refetchQueries({ queryKey: flightDetailQueryKey(flightId) });
-      }
+      showMarkError("unmark", error);
     },
   });
 
@@ -714,12 +711,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const isCurrentMarkedForLatest = Boolean(
     currentSnapshotId && flightQuery.data?.briefed_snapshot_id === currentSnapshotId,
   );
+  // a new briefing alone does not remove a mark
   const markErrorResolved = Boolean(
-    markError &&
-      (markError.isTimeout || markError.isOfflineAborted) &&
-      currentSnapshotId !== null &&
-      ((markError.action === "mark" && isCurrentMarkedForLatest) ||
-        (markError.action === "unmark" && !isCurrentMarkedForLatest)),
+    markError?.isResultUnknown &&
+      (markError.action === "mark"
+        ? isCurrentMarkedForLatest
+        : flightQuery.data && !flightQuery.data.briefed_snapshot_id),
   );
 
   // closes this flight's toast when the page leaves it

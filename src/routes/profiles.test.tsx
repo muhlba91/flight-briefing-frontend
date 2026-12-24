@@ -1218,6 +1218,7 @@ describe("ProfilesPage requests and reads", () => {
     test.each([
       ["succeeds", 200, true],
       ["fails", 500, true],
+      ["is given up by a gateway", 503, true],
       ["conflicts", 409, true],
       ["is refused", 422, false],
       ["is signed out", 401, false],
@@ -1255,7 +1256,9 @@ describe("ProfilesPage requests and reads", () => {
       await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
 
       const unknown = /The server did not answer, so the change may have been made/;
-      expect(screen.queryAllByText(unknown)).toHaveLength(status === null ? 1 : 0);
+      expect(screen.queryAllByText(unknown)).toHaveLength(
+        status === null || status === 503 ? 1 : 0,
+      );
       expect(list).toHaveBeenCalledTimes(changes ? 2 : 1);
       expect(detail).toHaveBeenCalledTimes(changes ? 2 : 1);
     });

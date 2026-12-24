@@ -168,6 +168,7 @@ export function RecentQuickChecks({
               timeDisplay={timeDisplay}
               cachedDetail={getCachedDetail(flight.id)}
               forceStale={listTrust.forceStale}
+              isSessionExpired={isSessionExpired}
               deleteDisabled={deleteDisabled}
               onDelete={onDelete}
             />

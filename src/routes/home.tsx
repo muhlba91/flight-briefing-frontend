@@ -54,6 +54,7 @@ interface FlightGroupSectionProps {
   deviceNow: Date;
   timeDisplay: TimeDisplay;
   forceStale?: boolean;
+  isSessionExpired: boolean;
   getCachedDetail: (flightId: string) => FlightDetail | undefined;
 }
 
@@ -74,6 +75,7 @@ function FlightGroupSection({
   deviceNow,
   timeDisplay,
   forceStale = false,
+  isSessionExpired,
   getCachedDetail,
 }: FlightGroupSectionProps) {
   if (flights.length === 0) {
@@ -94,6 +96,7 @@ function FlightGroupSection({
             timeDisplay={timeDisplay}
             cachedDetail={getCachedDetail(flight.id)}
             forceStale={forceStale}
+            isSessionExpired={isSessionExpired}
           />
         ))}
       </ul>
@@ -391,6 +394,7 @@ export function HomePage() {
               deviceNow={deviceNow}
               timeDisplay={timeDisplay}
               forceStale={forceStale}
+              isSessionExpired={isSessionExpired}
               getCachedDetail={getCachedDetail}
             />
             <FlightGroupSection
@@ -399,6 +403,7 @@ export function HomePage() {
               deviceNow={deviceNow}
               timeDisplay={timeDisplay}
               forceStale={forceStale}
+              isSessionExpired={isSessionExpired}
               getCachedDetail={getCachedDetail}
             />
             <FlightGroupSection
@@ -407,6 +412,7 @@ export function HomePage() {
               deviceNow={deviceNow}
               timeDisplay={timeDisplay}
               forceStale={forceStale}
+              isSessionExpired={isSessionExpired}
               getCachedDetail={getCachedDetail}
             />
           </div>

@@ -69,6 +69,7 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
   if (
     activePath === "/quick-check" ||
     (submitState.status !== "timed_out" &&
+      submitState.status !== "unanswered" &&
       submitState.status !== "failed" &&
       submitState.status !== "offline_aborted")
   ) {
@@ -80,8 +81,11 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
   let heading: string;
   let detail: string;
   let actionLabel: string;
-  if (submitState.status === "timed_out") {
-    heading = `${subject} timed out, so the result is unknown.`;
+  if (submitState.status === "timed_out" || submitState.status === "unanswered") {
+    heading =
+      submitState.status === "timed_out"
+        ? `${subject} timed out, so the result is unknown.`
+        : `${subject} got no answer, so the result is unknown.`;
     detail = "The server may still have created it. Check Quick Check before retrying.";
     actionLabel = "Check Quick Check";
   } else if (submitState.status === "offline_aborted") {

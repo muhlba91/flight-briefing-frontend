@@ -31,7 +31,7 @@ import { getQuickCheckSubmitState } from "@/lib/quick-check-submit";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { QuickCheckPage } from "@/routes/quick-check";
-import { accepted } from "@/test/runs";
+import { accepted, makeRun } from "@/test/runs";
 
 function makeMe(timeDisplay: "utc" | "local" = "utc"): MeResponse {
   return {
@@ -377,6 +377,65 @@ afterEach(() => {
 });
 
 describe("QuickCheckPage", () => {
+  // the list itself is read fine, so only the session says that nothing can be refreshed
+  test("shows a row as stale, without a due refresh, once the session has expired", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const now = "2026-12-26T09:00:00Z";
+    const expired: FlightList["items"][number] = {
+      id: "00000000-0000-4000-8000-000000000701",
+      title: "Expired GREEN",
+      target_aerodrome: "LZA1",
+      etd_utc: "2026-12-26T12:00:00Z",
+      keep: false,
+      briefing_job: null,
+      refreshing: false,
+      refresh_failed: false,
+      changed_profiles: [],
+      briefing_sequence: 1,
+      created_at: now,
+      updated_at: now,
+      latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+      latest_snapshot_created_at: now,
+      auto_direction: { rating: "green" },
+      oldest_input_at: now,
+      earliest_green_stale_at: now,
+      has_exceeds_red: false,
+    };
+    const running: FlightList["items"][number] = {
+      ...expired,
+      id: "00000000-0000-4000-8000-000000000702",
+      title: "Running check",
+      briefing_job: makeRun("running"),
+      earliest_green_stale_at: null,
+    };
+    let answerStatus: () => void = () => {};
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/flights") return jsonResponse({ items: [expired, running] });
+        await new Promise<void>((resolve) => {
+          answerStatus = resolve;
+        });
+        return jsonResponse({ message: "unauthorized" }, 401);
+      }),
+    });
+
+    renderQuickCheck();
+    const row = await screen.findByRole("link", { name: /Expired GREEN/ });
+    expect(row).toHaveTextContent("Refresh due");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500);
+      answerStatus();
+    });
+
+    await waitFor(() => expect(row).not.toHaveTextContent("Refresh due"));
+    expect(row).toHaveTextContent("PURPLE · stale");
+  });
+
   test("renders Not yet effective separately from Expired", async () => {
     client.setConfig({
       baseUrl: window.location.origin,
@@ -1789,71 +1848,76 @@ describe("QuickCheckPage", () => {
     expect(screen.queryAllByRole("alert")).toHaveLength(0);
   });
 
-  test("shows alert notice with Quick Check link and Dismiss when quick check fails while user is on another route", async () => {
-    let resolveCreate: ((res: Response) => void) | null = null;
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  test.each([
+    [500, "Quick check for LZA1 failed."],
+    [502, "Quick check for LZA1 got no answer, so the result is unknown."],
+  ])(
+    "shows a notice with link and Dismiss after a %i while the user is on another route",
+    async (status, heading) => {
+      let resolveCreate: ((res: Response) => void) | null = null;
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    client.setConfig({
-      baseUrl: window.location.origin,
-      fetch: vi.fn(async (input: RequestInfo | URL) => {
-        const req = input instanceof Request ? input : new Request(input);
-        const url = new URL(req.url, window.location.origin);
-        if (url.pathname === "/api/me") return jsonResponse(makeMe());
-        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
-        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
-        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
-        if (url.pathname === "/api/aircraft/registrations") {
-          return jsonResponse(makeRegistrations());
-        }
-        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
-        if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
-        }
-        if (url.pathname === "/api/flights" && req.method === "POST") {
-          return await new Promise<Response>((resolve) => {
-            resolveCreate = resolve;
-          });
-        }
-        return jsonResponse({ message: "not found" }, 404);
-      }),
-    });
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async (input: RequestInfo | URL) => {
+          const req = input instanceof Request ? input : new Request(input);
+          const url = new URL(req.url, window.location.origin);
+          if (url.pathname === "/api/me") return jsonResponse(makeMe());
+          if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+          if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+          if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+          if (url.pathname === "/api/aircraft/registrations") {
+            return jsonResponse(makeRegistrations());
+          }
+          if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+          if (url.pathname === "/api/flights" && req.method === "GET") {
+            return jsonResponse({ items: [] });
+          }
+          if (url.pathname === "/api/flights" && req.method === "POST") {
+            return await new Promise<Response>((resolve) => {
+              resolveCreate = resolve;
+            });
+          }
+          return jsonResponse({ message: "not found" }, 404);
+        }),
+      });
 
-    const user = userEvent.setup();
-    const { testRouter } = renderAppAtQuickCheck();
+      const user = userEvent.setup();
+      const { testRouter } = renderAppAtQuickCheck();
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
-    });
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+      });
 
-    await user.click(screen.getByRole("button", { name: "LZA1" }));
-    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+      await user.click(screen.getByRole("button", { name: "LZA1" }));
+      await user.click(screen.getByRole("button", { name: "Run quick check" }));
 
-    await act(async () => {
-      await testRouter.navigate({ to: "/" });
-    });
-    expect(testRouter.state.location.pathname).toBe("/");
+      await act(async () => {
+        await testRouter.navigate({ to: "/" });
+      });
+      expect(testRouter.state.location.pathname).toBe("/");
 
-    await act(async () => {
-      resolveCreate?.(jsonResponse({ message: "upstream failure" }, 500));
-    });
+      await act(async () => {
+        resolveCreate?.(jsonResponse({ message: "upstream failure" }, status));
+      });
 
-    await waitFor(() => {
+      await waitFor(() => {
+        const alert = screen.getByRole("alert");
+        expect(alert).toHaveTextContent(heading);
+      });
+      expect(testRouter.state.location.pathname).toBe("/");
+      expect(errorSpy).toHaveBeenCalled();
+
       const alert = screen.getByRole("alert");
-      expect(alert).toHaveTextContent(/LZA1/);
-      expect(alert).toHaveTextContent(/failed/i);
-    });
-    expect(testRouter.state.location.pathname).toBe("/");
-    expect(errorSpy).toHaveBeenCalled();
+      const quickCheckLink = alert.querySelector("a");
+      expect(quickCheckLink).not.toBeNull();
+      expect(quickCheckLink).toHaveAttribute("href", "/quick-check");
+      const dismissBtn = screen.getByRole("button", { name: /dismiss quick check notice/i });
+      await user.click(dismissBtn);
 
-    const alert = screen.getByRole("alert");
-    const quickCheckLink = alert.querySelector("a");
-    expect(quickCheckLink).not.toBeNull();
-    expect(quickCheckLink).toHaveAttribute("href", "/quick-check");
-    const dismissBtn = screen.getByRole("button", { name: /dismiss quick check notice/i });
-    await user.click(dismissBtn);
-
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
 
   test("shows unknown-result alert notice with link and Dismiss when quick check times out while user is on another route", async () => {
     vi.useFakeTimers();
@@ -2011,14 +2075,21 @@ describe("QuickCheckPage", () => {
     });
   });
 
-  test.each([
+  const unanswered =
+    "The server did not answer, so the quick check may have been created. Check Recent quick checks below before retrying.";
+  test.each<[string, number | null, object, string]>([
     [
-      "a full queue",
+      "503 of a full queue",
+      503,
       { message: "queue full", code: "briefing_queue_full" },
       "The briefing server is busy, so no flight was created. Try again in 30 s.",
     ],
-    ["a gateway", { message: "no" }, "Could not start the quick check. Please try again."],
-  ])("says what a 503 of %s means for a create", async (_name, body, message) => {
+    ["503 of a gateway", 503, { message: "no" }, unanswered],
+    ["502", 502, { message: "no" }, unanswered],
+    ["504", 504, { message: "no" }, unanswered],
+    ["dropped connection", null, {}, unanswered],
+    ["500", 500, { message: "no" }, "Could not start the quick check. Please try again."],
+  ])("says what a %s means for a create", async (_name, status, body, message) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     client.setConfig({
       baseUrl: window.location.origin,
@@ -2037,8 +2108,11 @@ describe("QuickCheckPage", () => {
           return jsonResponse({ items: [] });
         }
         if (url.pathname === "/api/flights") {
+          if (status === null) {
+            throw new TypeError("Failed to fetch");
+          }
           return new Response(JSON.stringify(body), {
-            status: 503,
+            status,
             headers: { "Content-Type": "application/json", "Retry-After": "30" },
           });
         }
@@ -2051,6 +2125,39 @@ describe("QuickCheckPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Run quick check" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });
+
+  test("says that no flight was created when the request was never sent", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const posts: string[] = [];
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (req.method === "POST") posts.push(url.pathname);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        return jsonResponse({ items: [] });
+      }),
+    });
+    renderQuickCheck();
+    await userEvent.click(await screen.findByRole("button", { name: "LZA1" }));
+
+    // offline before the browser has said so
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    await userEvent.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The app is offline, so no flight was created. Try again once back online.",
+    );
+    expect(posts).toEqual([]);
   });
 
   test("renders only the single inline alert without a duplicate QuickCheckSubmitBanner alert when create fails or times out on /quick-check", async () => {
