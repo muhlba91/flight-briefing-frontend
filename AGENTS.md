@@ -10,7 +10,7 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - `docs/`: documentation, indexed in `docs/README.md`
 - `src/`: the app; `components/ui` holds shadcn components, `api/` is generated
 - `api/openapi.yaml`: copy of the backend contract, refreshed with `make api`
-- `csp.ts`: the Content Security Policy; `e2e/`: its Playwright tests
+- `csp.ts`: the Content Security Policy; `e2e/`: Playwright tests
 - `Containerfile`, `Caddyfile`: the image that serves the built app
 - `Makefile`, `mise.toml`: check targets and pinned tools
 - `.github/workflows/`: checks, security scans and release-please
@@ -21,7 +21,7 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - Advisory only: never make or suggest a go/no-go decision.
 - Official briefing sources remain mandatory, and the output says so.
 - Unknown is never green: missing, stale, unparseable or conflicting data can only make a result worse.
-- Ratings and calculations come from the backend; the frontend displays them and never computes or upgrades them; it applies only client-side staleness degradation (`GREEN` past `stale_at` becomes `PURPLE · stale`).
+- Ratings and calculations come from the backend; the frontend displays them and never computes or upgrades them; it only degrades `GREEN` to `PURPLE · stale`: past `stale_at`, after a failed read or a failed refresh the server reports, for a run without a final state after 2 minutes, when another briefing than the reported one is shown, with a skewed device clock and with an expired session.
 - Show the source, timestamp and age of the data behind every flag, and the original text next to any summary.
 - List everything that could not be checked.
 
