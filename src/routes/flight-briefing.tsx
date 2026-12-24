@@ -40,6 +40,7 @@ import { toast } from "@/components/ui/toast";
 import {
   ApiRequestError,
   getApiErrorStatus,
+  isApiErrorCode,
   isApiErrorStatus,
   isTimeoutError,
   toServerTimeMs,
@@ -48,6 +49,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import {
   cancelBriefingRun,
+  cancelFailureMessage,
   forgetFlight,
   inSession,
   isResultUnknown,
@@ -169,6 +171,10 @@ function formatChangeLabel(change: SnapshotChangeItem): string {
   return change.label;
 }
 
+function describeRecovery(isFetchFailure: boolean): string {
+  return isFetchFailure ? "the briefing is loaded again" : "a refresh succeeds";
+}
+
 function RefetchErrorBanner({
   bannerRef,
   cachedTimestamp,
@@ -176,6 +182,7 @@ function RefetchErrorBanner({
   isRetrying,
   isOffline,
   isBlocked,
+  isFetchFailure,
   refusal,
   onRetry,
 }: {
@@ -186,6 +193,8 @@ function RefetchErrorBanner({
   isOffline: boolean;
   // no refresh may be requested at the moment
   isBlocked: boolean;
+  // the flight could not be read, whatever its last refresh did
+  isFetchFailure: boolean;
   // why the server refused the refresh
   refusal: string | null;
   onRetry: () => void;
@@ -198,7 +207,10 @@ function RefetchErrorBanner({
       : cachedAge
         ? ` from ${cachedAge}`
         : "";
-  const heading = `${RUN_FAILED_MESSAGE} Showing cached data${ageSuffix}.`;
+  const failure = isFetchFailure
+    ? "Could not load the briefing from the server."
+    : RUN_FAILED_MESSAGE;
+  const heading = `${failure} Showing cached data${ageSuffix}.`;
 
   return (
     <div
@@ -213,7 +225,7 @@ function RefetchErrorBanner({
           <p className="font-semibold">{heading}</p>
           {refusal ? <p className="text-foreground/80">{refusal}</p> : null}
           <p className="text-foreground/80">
-            Cached GREEN ratings are shown as stale until a refresh succeeds.
+            {`Cached GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`}
           </p>
         </div>
       </div>
@@ -302,12 +314,14 @@ function OfflineBriefingBanner({
   hasBriefing,
   asOfLabel,
   hasPriorOnlineFailure,
+  isFetchFailure,
   isResultUnknown,
 }: {
   bannerRef?: Ref<HTMLDivElement>;
   hasBriefing: boolean;
   asOfLabel: string;
   hasPriorOnlineFailure: boolean;
+  isFetchFailure: boolean;
   // the only trouble is a run past the limit, so that nothing is known to have failed
   isResultUnknown: boolean;
 }) {
@@ -316,9 +330,11 @@ function OfflineBriefingBanner({
     : isResultUnknown
       ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. The result of the last refresh is unknown; showing cached briefing as stale. The app checks it after you reconnect.`
       : hasPriorOnlineFailure
-        ? asOfLabel
-          ? `Offline, as of ${asOfLabel}. Last refresh failed; showing cached briefing as stale until you reconnect and refresh.`
-          : "Offline. Last refresh failed; showing cached briefing as stale until you reconnect and refresh."
+        ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. ${
+            isFetchFailure
+              ? "The briefing could not be loaded from the server; showing the cached one as stale until it is loaded again."
+              : "Last refresh failed; showing cached briefing as stale until you reconnect and refresh."
+          }`
         : asOfLabel
           ? `Offline, as of ${asOfLabel}. Showing cached briefing with live device clock.`
           : "Offline. Showing cached briefing with live device clock.";
@@ -488,7 +504,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       setFollowedJobId(alreadyRunning ? (accepted.briefing_job?.id ?? null) : null);
     },
     onError: (error, _variables, context) => {
-      if (error instanceof ApiRequestError && error.status === 429) {
+      if (error instanceof ApiRequestError && error.code === "refresh_cooldown") {
         startCooldown(error.retryAfterSeconds);
       } else if (!isOfflineNetworkFailure(error) && !isApiErrorStatus(error, 401)) {
         // offline and signed out have their own banners
@@ -504,7 +520,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       console.error("failed to cancel the weather check:", error);
       // a 401 is said by the session banner
       if (!isApiErrorStatus(error, 401)) {
-        toast.add({ title: "Could not cancel the check.", type: "error" });
+        toast.add({ title: cancelFailureMessage(error), type: "error" });
       }
       // nothing is pending anymore which could move the focus later
       userActionRef.current = null;
@@ -539,7 +555,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       console.error("Failed to save briefing mark:", error);
       const timedOut = isTimeoutError(error);
       const offlineAborted = isOfflineNetworkFailure(error);
-      const noBriefing = isApiErrorStatus(error, 409);
+      const noBriefing = isApiErrorCode(error, "no_snapshot");
       const message = timedOut
         ? "Saving your briefing mark took longer than 30 seconds, so the result is unknown. Check whether it was saved or try again."
         : offlineAborted
@@ -975,8 +991,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const followingNotice =
     isRunActive && job && followedJobId === job.id ? "A check is already running." : null;
   // a failed read and a refused refresh are two causes, each with its own notice
-  const isReadFailed =
-    baseTrust.bannerMode === "refresh_failed" && baseTrust.failureSource === "fetch";
+  const isFetchFailure = baseTrust.failureSource === "fetch";
+  const isReadFailed = baseTrust.bannerMode === "refresh_failed" && isFetchFailure;
   // otherwise a banner which says more takes the place of the request's own notice
   const isRequestNoticeShown =
     requestFailure !== null && (baseTrust.bannerMode === "none" || isReadFailed);
@@ -1105,6 +1121,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             hasBriefing={false}
             asOfLabel={baseTrust.asOfLabel}
             hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
+            isFetchFailure={isFetchFailure}
             isResultUnknown={isLimitOnly}
           />
         ) : null}
@@ -1304,7 +1321,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             isRunActive && job ? describeProgress(job.progress) : null,
             "Showing the previous briefing.",
             baseTrust.hasPriorOnlineFailure
-              ? "GREEN ratings are shown as stale until a refresh succeeds."
+              ? `GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`
               : null,
             pausedNotice,
           ]
@@ -1349,6 +1366,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           cachedTimestamp={snapshot.oldest_input_at ?? snapshot.created_at}
           deviceNow={deviceNow}
           isRetrying={isRefreshRetrying}
+          isFetchFailure={isFetchFailure}
           isOffline={isOffline}
           isBlocked={
             baseTrust.failureSource === "refresh" && (isCoolingDown || baseTrust.isOutdated)
@@ -1393,7 +1411,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               : baseTrust.bannerMode === "refresh_failed"
                 ? // the failure banner already says what happens to GREEN
                   "The previous briefing is not confirmed."
-                : "The previous briefing is not confirmed. GREEN ratings are shown as stale until a refresh succeeds."
+                : `The previous briefing is not confirmed. GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`
           }
           actions={
             <Button
@@ -1433,6 +1451,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           hasBriefing
           asOfLabel={baseTrust.asOfLabel}
           hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
+          isFetchFailure={isFetchFailure}
           isResultUnknown={isLimitOnly}
         />
       ) : null}

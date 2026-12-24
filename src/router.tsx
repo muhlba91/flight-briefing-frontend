@@ -19,7 +19,7 @@ import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { QuickCheckSubmitBanner } from "@/components/quick-check/quick-check-submit-banner";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
+import { isApiErrorStatus, isUnanswered, unwrapApiResult } from "@/lib/api-client";
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
 import { inSession, SessionEndedError } from "@/lib/briefing-runs";
 import { useIsOffline } from "@/lib/online";
@@ -93,7 +93,9 @@ function AuthenticatedLayout() {
           // the banner of the expired session covers a 401
           if (!(error instanceof SessionEndedError) && !isApiErrorStatus(error, 401)) {
             toast.add({
-              title: "The theme was not saved to your account. It applies on this device only.",
+              title: isUnanswered(error)
+                ? "The server did not answer, so the theme may not be saved to your account. Reload the page to check."
+                : "The theme was not saved to your account. It applies on this device only.",
               type: "error",
             });
           }

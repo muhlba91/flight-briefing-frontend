@@ -31,6 +31,11 @@ import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
+// the codes which the backend sends with a refused refresh
+const CODES: Partial<Record<number, string>> = {
+  429: "refresh_cooldown",
+  503: "briefing_queue_full",
+};
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
 const OTHER_ID = "00000000-0000-4000-8000-000000000702";
 const SNAPSHOT_ID = "00000000-0000-4000-8000-000000000801";
@@ -625,7 +630,9 @@ describe("retry", () => {
       () => [...failed(), item(run("canceled", "j2"), { id: OTHER_ID })],
       (_request, path) =>
         path === REFRESH_PATH
-          ? jsonResponse({ message: "cooldown" }, 429, { "Retry-After": "30" })
+          ? jsonResponse({ message: "cooldown", code: "refresh_cooldown" }, 429, {
+              "Retry-After": "30",
+            })
           : undefined,
     );
     const [first, second] = await rows();
@@ -677,7 +684,9 @@ describe("retry", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const view = open(failed, (_request, path) =>
       path === REFRESH_PATH
-        ? jsonResponse({ message: "cooldown" }, 429, { "Retry-After": "2" })
+        ? jsonResponse({ message: "cooldown", code: "refresh_cooldown" }, 429, {
+            "Retry-After": "2",
+          })
         : undefined,
     );
 
@@ -784,7 +793,7 @@ describe("the notice of a failed retry", () => {
   test("stays after a 503 while no new run appears", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const view = open(failed, (_request, path) =>
-      path === REFRESH_PATH ? jsonResponse({}, 503) : undefined,
+      path === REFRESH_PATH ? jsonResponse({ code: "briefing_queue_full" }, 503) : undefined,
     );
     await retry(view);
     await screen.findByRole("alert");
@@ -843,7 +852,7 @@ describe("a refresh request which does not get through", () => {
   }
 
   const rejected = (status: number, headers?: Record<string, string>) => (): Response =>
-    jsonResponse({ message: "no" }, status, headers);
+    jsonResponse({ message: "no", code: CODES[status] }, status, headers);
 
   function start(answer: Server["answer"], path = "/") {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1639,15 +1648,15 @@ describe("the list after something happened on this device", () => {
 });
 
 describe("a request which leaves nothing to read", () => {
-  const rejected = (status: number) => () => jsonResponse({ message: "no" }, status);
-  const toast = () => screen.queryByText("Could not cancel the check.");
+  const rejected = (status: number) => () =>
+    jsonResponse({ message: "no", code: CODES[status] }, status);
+  const toast = () => screen.queryByText(/the check\. It may|was not canceled/);
 
   test.each([
     ["Retry", "a 401", rejected(401)],
     ["Retry", "a 503", rejected(503)],
     ["Retry", "an offline abort", hang],
     ["Cancel", "a 401", rejected(401)],
-    ["Cancel", "a 503", rejected(503)],
     ["Cancel", "an offline abort", hang],
   ])("does not read the list after %s and %s", async (action, name, answer) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1676,22 +1685,44 @@ describe("a request which leaves nothing to read", () => {
     if (action === "Cancel" && name === "a 401") {
       expect(toast()).not.toBeInTheDocument();
     } else if (action === "Cancel") {
-      expect(await screen.findByText("Could not cancel the check.")).toBeInTheDocument();
+      // it was sent before the connection dropped
+      expect(
+        await screen.findByText("Could not cancel the check. It may still be running."),
+      ).toBeInTheDocument();
     }
   });
 });
 
-test("reads the list again after a cancel which failed", async () => {
+test("says that a cancel made offline was not sent", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  const view = open(
-    () => [item(run("running", "j1"))],
-    (request) => (request.method === "POST" ? jsonResponse({ message: "boom" }, 500) : undefined),
-  );
+  const view = open(() => [item(run("running", "j1"))]);
+  const cancel = await screen.findByRole("button", { name: "Cancel" });
+  // the browser is offline before the page has noticed it
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+  await view.user.click(cancel);
 
-  await view.user.click(await screen.findByRole("button", { name: "Cancel" }));
-
-  await waitFor(() => expect(view.reads).toHaveLength(2));
+  expect(
+    await screen.findByText(
+      "The app is offline, so the check was not canceled and is still running.",
+    ),
+  ).toBeInTheDocument();
 });
+
+test.each([500, 503])(
+  "reads the list again after a cancel which failed with %s",
+  async (status) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = open(
+      () => [item(run("running", "j1"))],
+      (request) =>
+        request.method === "POST" ? jsonResponse({ message: "boom" }, status) : undefined,
+    );
+
+    await view.user.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(view.reads).toHaveLength(2));
+  },
+);
 
 describe("a list read which fails", () => {
   const page = `/flights/${FLIGHT_ID}`;
@@ -1873,7 +1904,8 @@ describe("where a notice leaves the focus", () => {
     let items = failed();
     const view = open(
       () => items,
-      (_request, path) => (path === REFRESH_PATH ? jsonResponse({}, 503) : undefined),
+      (_request, path) =>
+        path === REFRESH_PATH ? jsonResponse({ code: "briefing_queue_full" }, 503) : undefined,
     );
     await retry(view);
     await focusNotice("Could not start the check");
@@ -1890,7 +1922,8 @@ describe("where a notice leaves the focus", () => {
     let items = failed();
     const view = open(
       () => items,
-      (_request, path) => (path === REFRESH_PATH ? jsonResponse({}, 503) : undefined),
+      (_request, path) =>
+        path === REFRESH_PATH ? jsonResponse({ code: "briefing_queue_full" }, 503) : undefined,
     );
     await retry(view);
     await focusNotice("Could not start the check");
@@ -1934,7 +1967,9 @@ describe("where a notice leaves the focus", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const view = open(failed, (_request, path) =>
       path === REFRESH_PATH
-        ? jsonResponse({ message: "cooldown" }, 429, { "Retry-After": "1" })
+        ? jsonResponse({ message: "cooldown", code: "refresh_cooldown" }, 429, {
+            "Retry-After": "1",
+          })
         : undefined,
     );
     await retry(view);
@@ -1952,7 +1987,7 @@ describe("where a notice leaves the focus", () => {
       (_request, path) =>
         path === REFRESH_PATH
           ? new Promise<Response>((resolve) => {
-              release = () => resolve(jsonResponse({}, 503));
+              release = () => resolve(jsonResponse({ code: "briefing_queue_full" }, 503));
             })
           : undefined,
       `/flights/${FLIGHT_ID}`,
@@ -2426,7 +2461,9 @@ describe("a failed read and a refused refresh", () => {
     const view = open(
       () => [],
       (_request, path) =>
-        path === REFRESH_PATH ? jsonResponse({}, 503, { "Retry-After": "30" }) : undefined,
+        path === REFRESH_PATH
+          ? jsonResponse({ code: "briefing_queue_full" }, 503, { "Retry-After": "30" })
+          : undefined,
       `/flights/${FLIGHT_ID}`,
     );
     if (isFirstCheck) {

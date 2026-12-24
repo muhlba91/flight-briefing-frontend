@@ -9,6 +9,7 @@ import {
   isImportResponse,
   isOfflineAbortError,
   isTimeoutError,
+  isUnanswered,
   resetRequestTimeoutMs,
   resolveSameOriginApiUrl,
   setCsrfToken,
@@ -26,6 +27,16 @@ import {
 
 const isCallerAbort = (listener: unknown) =>
   typeof listener === "function" && listener.name === "onCallerAbort";
+
+test.each([
+  [0, true],
+  [502, true],
+  [504, true],
+  [409, false],
+  [500, false],
+])("takes the result after status %s as unknown: %s", (status, expected) => {
+  expect(isUnanswered(new ApiRequestError("no", status))).toBe(expected);
+});
 
 describe("api-client interceptors", () => {
   beforeEach(() => {

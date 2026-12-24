@@ -306,7 +306,9 @@ describe("a briefing with changed profiles", () => {
     await act(() => readAfterProfileSave(queryClient));
 
     await vi.waitFor(() =>
-      expect(screen.getByText(/^Offline, as of/)).toHaveTextContent("as stale until you reconnect"),
+      expect(screen.getByText(/^Offline, as of/)).toHaveTextContent(
+        "The briefing could not be loaded from the server; showing the cached one as stale until it is loaded again.",
+      ),
     );
     expect(await summaryRegion()).toHaveTextContent("PURPLE · stale");
     expect(green()).toHaveLength(0);

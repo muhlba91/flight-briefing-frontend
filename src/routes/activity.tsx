@@ -201,7 +201,7 @@ export function ActivityPage() {
         return;
       }
       const status = error instanceof ApiRequestError ? error.status : null;
-      if (error instanceof ApiRequestError && status === 429) {
+      if (error instanceof ApiRequestError && error.code === "refresh_cooldown") {
         startCooldown(error.retryAfterSeconds);
         setNotice({ kind: "cooldown", flightId: flight.id });
       } else if (status === 404) {

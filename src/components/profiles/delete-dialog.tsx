@@ -15,8 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import {
   ApiRequestError,
-  extractErrorMessage,
   isAircraftTypeDeleteConflict,
+  saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useSessionMutation } from "@/lib/use-session-mutation";
@@ -63,18 +63,15 @@ function DeleteAircraftDialogBody({
       if (
         target.kind === "type" &&
         error instanceof ApiRequestError &&
-        error.status === 409 &&
+        error.code === "aircraft_type_in_use" &&
         isAircraftTypeDeleteConflict(error.payload)
       ) {
-        setDeleteError(
-          error.payload.message ||
-            "Cannot delete this aircraft type while registrations still reference it.",
-        );
+        setDeleteError("Cannot delete this aircraft type while registrations still reference it.");
         setBlockingRegistrations(error.payload.registrations);
         return;
       }
       setBlockingRegistrations([]);
-      setDeleteError(extractErrorMessage(error, `Could not delete ${label}.`));
+      setDeleteError(saveFailureMessage(error, `Could not delete ${label}.`));
     },
   });
 

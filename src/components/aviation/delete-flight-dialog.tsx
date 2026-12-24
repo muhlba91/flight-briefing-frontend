@@ -10,15 +10,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { extractErrorMessage, getApiErrorStatus, isNotSentError } from "@/lib/api-client";
+import { extractErrorMessage, isNotSentError, isUnanswered } from "@/lib/api-client";
 
 export function deleteFailureMessage(error: unknown): string {
   if (isNotSentError(error)) {
     return extractErrorMessage(error);
   }
-  return getApiErrorStatus(error)
-    ? "Could not delete the flight. Please try again."
-    : "The server did not answer, so the flight may have been deleted. Check your flights before you try again.";
+  return isUnanswered(error)
+    ? "The server did not answer, so the flight may have been deleted. Check your flights before you try again."
+    : "Could not delete the flight. Please try again.";
 }
 
 export interface DeleteFlightDialogProps {

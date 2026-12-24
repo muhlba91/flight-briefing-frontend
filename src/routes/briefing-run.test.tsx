@@ -491,7 +491,9 @@ describe("a refresh of an existing briefing", () => {
   test("shows the wait time on 429 without degrading", async () => {
     const view = open(detail(null, greenSnapshot()), (request, path) =>
       request.method === "POST" && path.endsWith("/refresh")
-        ? jsonResponse({ message: "too soon" }, 429, { "Retry-After": "12" })
+        ? jsonResponse({ message: "too soon", code: "refresh_cooldown" }, 429, {
+            "Retry-After": "12",
+          })
         : undefined,
     );
 
@@ -505,7 +507,9 @@ describe("a refresh of an existing briefing", () => {
   test("handles 409 when marking", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const view = open(detail(null, greenSnapshot()), (_request, path) =>
-      path.endsWith("/mark") ? jsonResponse({ message: "no snapshot" }, 409) : undefined,
+      path.endsWith("/mark")
+        ? jsonResponse({ message: "no snapshot", code: "no_snapshot" }, 409)
+        : undefined,
     );
 
     await view.user.click(await findButton("Briefed, going with this"));
@@ -759,7 +763,9 @@ describe("answers which arrive late", () => {
     await view.user.click(await findButton("Refresh"));
     await view.goTo(`/flights/${OTHER_FLIGHT_ID}`);
     await screen.findByRole("heading", { name: "Other flight" });
-    await act(async () => answer.resolve(jsonResponse({ message: "queue full" }, 503)));
+    await act(async () =>
+      answer.resolve(jsonResponse({ message: "queue full", code: "briefing_queue_full" }, 503)),
+    );
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(greens(view.container)).toBeGreaterThan(0);
@@ -885,7 +891,9 @@ describe("notices which have ended", () => {
   test("removes the wait time once it is over", async () => {
     const view = serve(detail(null, greenSnapshot()), FLIGHT_PATH, (request) =>
       request.method === "POST"
-        ? jsonResponse({ message: "too soon" }, 429, { "Retry-After": "1" })
+        ? jsonResponse({ message: "too soon", code: "refresh_cooldown" }, 429, {
+            "Retry-After": "1",
+          })
         : undefined,
     );
 
@@ -900,7 +908,9 @@ describe("notices which have ended", () => {
   test("does not bring a closed cancel notice back with the next refresh", async () => {
     const view = serve(detail(makeRun("canceled"), greenSnapshot()), FLIGHT_PATH, (request) =>
       request.method === "POST"
-        ? jsonResponse({ message: "too soon" }, 429, { "Retry-After": "12" })
+        ? jsonResponse({ message: "too soon", code: "refresh_cooldown" }, 429, {
+            "Retry-After": "12",
+          })
         : undefined,
     );
 
@@ -977,7 +987,10 @@ describe("a run which the status poll does not find", () => {
 });
 
 describe("a refused refresh", () => {
-  const busy = () => jsonResponse({ message: "queue full" }, 503, { "Retry-After": "30" });
+  const busy = () =>
+    jsonResponse({ message: "queue full", code: "briefing_queue_full" }, 503, {
+      "Retry-After": "30",
+    });
 
   test.each(["failed", "expired"] as const)("is shown after a %s first check", async (state) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -991,6 +1004,27 @@ describe("a refused refresh", () => {
     expect(title.closest('[data-slot="run-notice"]')).toHaveTextContent(
       "The briefing server is busy. Try again in 30 s.",
     );
+  });
+
+  test("does not call a 503 of a gateway a full queue, and reads the flight", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let reads = 0;
+    const view = serve(detail(null, greenSnapshot()), FLIGHT_PATH, (request, path) => {
+      if (request.method === "GET" && path === API_PATH) {
+        reads += 1;
+      }
+      return request.method === "POST"
+        ? new Response("upstream unavailable", { status: 503, headers: { "Retry-After": "30" } })
+        : undefined;
+    });
+    const refresh = await findButton("Refresh");
+    const readsBefore = reads;
+
+    await view.user.click(refresh);
+
+    expect(await screen.findByText("Could not refresh the briefing.")).toBeInTheDocument();
+    expect(screen.queryByText(/server is busy/)).toBeNull();
+    await waitFor(() => expect(reads).toBe(readsBefore + 1));
   });
 
   test("says when to try again on a flight with a briefing", async () => {
@@ -1158,7 +1192,8 @@ describe("a refresh which may have left a run behind", () => {
     return view;
   }
 
-  const cooldown = () => jsonResponse({ message: "too soon" }, 429, { "Retry-After": "12" });
+  const cooldown = () =>
+    jsonResponse({ message: "too soon", code: "refresh_cooldown" }, 429, { "Retry-After": "12" });
   const dropped = (): Response => {
     throw new TypeError("Failed to fetch");
   };
@@ -1644,7 +1679,9 @@ describe("the refresh buttons", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const view = serve(detail(null, greenSnapshot()), FLIGHT_PATH, (request) =>
       request.method === "POST"
-        ? jsonResponse({ message: "too soon" }, 429, { "Retry-After": "2" })
+        ? jsonResponse({ message: "too soon", code: "refresh_cooldown" }, 429, {
+            "Retry-After": "2",
+          })
         : undefined,
     );
 
@@ -1667,7 +1704,9 @@ describe("the refresh buttons", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const view = serve(detail(null, null), FLIGHT_PATH, (request) =>
       request.method === "POST"
-        ? jsonResponse({ message: "too soon" }, 429, { "Retry-After": "12" })
+        ? jsonResponse({ message: "too soon", code: "refresh_cooldown" }, 429, {
+            "Retry-After": "12",
+          })
         : undefined,
     );
 
@@ -1708,7 +1747,9 @@ describe("messages of a failed refresh", () => {
   test("come inline only, without a toast", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const view = serve(detail(null, greenSnapshot()), FLIGHT_PATH, (request) =>
-      request.method === "POST" ? jsonResponse({ message: "queue full" }, 503) : undefined,
+      request.method === "POST"
+        ? jsonResponse({ message: "queue full", code: "briefing_queue_full" }, 503)
+        : undefined,
     );
 
     await view.user.click(await findButton("Refresh"));
@@ -2094,7 +2135,9 @@ describe("a refresh which is not accepted after a failed read", () => {
   }
 
   test("does not stay on retrying after a 429", async () => {
-    await retryFailed(() => jsonResponse({ message: "cooldown" }, 429, { "Retry-After": "30" }));
+    await retryFailed(() =>
+      jsonResponse({ message: "cooldown", code: "refresh_cooldown" }, 429, { "Retry-After": "30" }),
+    );
 
     await waitFor(() => expect(getFlightFailureState(FLIGHT_ID)?.retrying).toBe(false));
   });

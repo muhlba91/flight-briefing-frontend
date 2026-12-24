@@ -94,7 +94,7 @@ describe("Stale draft base_rev_no protection", () => {
         }
         if (url.pathname === "/api/profiles/minima" && req.method === "PUT") {
           submissions.push(JSON.parse(await req.text()));
-          return jsonResponse({ message: "revision conflict" }, 409);
+          return jsonResponse({ message: "revision conflict", code: "stale_revision" }, 409);
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -151,7 +151,7 @@ describe("Stale draft base_rev_no protection", () => {
         }
         if (url.pathname === "/api/profiles/pilot" && req.method === "PUT") {
           submissions.push(JSON.parse(await req.text()));
-          return jsonResponse({ message: "revision conflict" }, 409);
+          return jsonResponse({ message: "revision conflict", code: "stale_revision" }, 409);
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -204,7 +204,7 @@ describe("Stale draft base_rev_no protection", () => {
         const url = new URL(req.url, window.location.origin);
         if (url.pathname === "/api/aircraft/types/type-1" && req.method === "PUT") {
           submissions.push(JSON.parse(await req.text()));
-          return jsonResponse({ message: "revision conflict" }, 409);
+          return jsonResponse({ message: "revision conflict", code: "stale_revision" }, 409);
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -289,7 +289,7 @@ describe("Stale draft base_rev_no protection", () => {
         const url = new URL(req.url, window.location.origin);
         if (url.pathname === "/api/aircraft/registrations/reg-1" && req.method === "PUT") {
           submissions.push(JSON.parse(await req.text()));
-          return jsonResponse({ message: "revision conflict" }, 409);
+          return jsonResponse({ message: "revision conflict", code: "stale_revision" }, 409);
         }
         return jsonResponse({ message: "not found" }, 404);
       }),

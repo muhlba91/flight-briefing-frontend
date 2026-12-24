@@ -23,7 +23,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { isApiErrorStatus, toServerTimeMs } from "@/lib/api-client";
-import { cancelBriefingRun, isNothingToRead } from "@/lib/briefing-runs";
+import { cancelBriefingRun, cancelFailureMessage, isNothingToRead } from "@/lib/briefing-runs";
 import { isActiveRun } from "@/lib/briefing-trust";
 import { formatFlightTitle } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
@@ -176,7 +176,7 @@ export function ActivityRow({
       console.error("failed to cancel the weather check:", error);
       // a 401 is said by the session banner
       if (!isApiErrorStatus(error, 401)) {
-        toast.add({ title: "Could not cancel the check.", type: "error" });
+        toast.add({ title: cancelFailureMessage(error), type: "error" });
       }
       // a success reads the list in cancelBriefingRun
       if (!isNothingToRead(error)) {

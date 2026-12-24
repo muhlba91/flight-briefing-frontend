@@ -26,7 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ApiRequestError, extractErrorMessage, unwrapApiResult } from "@/lib/api-client";
+import { isApiErrorCode, saveFailureMessage, unwrapApiResult } from "@/lib/api-client";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 const ROW_BADGE_LABELS: Record<ConfirmationRowKind, string> = {
@@ -244,12 +244,12 @@ function ConfirmAircraftDialogBody({
       onClose();
     },
     onError: (error) => {
-      const conflict = error instanceof ApiRequestError && error.status === 409;
+      const conflict = isApiErrorCode(error, "revision_not_confirmable");
       setIsConflict(conflict);
       setConfirmError(
         conflict
-          ? "A newer revision was saved before you confirmed. Reload and review the latest revision before confirming."
-          : extractErrorMessage(error, "Could not confirm revision."),
+          ? "This revision was already confirmed or replaced. Reload and review the latest revision."
+          : saveFailureMessage(error, "Could not confirm revision."),
       );
     },
   });

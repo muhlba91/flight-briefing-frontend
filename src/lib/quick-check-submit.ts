@@ -5,6 +5,7 @@ import { createFlight, listFlights } from "@/api";
 import {
   ApiRequestError,
   extractValidationMessages,
+  isApiErrorCode,
   isApiErrorStatus,
   isTimeoutError,
   unwrapAccepted,
@@ -314,7 +315,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
       }
 
       const retryAfter = error instanceof ApiRequestError ? error.retryAfterSeconds : null;
-      const isBusy = error instanceof ApiRequestError && error.status === 503;
+      const isBusy = isApiErrorCode(error, "briefing_queue_full");
       setState({
         status: "failed",
         icao: normalizedIcao,

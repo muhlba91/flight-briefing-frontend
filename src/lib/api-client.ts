@@ -1,5 +1,6 @@
 import type {
   AircraftTypeDeleteConflict,
+  ErrorCode,
   ImportKind,
   ImportResponse,
   ImportRevisionSummary,
@@ -33,6 +34,8 @@ export class ApiRequestError extends Error {
   readonly status: number;
   readonly payload: unknown;
   readonly retryAfterSeconds: number | null;
+  // null when the answer names no reason, as one of a gateway
+  readonly code: ErrorCode | null;
 
   constructor(
     message: string,
@@ -45,6 +48,8 @@ export class ApiRequestError extends Error {
     this.status = status;
     this.payload = payload;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.code =
+      isRecord(payload) && typeof payload.code === "string" ? (payload.code as ErrorCode) : null;
   }
 }
 
@@ -413,6 +418,21 @@ export function getApiErrorStatus(error: unknown): number | null {
 
 export function isApiErrorStatus(error: unknown, status: number): boolean {
   return getApiErrorStatus(error) === status;
+}
+
+export function isApiErrorCode(error: unknown, code: ErrorCode): boolean {
+  return error instanceof ApiRequestError && error.code === code;
+}
+
+// sent, but dropped, timed out or given up by a gateway: whether the server did what was asked is unknown
+export function isUnanswered(error: unknown): boolean {
+  return !isNotSentError(error) && [null, 0, 502, 504].includes(getApiErrorStatus(error));
+}
+
+export function saveFailureMessage(error: unknown, fallback: string): string {
+  return isUnanswered(error)
+    ? "The server did not answer, so the change may have been made. Reload the page to check before you try again."
+    : extractErrorMessage(error, fallback);
 }
 
 export function extractErrorMessage(error: unknown, fallback = "Request failed."): string {

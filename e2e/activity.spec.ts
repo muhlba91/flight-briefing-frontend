@@ -36,7 +36,11 @@ for (const [name, viewport] of [
   test(`lists the runs and retries one on a ${name}`, async ({ page, findings }) => {
     await page.setViewportSize(viewport);
     await page.route("**/api/flights/*/refresh", (route) =>
-      route.fulfill({ status: 503, headers: { "Retry-After": "30" }, json: { message: "full" } }),
+      route.fulfill({
+        status: 503,
+        headers: { "Retry-After": "30" },
+        json: { message: "full", code: "briefing_queue_full" },
+      }),
     );
     await page.goto("/");
     await page.getByRole("link", { name: "Activity" }).click();
