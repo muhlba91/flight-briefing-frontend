@@ -17,6 +17,7 @@ function makeFinding(overrides: Partial<Finding>): Finding {
     kind: "check",
     check_code: "visibility",
     subject: "LZA1",
+    subject_role: "quick_check",
     rating: "green",
     sub_type: undefined,
     basis: "legal",

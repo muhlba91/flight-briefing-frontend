@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import {
   type BriefingJob,
+  type BriefingJobFlight,
   type BriefingJobList,
   type BriefingJobListItem,
   type BriefingRunAccepted,
@@ -13,9 +14,11 @@ import {
   cancelBriefingJob,
   type FlightDetail,
   type FlightList,
+  type FlightPatch,
   type FlightSummary,
   getBriefingStatus,
   refreshFlight,
+  updateFlight,
 } from "@/api";
 import {
   ApiRequestError,
@@ -98,6 +101,15 @@ let listening = false;
 let readCount = 0;
 // taken at the last profile save: a read with a lower number may not know of the save
 let lastSaveNumber = 0;
+
+interface SavedTexts {
+  // answers of reads which started earlier may still carry the texts from before the save
+  readNumber: number;
+  title: string | null;
+  description: string | null;
+}
+
+const savedTexts = new Map<string, SavedTexts>();
 
 // to be taken before the request is sent
 export function nextReadNumber(): number {
@@ -193,26 +205,87 @@ function withKnownProfiles<T extends FlightSummary | FlightDetail>(
     : flight;
 }
 
-// patched in place: it causes no read, and keeps the age, the error and the invalidation of a query
-function alignCached(queryClient: QueryClient, flightId: string, run: Run): void {
-  const cache = queryClient.getQueryCache();
-  const detail = cache.find<FlightDetail>({
-    queryKey: flightDetailQueryKey(flightId),
-    exact: true,
-  });
-  if (detail?.state.data) {
-    const data = withKnownProfiles(detail.state.data, run);
-    if (data !== detail.state.data) {
-      detail.setState({ data });
+// it causes no read, and keeps the age, the error and the invalidation of the query
+function patchCached<T>(
+  queryClient: QueryClient,
+  queryKey: readonly string[],
+  patch: (data: T) => T,
+) {
+  const query = queryClient.getQueryCache().find<T>({ queryKey, exact: true });
+  if (query?.state.data) {
+    const data = patch(query.state.data);
+    if (data !== query.state.data) {
+      query.setState({ data });
     }
   }
-  const list = cache.find<FlightList>({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
-  if (list?.state.data) {
-    const { items } = list.state.data;
-    const next = items.map((item) => (item.id === flightId ? withKnownProfiles(item, run) : item));
-    if (next.some((item, index) => item !== items[index])) {
-      list.setState({ data: { ...list.state.data, items: next } });
-    }
+}
+
+function patchItems<T extends FlightList | BriefingJobList>(
+  list: T,
+  patch: (item: T["items"][number]) => T["items"][number],
+): T {
+  const items = list.items.map(patch);
+  return items.some((item, index) => item !== list.items[index]) ? { ...list, items } : list;
+}
+
+function alignCached(queryClient: QueryClient, flightId: string, run: Run): void {
+  patchCached<FlightDetail>(queryClient, flightDetailQueryKey(flightId), (detail) =>
+    withKnownProfiles(detail, run),
+  );
+  patchCached<FlightList>(queryClient, FLIGHTS_QUERY_KEY, (list) =>
+    patchItems(list, (item) => (item.id === flightId ? withKnownProfiles(item, run) : item)),
+  );
+}
+
+function savedTextsSince(flightId: string, readNumber: number): SavedTexts | undefined {
+  const saved = savedTexts.get(flightId);
+  return saved && readNumber <= saved.readNumber ? saved : undefined;
+}
+
+function withSavedTitle<T extends FlightSummary | FlightDetail | BriefingJobFlight>(
+  flight: T,
+  readNumber: number,
+): T {
+  const saved = savedTextsSince(flight.id, readNumber);
+  return saved ? { ...flight, title: saved.title } : flight;
+}
+
+export function receiveActivity(list: BriefingJobList, readNumber: number): BriefingJobList {
+  return patchItems(list, (item) => {
+    const flight = withSavedTitle(item.flight, readNumber);
+    return flight === item.flight ? item : { ...item, flight };
+  });
+}
+
+export async function saveFlightTexts(
+  flightId: string,
+  patch: FlightPatch,
+  queryClient: QueryClient,
+): Promise<void> {
+  const readNumber = nextReadNumber();
+  const answer = unwrapApiResult(
+    await inSession(updateFlight({ path: { id: flightId }, body: patch })),
+  );
+  savedTexts.set(flightId, {
+    readNumber: nextReadNumber(),
+    title: answer.title ?? null,
+    description: answer.description ?? null,
+  });
+  receiveFlight(queryClient, answer, readNumber);
+  patchCached<FlightDetail>(queryClient, flightDetailQueryKey(flightId), (detail) => ({
+    ...detail,
+    title: answer.title,
+    description: answer.description,
+  }));
+  patchCached<FlightList>(queryClient, FLIGHTS_QUERY_KEY, (list) =>
+    patchItems(list, (item) => (item.id === flightId ? withSavedTitle(item, readNumber) : item)),
+  );
+  patchCached<BriefingJobList>(queryClient, ACTIVITY_QUERY_KEY, (list) =>
+    receiveActivity(list, readNumber),
+  );
+  // a pending read which is canceled, as when its view goes, restores the data from before the patch
+  for (const queryKey of [flightDetailQueryKey(flightId), FLIGHTS_QUERY_KEY, ACTIVITY_QUERY_KEY]) {
+    void queryClient.refetchQueries({ queryKey, exact: true, fetchStatus: "fetching" });
   }
 }
 
@@ -323,7 +396,7 @@ function receive<T extends FlightSummary | FlightDetail>(
   alignCached(queryClient, answer.id, run);
   invalidateOutdated(queryClient, answer.id);
   const isOlder = cached !== undefined && cached.briefing_sequence > answer.briefing_sequence;
-  const flight = withKnownProfiles(isOlder ? cached : answer, run);
+  const flight = withSavedTitle(withKnownProfiles(isOlder ? cached : answer, run), readNumber);
   const latestId = runs.get(answer.id)?.view.report?.snapshotId;
   if (!isCurrent && toFlightReport(flight).snapshotId !== latestId) {
     readAgain(queryClient, answer.id, query);
@@ -333,7 +406,11 @@ function receive<T extends FlightSummary | FlightDetail>(
 
 export function receiveFlight(queryClient: QueryClient, answer: FlightDetail, readNumber: number) {
   const cached = queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(answer.id));
-  return receive(queryClient, answer, cached, "detail", readNumber);
+  const received = receive(queryClient, answer, cached, "detail", readNumber);
+  const saved = savedTextsSince(answer.id, readNumber);
+  return saved
+    ? { ...received, flight: { ...received.flight, description: saved.description } }
+    : received;
 }
 
 export function receiveFlightList(
@@ -834,6 +911,7 @@ export async function requestRefresh(flightId: string, queryClient: QueryClient)
 // everything this device holds about a deleted flight
 export function forgetFlight(flightId: string, queryClient: QueryClient): void {
   clearFlightFailure(flightId);
+  savedTexts.delete(flightId);
   const run = runs.get(flightId);
   if (run) {
     stopTimers(run);
@@ -855,6 +933,7 @@ export function resetBriefingRuns(): void {
     stopTimers(run);
   }
   runs.clear();
+  savedTexts.clear();
   lastSaveNumber = 0;
   endSession();
   notify();

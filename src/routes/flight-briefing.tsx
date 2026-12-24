@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { AlertCircle, ArrowLeft, Clock, RefreshCw, Trash2, WifiOff } from "lucide-react";
-import { type Ref, useEffect, useRef, useState } from "react";
+import { AlertCircle, ArrowLeft, Clock, Pencil, RefreshCw, Trash2, WifiOff } from "lucide-react";
+import { Fragment, type Ref, useEffect, useId, useRef, useState } from "react";
 
 import {
   type BriefingJob,
@@ -23,6 +23,7 @@ import {
   DirectionChip,
   deleteFailureMessage,
   describeProgress,
+  EditFlightDialog,
   FindingDetailDrawer,
   isGreenEndedBeforeDeparture,
   NotCheckedCard,
@@ -451,6 +452,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const descriptionHeadingId = useId();
   const [markError, setMarkError] = useState<{
     action: "mark" | "unmark";
     message: string;
@@ -837,7 +840,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     }
   }, [job, isNewBriefingShown]);
 
-  if (queryErrorIs404 || baseTrust.bannerMode === "not_found") {
+  // an edit keeps its dialog and text until it is closed
+  if (!isEditing && (queryErrorIs404 || baseTrust.bannerMode === "not_found")) {
     return (
       <div className="flex flex-col gap-4">
         <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card">
@@ -1005,6 +1009,82 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     />
   ) : null;
 
+  const headerActions = (
+    <div className="flex items-center gap-1.5">
+      <RefreshButton
+        buttonRef={refreshButtonRef}
+        busy={isSpinning}
+        disabled={isRefreshBlocked}
+        onClick={handleManualRefresh}
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        disabled={mutationsBlocked}
+        onClick={() => setIsEditing(true)}
+        aria-label={`Edit ${flightTitle}`}
+        className="min-h-11 min-w-11 gap-1 px-2.5 text-xs font-semibold"
+      >
+        <Pencil className="size-4" aria-hidden="true" />
+        <span className="hidden sm:inline">Edit</span>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        disabled={mutationsBlocked}
+        onClick={() => setDeleteDialogOpen(true)}
+        aria-label={`Delete ${flightTitle}`}
+        className="min-h-11 min-w-11 gap-1 px-2.5 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+      >
+        <Trash2 className="size-4" aria-hidden="true" />
+        <span className="hidden sm:inline">Delete</span>
+      </Button>
+    </div>
+  );
+  const dialogs = (
+    // keyed, so that a draft survives the change of the page when the first briefing arrives
+    <Fragment key="dialogs">
+      <DeleteFlightDialog
+        open={deleteDialogOpen}
+        onOpenChange={(open) => {
+          setDeleteDialogOpen(open);
+          if (!open) {
+            deleteMutation.reset();
+          }
+        }}
+        flightLabel={flightTitle}
+        isPending={deleteMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => deleteMutation.mutate()}
+      />
+      <EditFlightDialog
+        open={isEditing}
+        onClose={() => setIsEditing(false)}
+        flight={flight}
+        blockedReason={
+          isSessionExpired ? "Sign in again to save." : isOffline ? "Reconnect to save." : null
+        }
+      />
+    </Fragment>
+  );
+  const descriptionCard = flight.description ? (
+    <section
+      aria-labelledby={descriptionHeadingId}
+      className="flex flex-col gap-1 rounded-xl border border-border-soft bg-card px-4 py-3 shadow-card"
+    >
+      <h2
+        id={descriptionHeadingId}
+        className="text-[11px] font-bold tracking-[0.08em] text-muted-foreground uppercase"
+      >
+        Your description
+      </h2>
+      <p className="font-semibold break-words text-foreground">{flightTitle}</p>
+      <p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">
+        {flight.description}
+      </p>
+    </section>
+  ) : null;
+
   if (!snapshot) {
     const seedStatus = auth.seed.status;
     const isStarting = refreshMutation.isPending;
@@ -1057,25 +1137,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             <span className="font-mono text-xs font-semibold text-muted-foreground">
               {`ETD ${tryFormatAviationTime(flight.etd_utc, "utc")}`}
             </span>
-            <div className="flex items-center gap-1.5">
-              <RefreshButton
-                buttonRef={refreshButtonRef}
-                busy={isSpinning}
-                disabled={isRefreshBlocked}
-                onClick={handleManualRefresh}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={mutationsBlocked}
-                onClick={() => setDeleteDialogOpen(true)}
-                aria-label={`Delete ${flightTitle}`}
-                className="min-h-11 min-w-11 gap-1 px-2.5 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
-              >
-                <Trash2 className="size-4" aria-hidden="true" />
-                <span className="hidden sm:inline">Delete</span>
-              </Button>
-            </div>
+            {headerActions}
           </div>
         </header>
 
@@ -1150,6 +1212,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           </p>
         </RunNotice>
 
+        {descriptionCard}
+
         <NotCheckedCard items={notCheckedWithoutSnapshot} timeDisplay={timeDisplay} />
         <BeforeYouGoCard
           deviceNow={deviceNow}
@@ -1157,19 +1221,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           isSessionExpired={isSessionExpired}
         />
 
-        <DeleteFlightDialog
-          open={deleteDialogOpen}
-          onOpenChange={(open) => {
-            setDeleteDialogOpen(open);
-            if (!open) {
-              deleteMutation.reset();
-            }
-          }}
-          flightLabel={flightTitle}
-          isPending={deleteMutation.isPending}
-          errorMessage={deleteError}
-          onConfirm={() => deleteMutation.mutate()}
-        />
+        {dialogs}
       </div>
     );
   }
@@ -1242,25 +1294,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             hasExceedsRed={hasExceedsRed}
             variant="compact"
           />
-          <div className="flex items-center gap-1.5">
-            <RefreshButton
-              buttonRef={refreshButtonRef}
-              busy={isSpinning}
-              disabled={isRefreshBlocked}
-              onClick={handleManualRefresh}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={mutationsBlocked}
-              onClick={() => setDeleteDialogOpen(true)}
-              aria-label={`Delete ${flightTitle}`}
-              className="min-h-11 min-w-11 gap-1 px-2.5 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
-            >
-              <Trash2 className="size-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Delete</span>
-            </Button>
-          </div>
+          {headerActions}
         </div>
       </header>
 
@@ -1490,6 +1524,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         </section>
       ) : null}
 
+      {descriptionCard}
+
       <section
         aria-label="Briefing summary"
         data-slot="hero-summary"
@@ -1616,19 +1652,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         onReviewAircraft={() => void navigate({ to: "/profiles" })}
       />
 
-      <DeleteFlightDialog
-        open={deleteDialogOpen}
-        onOpenChange={(open) => {
-          setDeleteDialogOpen(open);
-          if (!open) {
-            deleteMutation.reset();
-          }
-        }}
-        flightLabel={flightTitle}
-        isPending={deleteMutation.isPending}
-        errorMessage={deleteError}
-        onConfirm={() => deleteMutation.mutate()}
-      />
+      {dialogs}
     </div>
   );
 }

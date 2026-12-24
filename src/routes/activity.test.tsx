@@ -16,6 +16,7 @@ import { client } from "@/api/client.gen";
 import { Toaster } from "@/components/ui/toast";
 import { resetServerTime, setRequestTimeoutMs } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
+import { saveFlightTexts } from "@/lib/briefing-runs";
 import {
   getFlightFailureState,
   getListFailureState,
@@ -320,6 +321,30 @@ describe("the activity list", () => {
       true,
       false,
     ]);
+  });
+
+  test("keeps a saved name over a list answer from before the save", async () => {
+    let answer: (response: Response) => void = () => {};
+    const view = open(
+      () => [],
+      (request, path) => {
+        if (request.method === "PATCH") {
+          return Promise.resolve(jsonResponse({ ...greenFlight(), title: "Evening hop" }));
+        }
+        return path === "/api/briefing-jobs"
+          ? new Promise<Response>((resolve) => {
+              answer = resolve;
+            })
+          : undefined;
+      },
+    );
+    await screen.findByText("Loading activity...");
+
+    await act(() => saveFlightTexts(FLIGHT_ID, { title: "Evening hop" }, view.queryClient));
+    const before = item(run("succeeded", "a01"));
+    await act(async () => answer(jsonResponse({ items: [before] })));
+
+    expect((await rows())[0]).toHaveTextContent("Evening hop");
   });
 
   test("shows loading, then that there is nothing", async () => {
@@ -942,6 +967,7 @@ describe("a refresh request which does not get through", () => {
         kind: "check",
         check_code: "visibility",
         subject: "LZA1",
+        subject_role: "quick_check",
         rating: "green",
         basis: "legal",
         exceeds_red: false,

@@ -1,6 +1,6 @@
 # Architecture
 
-The frontend is an installable React and TypeScript single-page app under a strict Content Security Policy. It provides OIDC session handling, Settings, Aircraft & Profiles management, reference aerodrome browsing, single-aerodrome Quick Check creation, briefing run progress, briefing pack rendering and an activity list of recent runs while weather fetching and rating calculations stay in the backend.
+The frontend is an installable React and TypeScript single-page app under a strict Content Security Policy. It provides OIDC session handling, Settings, Aircraft & Profiles management, reference aerodrome browsing, single-aerodrome Quick Check creation, briefing run progress, briefing pack rendering, editing of flight names and descriptions, and an activity list of recent runs while weather fetching and rating calculations stay in the backend.
 
 ## Overview
 
@@ -71,6 +71,15 @@ Solid lines exist, dashed lines are planned. The app files come from the [Vite](
 - Every refresh request goes through `requestRefresh` in `src/lib/briefing-runs.ts`. One which does not get through shows why. After every failure but a full queue (`briefing_queue_full`), a 401 and a request aborted offline, the flight and the list are read again, also while not shown, and what they say counts. Such a read, also the one after a 404 of the status poll, counts as failed also when it is aborted offline. On the flight page the notice has `Retry`, except before the first briefing, where the run notice has the button; it gives way to a banner which says more, and ends with the next refresh, a new run or another briefing. On the activity list it ends with the next `Retry`, a newer run of the flight or when the flight is no longer listed.
 
 Server-Sent Events are planned (ADR 5).
+
+## Names and Descriptions
+
+`Edit` in the header of the flight page (`src/components/aviation/edit-flight-dialog.tsx`) changes the name and the description with `PATCH /api/flights/{id}`, which starts no briefing and changes no rating.
+
+- Only changed fields are sent, `null` for an emptied one: the flight then has its automatic name again, or no description. The limits of 80 and 500 characters count code points of the trimmed text, like the backend, and apply to changed fields only.
+- A failed save keeps the dialog and the text, and the dialog cannot be closed while saving. A save which fails after the page was left is reported by a toast. After an unknown result the fields already sent are sent again, also when set back, so that they can be restored. `Edit` and `Save` are disabled offline and after the session has expired. After an unknown result or a 404 the flight, the list and the activity are read again. The page of a flight which is gone keeps the dialog and its text until it is closed.
+- `saveFlightTexts` in `src/lib/briefing-runs.ts` changes the texts of the cached detail, list and activity, which keep their age, and restarts those of their reads which are pending, as a canceled read restores the data from before the change. Every answer of a read which started before the save was answered gets the saved texts; a later read wins.
+- The header and the lists cut a long name. A flight with a description shows it in the card `Your description`, below the notices and before the briefing, as plain text with its line breaks and the full name. Lists do not show it.
 
 ## Activity
 

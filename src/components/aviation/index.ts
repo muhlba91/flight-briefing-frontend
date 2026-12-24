@@ -14,6 +14,7 @@ export {
   type DeleteFlightDialogProps,
   deleteFailureMessage,
 } from "./delete-flight-dialog";
+export { EditFlightDialog, type EditFlightDialogProps } from "./edit-flight-dialog";
 export {
   FindingDetailDrawer,
   type FindingDetailDrawerProps,

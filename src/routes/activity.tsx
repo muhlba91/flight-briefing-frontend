@@ -34,6 +34,8 @@ import {
 import { useAuth } from "@/lib/auth";
 import {
   isNothingToRead,
+  nextReadNumber,
+  receiveActivity,
   refreshFailureMessage,
   reloadEndedRuns,
   requestRefresh,
@@ -153,9 +155,10 @@ export function ActivityPage() {
   const activityQuery = useQuery<BriefingJobList>({
     queryKey: ACTIVITY_QUERY_KEY,
     queryFn: async ({ signal }) => {
+      const readNumber = nextReadNumber();
       const list = unwrapApiResult(await listBriefingJobs({ query: { limit: LIMIT }, signal }));
       reloadEndedRuns(list.items, queryClient);
-      return list;
+      return receiveActivity(list, readNumber);
     },
     retry: shouldRetryListQuery,
     retryDelay: LIST_RETRY_DELAY_MS,

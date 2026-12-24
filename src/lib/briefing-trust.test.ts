@@ -65,6 +65,7 @@ function makeSnapshot(overrides?: Partial<BriefingSnapshotDetail>): BriefingSnap
         kind: "check",
         check_code: "visibility",
         subject: "LZA1",
+        subject_role: "quick_check",
         rating: "green",
         basis: "legal",
         exceeds_red: false,
