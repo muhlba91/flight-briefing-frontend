@@ -345,6 +345,7 @@ export function makeStubFlightDetail(options?: {
   return {
     id,
     title: `Quick check: ${icao}`,
+    description: null as string | null,
     route_id: null,
     target_aerodrome: icao,
     etd_utc: "2026-12-26T10:00:00Z",
@@ -421,6 +422,7 @@ export function makeStubFlightDetail(options?: {
                 kind: "check",
                 check_code: "crosswind",
                 subject: icao,
+                subject_role: "quick_check",
                 rating: "unknown",
                 basis: "aircraft",
                 exceeds_red: false,
@@ -435,6 +437,7 @@ export function makeStubFlightDetail(options?: {
                 kind: "check",
                 check_code: "crosswind",
                 subject: icao,
+                subject_role: "quick_check",
                 rating,
                 basis: rating === "green" ? "aircraft" : "personal",
                 exceeds_red: false,
@@ -494,6 +497,7 @@ export function makeStubFlightDetail(options?: {
                 kind: "check",
                 check_code: "ceiling",
                 subject: icao,
+                subject_role: "quick_check",
                 rating,
                 basis: "personal",
                 exceeds_red: false,
@@ -517,6 +521,7 @@ export function makeStubFlightDetail(options?: {
                 kind: "check",
                 check_code: "daylight",
                 subject: icao,
+                subject_role: "quick_check",
                 rating: "green",
                 basis: "legal",
                 exceeds_red: false,
@@ -536,6 +541,7 @@ export function makeStubFlightDetail(options?: {
                 kind: "note",
                 note_id: "estimated_runway_heading",
                 subject: icao,
+                subject_role: "quick_check",
                 exceeds_red: false,
                 reason: "Runway heading estimated with ±7 deg band",
                 input_ids: [],
@@ -782,6 +788,11 @@ async function installDefaultApiStubs(page: Page) {
     if (route.request().method() === "DELETE") {
       flightStore.delete(id);
       return route.fulfill({ status: 204 });
+    }
+    if (route.request().method() === "PATCH") {
+      const updated = { ...existing, ...route.request().postDataJSON() };
+      flightStore.set(id, updated);
+      return route.fulfill({ json: updated });
     }
     return route.fulfill({ json: existing });
   });

@@ -610,12 +610,21 @@ export type Direction = {
     sub_type?: RatingSubType;
 };
 
+/**
+ * what the aerodrome of a finding is to the flight
+ */
+export type SubjectRole = 'quick_check' | 'departure' | 'destination' | 'alternate';
+
 export type Finding = {
     id: string;
     kind: FindingKind;
     check_code?: string | null;
     note_id?: string | null;
     subject: string;
+    /**
+     * `null` in snapshots created before the field was added
+     */
+    subject_role: SubjectRole | null;
     rating?: Rating;
     sub_type?: RatingSubType;
     basis?: FindingBasis;
@@ -757,7 +766,7 @@ export type BriefingStatus = {
      */
     refresh_failed: boolean;
     /**
-     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
      */
     briefing_sequence: number;
     briefing_job: BriefingJob | null;
@@ -796,12 +805,12 @@ export type BriefingRunAccepted = {
 };
 
 /**
- * Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also while a refresh runs. The list can change without a new briefing_sequence.
+ * Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
  */
 export type ChangedProfiles = Array<ChangedProfile>;
 
 /**
- * personal_minima: other minima than the snapshot used, also minima first saved after a briefing on the default values. aircraft: other data or another verification state of the aircraft type or registration; never set for a flight without a registration.
+ * `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration.
  */
 export type ChangedProfile = 'personal_minima' | 'aircraft';
 
@@ -846,7 +855,7 @@ export type FlightSummary = {
      */
     refresh_failed: boolean;
     /**
-     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name does not raise it
      */
     briefing_sequence: number;
 };
@@ -859,6 +868,7 @@ export type FlightDetail = {
     changed_profiles: ChangedProfiles;
     id: string;
     title?: string | null;
+    description?: string | null;
     route_id?: string | null;
     target_aerodrome?: string | null;
     etd_utc: string;
@@ -888,7 +898,7 @@ export type FlightDetail = {
      */
     refresh_failed: boolean;
     /**
-     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
      */
     briefing_sequence: number;
 };
@@ -914,7 +924,28 @@ export type CreateFlightRequest = {
     etd_before_min?: number | null;
     etd_after_min?: number | null;
     registration_id?: string | null;
+    /**
+     * one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. Control and text direction characters are refused, and a text without a visible character counts as empty
+     */
     title?: string | null;
+    /**
+     * at most 500 characters after trimming. Control characters other than line breaks and tabs are refused, and a text without a visible character counts as empty
+     */
+    description?: string | null;
+};
+
+/**
+ * a missing field stays as it is
+ */
+export type FlightPatch = {
+    /**
+     * one line of at most 80 characters after trimming; `null` or an empty text brings back the automatic name. Control and text direction characters are refused, and a text without a visible character counts as empty
+     */
+    title?: string | null;
+    /**
+     * at most 500 characters after trimming; `null` or an empty text removes it. Control characters other than line breaks and tabs are refused, and a text without a visible character counts as empty
+     */
+    description?: string | null;
 };
 
 export type MarkFlightRequest = {
@@ -2166,6 +2197,49 @@ export type GetFlightResponses = {
 };
 
 export type GetFlightResponse = GetFlightResponses[keyof GetFlightResponses];
+
+export type UpdateFlightData = {
+    body: FlightPatch;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/flights/{id}';
+};
+
+export type UpdateFlightErrors = {
+    /**
+     * the request failed
+     */
+    400: Error;
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type UpdateFlightError = UpdateFlightErrors[keyof UpdateFlightErrors];
+
+export type UpdateFlightResponses = {
+    /**
+     * changed flight
+     */
+    200: FlightDetail;
+};
+
+export type UpdateFlightResponse = UpdateFlightResponses[keyof UpdateFlightResponses];
 
 export type RefreshFlightData = {
     body?: never;

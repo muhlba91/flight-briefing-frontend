@@ -57,6 +57,7 @@ function greenFlight(overrides?: Partial<FlightDetail>): FlightDetail {
           kind: "check",
           check_code: "visibility",
           subject: "LZA1",
+          subject_role: "quick_check",
           rating: "green",
           basis: "legal",
           exceeds_red: false,

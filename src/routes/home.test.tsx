@@ -230,6 +230,7 @@ describe("HomePage", () => {
             kind: "check",
             check_code: "crosswind",
             subject: "LZA1",
+            subject_role: "quick_check",
             rating: "purple",
             sub_type: "judgement",
             exceeds_red: true,
