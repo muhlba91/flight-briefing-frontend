@@ -294,6 +294,12 @@ describe("theme saves", () => {
         state.respond(jsonResponse({ message: "unavailable" }, 500)),
     ],
     [
+      "a gateway gives up may not be saved",
+      "The server did not answer, so the theme may not be saved to your account. Reload the page to check.",
+      (state: ReturnType<typeof stubApi>) =>
+        state.respond(jsonResponse({ message: "unavailable" }, 503)),
+    ],
+    [
       "the network drops may not be saved",
       "The server did not answer, so the theme may not be saved to your account. Reload the page to check.",
       (state: ReturnType<typeof stubApi>) => state.reject(new TypeError("Failed to fetch")),

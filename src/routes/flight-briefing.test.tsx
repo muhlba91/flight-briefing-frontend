@@ -14,6 +14,7 @@ import { resetRequestTimeoutMs, setRequestTimeoutMs } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
 import { recordFlightOnlineFailure, resetBriefingTrustStore } from "@/lib/briefing-trust";
 import { createQueryClient } from "@/lib/query";
+import { flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
@@ -2130,6 +2131,119 @@ describe("FlightBriefingPage", () => {
       screen.getByText("Connection dropped while removing your briefing mark."),
     ).toBeInTheDocument();
     expect(errorSpy).toHaveBeenCalled();
+  });
+});
+
+describe("a briefing mark without an answer", () => {
+  const marked = () =>
+    makeFlightDetail({
+      briefed_snapshot_id: makeBaseSnapshot().id,
+      briefed_at: "2026-12-26T09:10:00Z",
+    });
+  const cases = [
+    {
+      action: "Briefed, going with this",
+      flight: makeFlightDetail,
+      mayHave:
+        "The server did not answer, so your briefing mark may have been saved. Check whether it was saved before you try again.",
+      notSent: "The app is offline, so your briefing mark was not saved.",
+    },
+    {
+      action: "Unmark",
+      flight: marked,
+      mayHave:
+        "The server did not answer, so your briefing mark may have been removed. Check whether it was removed before you try again.",
+      notSent: "The app is offline, so your briefing mark was not removed.",
+    },
+  ];
+  const answers: [string, () => Response][] = [
+    ["502", () => jsonResponse({ message: "no" }, 502)],
+    ["504", () => jsonResponse({ message: "no" }, 504)],
+    ["503 of a gateway", () => jsonResponse({ message: "no" }, 503)],
+    [
+      "dropped connection",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ];
+
+  function serve(flight: FlightDetail, answer: () => Response) {
+    const writes: string[] = [];
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === `/api/flights/${FLIGHT_ID}`) return jsonResponse(flight);
+        if (pathname === `/api/flights/${FLIGHT_ID}/mark`) {
+          writes.push(req.method);
+          return answer();
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    return writes;
+  }
+
+  test("keeps saying that a mark may be removed until the flight has none", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let detail = marked();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === `/api/flights/${FLIGHT_ID}`) return jsonResponse(detail);
+        return jsonResponse({ message: "no" }, 502);
+      }),
+    });
+    const { queryClient } = renderBriefingRoute();
+    const read = () =>
+      act(() => queryClient.refetchQueries({ queryKey: flightDetailQueryKey(FLIGHT_ID) }));
+    await userEvent.click(await screen.findByRole("button", { name: "Unmark" }));
+    const message = await screen.findByText(/so your briefing mark may have been removed/);
+
+    detail = {
+      ...detail,
+      briefing_sequence: 2,
+      latest_snapshot: { ...makeBaseSnapshot(), id: "00000000-0000-4000-8000-000000000899" },
+    };
+    await read();
+    await screen.findByRole("button", { name: "Briefed, going with this" });
+    expect(message).toBeInTheDocument();
+
+    detail = { ...detail, briefed_snapshot_id: null, briefed_at: null };
+    await read();
+    await waitFor(() => expect(message).not.toBeInTheDocument());
+  });
+
+  describe.each(cases)("after $action", ({ action, flight, mayHave, notSent }) => {
+    test.each(answers)("says that it may have changed after a %s", async (_name, answer) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      serve(flight(), answer);
+      renderBriefingRoute();
+
+      await userEvent.click(await screen.findByRole("button", { name: action }));
+
+      expect(await screen.findByText(mayHave)).toBeInTheDocument();
+    });
+
+    test("says that nothing changed when the request was never sent", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const writes = serve(flight(), () => jsonResponse(flight()));
+      renderBriefingRoute();
+      const button = await screen.findByRole("button", { name: action });
+
+      // offline before the browser has said so
+      Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+      await userEvent.click(button);
+
+      expect(await screen.findByText(notSent)).toBeInTheDocument();
+      expect(writes).toEqual([]);
+    });
   });
 });
 

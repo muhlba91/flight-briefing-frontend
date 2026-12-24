@@ -424,9 +424,15 @@ export function isApiErrorCode(error: unknown, code: ErrorCode): boolean {
   return error instanceof ApiRequestError && error.code === code;
 }
 
-// sent, but dropped, timed out or given up by a gateway: whether the server did what was asked is unknown
+// sent, but dropped, timed out or given up by a gateway: whether the server did what was asked is
+// unknown. A gateway's 503 has no code, a refusal of the backend has one
 export function isUnanswered(error: unknown): boolean {
-  return !isNotSentError(error) && [null, 0, 502, 504].includes(getApiErrorStatus(error));
+  if (isNotSentError(error)) {
+    return false;
+  }
+  return error instanceof ApiRequestError && error.status === 503
+    ? error.code === null
+    : [null, 0, 502, 504].includes(getApiErrorStatus(error));
 }
 
 export function saveFailureMessage(error: unknown, fallback: string): string {

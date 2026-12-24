@@ -32,10 +32,16 @@ test.each([
   [0, true],
   [502, true],
   [504, true],
+  [503, true],
   [409, false],
   [500, false],
 ])("takes the result after status %s as unknown: %s", (status, expected) => {
   expect(isUnanswered(new ApiRequestError("no", status))).toBe(expected);
+});
+
+test("takes a 503 with a code as a refusal", () => {
+  const refused = new ApiRequestError("full", 503, { code: "briefing_queue_full" });
+  expect(isUnanswered(refused)).toBe(false);
 });
 
 describe("api-client interceptors", () => {

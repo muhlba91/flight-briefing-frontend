@@ -13,6 +13,7 @@ import { createQueryClient } from "@/lib/query";
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { makeRun } from "@/test/runs";
 
 const TEST_ME: MeResponse = {
   user_id: "00000000-0000-4000-8000-000000000001",
@@ -88,6 +89,65 @@ afterEach(() => {
 });
 
 describe("HomePage", () => {
+  // the list itself is read fine, so only the session says that nothing can be refreshed
+  test("shows a row as stale, without a due refresh, once the session has expired", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const now = "2026-12-26T09:00:00Z";
+    const expired: FlightList["items"][number] = {
+      id: "00000000-0000-4000-8000-000000000701",
+      title: "Expired GREEN",
+      target_aerodrome: "LZA1",
+      etd_utc: "2026-12-26T12:00:00Z",
+      keep: false,
+      briefing_job: null,
+      refreshing: false,
+      refresh_failed: false,
+      changed_profiles: [],
+      briefing_sequence: 1,
+      created_at: now,
+      updated_at: now,
+      latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+      latest_snapshot_created_at: now,
+      auto_direction: { rating: "green" },
+      oldest_input_at: now,
+      earliest_green_stale_at: now,
+      has_exceeds_red: false,
+    };
+    const running: FlightList["items"][number] = {
+      ...expired,
+      id: "00000000-0000-4000-8000-000000000702",
+      title: "Running check",
+      briefing_job: makeRun("running"),
+      earliest_green_stale_at: null,
+    };
+    let answerStatus: () => void = () => {};
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") return jsonResponse({ items: [expired, running] });
+        await new Promise<void>((resolve) => {
+          answerStatus = resolve;
+        });
+        return jsonResponse({ message: "unauthorized" }, 401);
+      }),
+    });
+
+    renderHome();
+    const row = await screen.findByRole("link", { name: /Expired GREEN/ });
+    expect(row).toHaveTextContent("Refresh due");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500);
+      answerStatus();
+    });
+
+    await waitFor(() => expect(row).not.toHaveTextContent("Refresh due"));
+    expect(row).toHaveTextContent("PURPLE · stale");
+  });
+
   test("renders recent flights grouped by date with inset rails, compact split chip, and plain ETD HHMMZ when unbriefed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));

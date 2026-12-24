@@ -543,9 +543,12 @@ describe("SettingsPage requests and reads", () => {
     await waitFor(() => expect(title).not.toBeInTheDocument());
   });
 
-  test("says that a save which the network drops may have been made", async () => {
+  test.each([
+    ["the network drops", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a gateway gives up", async () => jsonResponse({ message: "no" }, 503)],
+  ])("says that a save which %s may have been made", async (_name, answer) => {
     const user = userEvent.setup();
-    stubApi(() => Promise.reject(new TypeError("Failed to fetch")));
+    stubApi(answer);
     renderSettings();
 
     await save(user);

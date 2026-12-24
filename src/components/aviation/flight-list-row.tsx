@@ -24,6 +24,7 @@ export interface FlightListRowProps {
   timeDisplay: TimeDisplay;
   cachedDetail?: FlightDetail;
   forceStale?: boolean;
+  isSessionExpired?: boolean;
   onDelete?: (flight: FlightSummary) => void;
   deleteDisabled?: boolean;
 }
@@ -77,6 +78,7 @@ export function FlightListRow({
   timeDisplay,
   cachedDetail,
   forceStale = false,
+  isSessionExpired = false,
   onDelete,
   deleteDisabled = false,
 }: FlightListRowProps) {
@@ -88,6 +90,7 @@ export function FlightListRow({
     isOverdue: run.overdue,
     cachedDetail,
     forceStale,
+    isSessionExpired,
     flightFailure,
     listFailure,
   });

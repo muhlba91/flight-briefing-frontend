@@ -7,7 +7,9 @@ import {
   extractValidationMessages,
   isApiErrorCode,
   isApiErrorStatus,
+  isNotSentError,
   isTimeoutError,
+  isUnanswered,
   unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
@@ -25,7 +27,7 @@ import {
 } from "@/lib/query-keys";
 
 export type QuickCheckSubmitStatus =
-  "idle" | "pending" | "succeeded" | "failed" | "timed_out" | "offline_aborted";
+  "idle" | "pending" | "succeeded" | "failed" | "timed_out" | "unanswered" | "offline_aborted";
 
 export type QuickCheckSubmitErrorKind = "validation" | "timeout" | "offline" | "error";
 
@@ -188,6 +190,7 @@ export function clearQuickCheckSubmitError(): void {
   if (
     currentState.status === "failed" ||
     currentState.status === "timed_out" ||
+    currentState.status === "unanswered" ||
     currentState.status === "offline_aborted"
   ) {
     clearPendingReconnectListener();
@@ -298,6 +301,20 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
         return;
       }
 
+      if (isNotSentError(error)) {
+        setState({
+          status: "failed",
+          icao: normalizedIcao,
+          etdUtc: input.etdUtc,
+          createdFlightId: null,
+          createdFlightTitle: null,
+          errorKind: "offline",
+          errorMessage: "The app is offline, so no flight was created. Try again once back online.",
+          reconnectedAfterOfflineAbort: false,
+        });
+        return;
+      }
+
       if (isOfflineNetworkFailure(error)) {
         setState({
           status: "offline_aborted",
@@ -311,6 +328,23 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
           reconnectedAfterOfflineAbort: false,
         });
         scheduleOfflineAbortReconnectRefetch(input.queryClient, requestId);
+        return;
+      }
+
+      if (isUnanswered(error)) {
+        setState({
+          status: "unanswered",
+          icao: normalizedIcao,
+          etdUtc: input.etdUtc,
+          createdFlightId: null,
+          createdFlightTitle: null,
+          errorKind: "error",
+          errorMessage:
+            "The server did not answer, so the quick check may have been created. Check Recent quick checks below before retrying.",
+          reconnectedAfterOfflineAbort: false,
+        });
+        void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+        void input.queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
         return;
       }
 
