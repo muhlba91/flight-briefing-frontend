@@ -9,7 +9,11 @@ export { CeilingSkyLines, type CeilingSkyLinesProps } from "./ceiling-sky-lines"
 export { RatingCountChips, type RatingCountChipsProps } from "./count-chips";
 export { CrosswindScale, type CrosswindScaleProps } from "./crosswind-scale";
 export { DaylightRow, type DaylightRowProps } from "./daylight-row";
-export { DeleteFlightDialog, type DeleteFlightDialogProps } from "./delete-flight-dialog";
+export {
+  DeleteFlightDialog,
+  type DeleteFlightDialogProps,
+  deleteFailureMessage,
+} from "./delete-flight-dialog";
 export {
   FindingDetailDrawer,
   type FindingDetailDrawerProps,
@@ -37,6 +41,7 @@ export {
   type EffectiveRating,
   getEffectiveAutoDirection,
   getEffectiveFindingRating,
+  isGreenEndedBeforeDeparture,
   isSnapshotClockBehind,
   sortFindingsForDisplay,
   useDeviceClock,

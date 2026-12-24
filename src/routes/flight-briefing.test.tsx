@@ -12,7 +12,8 @@ import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-ba
 import { Toaster, toast } from "@/components/ui/toast";
 import { resetRequestTimeoutMs, setRequestTimeoutMs } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
-import { resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { recordFlightOnlineFailure, resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { createQueryClient } from "@/lib/query";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
@@ -182,10 +183,12 @@ function mockMatchMedia(matches: boolean) {
   });
 }
 
-function renderBriefingRoute(path = `/flights/${FLIGHT_ID}`) {
-  const queryClient = new QueryClient({
+function renderBriefingRoute(
+  path = `/flights/${FLIGHT_ID}`,
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } },
-  });
+  }),
+) {
   const testRouter = createRouter({
     routeTree: router.routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
@@ -2123,4 +2126,110 @@ describe("FlightBriefingPage", () => {
     ).toBeInTheDocument();
     expect(errorSpy).toHaveBeenCalled();
   });
+});
+
+describe("a GREEN which ends 2 h before departure", () => {
+  const TITLE = "Was GREEN at 0700Z (0800 LT), based on the forecast.";
+  const DETAIL = "Departure is within 2 h: refresh for current observations.";
+
+  async function renderAt(
+    now: string,
+    { createdAt = "2026-12-26T07:00:00Z", serverAheadMs = 0 } = {},
+  ) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(now));
+    mockMatchMedia(true);
+    const [visibility] = makeBaseSnapshot().findings;
+    const detail = makeFlightDetail({
+      latest_snapshot: makeBaseSnapshot({
+        created_at: createdAt,
+        oldest_input_at: createdAt,
+        inputs: [],
+        findings: [{ ...visibility, stale_at: "2026-12-26T08:00:00Z" }],
+      }),
+    });
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        const response = jsonResponse(url.pathname === "/api/me" ? makeMe("local") : detail);
+        response.headers.set("Date", new Date(Date.now() + serverAheadMs).toUTCString());
+        return response;
+      }),
+    });
+    const view = renderBriefingRoute();
+    await screen.findByRole("heading", { name: "Quick check: LZA1" });
+    return view;
+  }
+
+  const card = (container: HTMLElement) =>
+    container.querySelector('[data-slot="before-you-go-card"]');
+
+  test("says why directly below the header, also offline", async () => {
+    const { container } = await renderAt("2026-12-26T08:05:00Z");
+    const notice = screen.getByText(TITLE).closest('[data-slot="run-notice"]');
+    expect(notice).toHaveTextContent(DETAIL);
+    expect(notice?.previousElementSibling?.tagName).toBe("HEADER");
+    expect(screen.getAllByText(DETAIL)).toHaveLength(1);
+    expect(card(container)).toHaveTextContent("passed its freshness window");
+    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+
+    act(() => setOnline(false));
+    expect(screen.getByText(TITLE)).toBeInTheDocument();
+  });
+
+  test("appears with the clock without moving the focus", async () => {
+    await renderAt("2026-12-26T07:59:00Z");
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+    expect(screen.queryByText(TITLE)).toBeNull();
+
+    await act(() => vi.advanceTimersByTimeAsync(90_000));
+
+    expect(screen.getByText(TITLE)).toBeInTheDocument();
+    expect(document.activeElement).toBe(refresh);
+  });
+
+  test("goes by the clock of the server", async () => {
+    await renderAt("2026-12-26T07:59:00Z", { serverAheadMs: 90_000 });
+    expect(screen.getByText(TITLE)).toBeInTheDocument();
+  });
+
+  test("names the date of a briefing which is not from today", async () => {
+    await renderAt("2026-12-26T08:05:00Z", { createdAt: "2026-12-25T23:00:00Z" });
+    expect(
+      screen.getByText("Was GREEN at 25 Dec 2300Z (0000 LT), based on the forecast."),
+    ).toBeInTheDocument();
+  });
+
+  test("says nothing of it after a failed read", async () => {
+    const { container } = await renderAt("2026-12-26T08:05:00Z");
+    act(() => recordFlightOnlineFailure(FLIGHT_ID, "error", "failed"));
+    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(card(container)).toHaveTextContent("passed its freshness window");
+  });
+
+  test("gives way to the passed departure time", async () => {
+    const { container } = await renderAt("2026-12-26T10:00:00Z");
+    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(card(container)).toHaveTextContent("Planned departure time has passed");
+  });
+});
+
+test("says that an offline delete removed nothing", async () => {
+  const user = userEvent.setup();
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL((input as Request).url);
+    return url.pathname === "/api/me" ? jsonResponse(makeMe()) : jsonResponse(makeFlightDetail());
+  });
+  client.setConfig({ baseUrl: window.location.origin, fetch });
+  // the app's client, which does not hold a mutation back while offline
+  renderBriefingRoute(undefined, createQueryClient());
+
+  await user.click(await screen.findByRole("button", { name: "Delete Quick check: LZA1" }));
+  const confirm = await screen.findByRole("button", { name: "Delete flight" });
+  act(() => setOnline(false));
+  await user.click(confirm);
+
+  expect(await screen.findByText("The app is offline, so nothing was saved.")).toBeInTheDocument();
 });

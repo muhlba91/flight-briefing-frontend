@@ -88,7 +88,7 @@ afterEach(() => {
 });
 
 describe("HomePage", () => {
-  test("renders recent flights grouped by date with inset rails, compact split chip, and plain Briefing HHMMZ when unbriefed", async () => {
+  test("renders recent flights grouped by date with inset rails, compact split chip, and plain ETD HHMMZ when unbriefed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
 
@@ -213,7 +213,7 @@ describe("HomePage", () => {
     expect(container.textContent).not.toContain("\u2502");
 
     const unbriefedRow = screen.getByRole("link", { name: /Quick check: LZA2/ });
-    expect(unbriefedRow).toHaveTextContent("Briefing 0830Z");
+    expect(unbriefedRow).toHaveTextContent("ETD 0830Z");
     expect(unbriefedRow.querySelector('[data-slot="rating-chip"]')).toBeNull();
     expect(unbriefedRow.querySelector('[data-slot="direction-chip"]')).toBeNull();
     expect(unbriefedRow.querySelector(".rating-rail")).toBeNull();

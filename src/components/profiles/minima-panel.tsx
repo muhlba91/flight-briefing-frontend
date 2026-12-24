@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, RefreshCw, Save } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
   getPersonalMinima,
@@ -9,6 +9,7 @@ import {
   type PersonalMinimaUpdate,
   putPersonalMinima,
 } from "@/api";
+import { ReadFailedNotice } from "@/components/aviation/run-state";
 import { formatRevisionTime } from "@/components/profiles/aircraft-status";
 import {
   MessageList,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/api-client";
 import { parseFiniteNumber, parseStrictInteger } from "@/lib/numbers";
 import { PERSONAL_MINIMA_QUERY_KEY } from "@/lib/query-keys";
+import { useSessionMutation } from "@/lib/use-session-mutation";
 
 interface MinimaDraftStrings {
   ceiling_aal_green_min_ft: string;
@@ -233,7 +235,7 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
   const queryClient = useQueryClient();
   const minimaQuery = useQuery<PersonalMinimaResponse>({
     queryKey: PERSONAL_MINIMA_QUERY_KEY,
-    queryFn: async () => unwrapApiResult(await getPersonalMinima()),
+    queryFn: async ({ signal }) => unwrapApiResult(await getPersonalMinima({ signal })),
   });
 
   const [editedState, setEditedState] = useState<{
@@ -241,13 +243,17 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
     baseRevNo: number;
     baseRecord: Record<string, unknown>;
   } | null>(null);
+  const latestEdits = useRef(editedState);
+  useEffect(() => {
+    latestEdits.current = editedState;
+  }, [editedState]);
   const [formError, setFormError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [dismissedWarningsFor, setDismissedWarningsFor] = useState<PersonalMinimaResponse | null>(
     null,
   );
 
-  const saveMutation = useMutation<PersonalMinimaResponse, Error, PersonalMinimaUpdate>({
+  const saveMutation = useSessionMutation<PersonalMinimaResponse, PersonalMinimaUpdate>({
     mutationFn: async (body) => unwrapApiResult(await putPersonalMinima({ body })),
     onSuccess: (updated) => {
       queryClient.setQueryData(PERSONAL_MINIMA_QUERY_KEY, updated);
@@ -334,12 +340,17 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
     });
   };
 
+  // only a revision which was read replaces the edits. Input typed meanwhile keeps them, and with them the conflict
   const handleReloadLatest = () => {
-    saveMutation.reset();
-    setEditedState(null);
-    setFormError(null);
-    setDismissedWarningsFor(null);
-    void minimaQuery.refetch();
+    const edits = editedState;
+    void minimaQuery.refetch().then(({ isError }) => {
+      if (!isError && latestEdits.current === edits) {
+        saveMutation.reset();
+        setEditedState(null);
+        setFormError(null);
+        setDismissedWarningsFor(null);
+      }
+    });
   };
 
   const fieldErrorMessage = (key: keyof MinimaDraftStrings): string | undefined =>
@@ -347,6 +358,10 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+      {minimaQuery.isError ? (
+        <ReadFailedNotice subject="personal minima" onRetry={() => void minimaQuery.refetch()} />
+      ) : null}
+
       <section
         aria-label="Personal minima thresholds"
         className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
@@ -618,7 +633,7 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
         </div>
       ) : null}
 
-      {formError ? (
+      {formError || isConflict ? (
         <div
           role="alert"
           className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"

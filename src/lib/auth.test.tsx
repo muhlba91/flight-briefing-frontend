@@ -499,15 +499,15 @@ describe("AuthProvider", () => {
     expect(getCsrfToken()).toBeNull();
 
     const staleResponse = jsonResponse({ ...TEST_ME, csrf_token: "stale-csrf-token" });
-    const readText = staleResponse.text.bind(staleResponse);
+    const readBody = staleResponse.arrayBuffer.bind(staleResponse);
     let resolveBodyRead = () => {};
     const bodyRead = new Promise<void>((resolve) => {
       resolveBodyRead = resolve;
     });
-    staleResponse.text = async () => {
-      const text = await readText();
+    staleResponse.arrayBuffer = async () => {
+      const body = await readBody();
       resolveBodyRead();
-      return text;
+      return body;
     };
 
     resolveInflightMe(staleResponse);

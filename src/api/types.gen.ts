@@ -36,6 +36,11 @@ export type AircraftTypeDeleteConflict = {
 
 export type DefaultSeedStatus = 'ok' | 'not_yet_effective' | 'expired' | 'missing';
 
+/**
+ * default ETD of a new flight; null or absent means `next_hour`, the next full hour
+ */
+export type EtdDefaultRule = 'next_hour' | 'plus_30m' | 'plus_1h' | 'plus_2h';
+
 export type TimeDisplay = 'utc' | 'local';
 
 export type Theme = 'system' | 'light' | 'dark';
@@ -66,7 +71,7 @@ export type Settings = {
     units: Units;
     time_display: TimeDisplay;
     theme: Theme;
-    etd_default_rule?: string | null;
+    etd_default_rule?: EtdDefaultRule | null;
     preferred_registration_id?: string | null;
     etd_before_min_default?: number | null;
     etd_after_min_default?: number | null;
@@ -77,7 +82,7 @@ export type SettingsPatch = {
     units?: Units;
     time_display?: TimeDisplay;
     theme?: Theme;
-    etd_default_rule?: string | null;
+    etd_default_rule?: EtdDefaultRule | null;
     preferred_registration_id?: string | null;
     clear_preferred_registration?: boolean;
     etd_before_min_default?: number | null;
@@ -616,6 +621,9 @@ export type Finding = {
         ceiling_state?: CeilingState;
         [key: string]: unknown;
     } | null;
+    /**
+     * When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the latest.
+     */
     stale_at?: string | null;
     input_ids: Array<string>;
 };
@@ -802,6 +810,9 @@ export type FlightSummary = {
     overall?: Direction;
     auto_direction?: Direction;
     oldest_input_at?: string | null;
+    /**
+     * earliest `stale_at` of the `green` check findings in the latest snapshot
+     */
     earliest_green_stale_at?: string | null;
     has_exceeds_red: boolean;
     /**

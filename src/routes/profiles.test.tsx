@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -19,9 +19,15 @@ import type {
 } from "@/api";
 import { client } from "@/api/client.gen";
 import { MAX_IMPORT_BYTES } from "@/components/profiles/import-dialog";
-import { Toaster } from "@/components/ui/toast";
+import { Toaster, toast } from "@/components/ui/toast";
 import { setCsrfToken } from "@/lib/api-client";
-import { AuthProvider } from "@/lib/auth";
+import { AuthProvider, resetSessionStores } from "@/lib/auth";
+import {
+  AIRCRAFT_TYPES_QUERY_KEY,
+  PERSONAL_MINIMA_QUERY_KEY,
+  PILOT_PROFILE_QUERY_KEY,
+  REGISTRATIONS_QUERY_KEY,
+} from "@/lib/query-keys";
 import { ProfilesPage } from "@/routes/profiles";
 
 const ME_FIXTURE: MeResponse = {
@@ -201,15 +207,15 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function renderProfiles() {
-  const queryClient = new QueryClient({
+function renderProfiles(
+  queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
       mutations: { retry: false },
     },
-  });
-
-  return render(
+  }),
+) {
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <Toaster>
@@ -218,6 +224,7 @@ function renderProfiles() {
       </AuthProvider>
     </QueryClientProvider>,
   );
+  return { ...view, queryClient };
 }
 
 describe("ProfilesPage", () => {
@@ -997,5 +1004,327 @@ describe("ProfilesPage", () => {
     const reopened = await screen.findByRole("dialog", { name: "Import Profile YAML / JSON" });
     expect(within(reopened).getByLabelText("Document text")).toHaveValue("");
     expect(within(reopened).queryByText("Import rejected")).not.toBeInTheDocument();
+  });
+});
+
+type User = ReturnType<typeof userEvent.setup>;
+
+const READS: Record<string, () => unknown> = {
+  "/api/me": () => ME_FIXTURE,
+  "/api/aircraft/types": () => makeTypesFixture("confirmed"),
+  "/api/aircraft/registrations": () => makeRegistrationsFixture("unverified"),
+  "/api/profiles/pilot": () => PILOT_FIXTURE,
+  "/api/profiles/minima": () => MINIMA_FIXTURE,
+};
+
+async function openTab(user: User, name: string) {
+  await user.click(await screen.findByRole("tab", { name }));
+}
+
+async function typeInto(user: User, label: string, value: string) {
+  const field = await screen.findByLabelText(label);
+  await user.clear(field);
+  await user.type(field, value);
+}
+
+const clickButton = async (user: User, name: string | RegExp) =>
+  user.click(await screen.findByRole("button", { name }));
+
+const WRITES: Array<{ kind: string; send: (user: User) => Promise<void>; answer: () => unknown }> =
+  [
+    {
+      kind: "preferred aircraft",
+      send: (user) => clickButton(user, "Set OE-TST1 as preferred aircraft"),
+      answer: () => ME_FIXTURE.settings,
+    },
+    {
+      kind: "pilot profile",
+      send: async (user) => {
+        await openTab(user, "Pilot Profile");
+        await typeInto(user, "Home base (ICAO)", "LZZ9");
+        await clickButton(user, "Save pilot profile");
+      },
+      answer: () => ({ ...PILOT_FIXTURE, rev_no: 2 }),
+    },
+    {
+      kind: "personal minima",
+      send: async (user) => {
+        await openTab(user, "Personal Minima");
+        await typeInto(user, "Crosswind max (kt)", "9");
+        await clickButton(user, "Save minima revision");
+      },
+      answer: () => MINIMA_FIXTURE,
+    },
+    {
+      kind: "type create",
+      send: async (user) => {
+        await clickButton(user, "Add aircraft type");
+        for (const [label, value] of [
+          ["Type code", "TST-200"],
+          ["Display name", "Test 200"],
+          ["Max crosswind (kt)", "14"],
+          ["MTOW (kg)", "1050"],
+          ["Total fuel (l)", "140"],
+          ["Usable fuel (l)", "135"],
+          ["Unusable fuel (l)", "5"],
+          ["Cruise TAS (kt)", "105"],
+          ["Cruise fuel flow (l/h)", "28"],
+        ]) {
+          await typeInto(user, label, value);
+        }
+        await clickButton(user, "Save aircraft type");
+      },
+      answer: () => makeTypesFixture("unverified").items[0],
+    },
+    {
+      kind: "registration edit",
+      send: async (user) => {
+        await clickButton(user, "Edit OE-TST1");
+        await clickButton(user, "Save registration");
+      },
+      answer: () => makeRegistrationsFixture("unverified").items[0],
+    },
+    {
+      kind: "confirm",
+      send: async (user) => {
+        await user.click((await screen.findAllByRole("button", { name: "Review" }))[0]);
+        await clickButton(user, "Confirm against POH");
+      },
+      answer: () => makeRegistrationsFixture("confirmed").items[0],
+    },
+    {
+      kind: "delete",
+      send: async (user) => {
+        await clickButton(user, "Delete OE-TST1");
+        const dialog = await screen.findByRole("dialog", { name: "Delete OE-TST1" });
+        await user.click(within(dialog).getByRole("button", { name: "Delete OE-TST1" }));
+      },
+      answer: () => null,
+    },
+    {
+      kind: "import",
+      send: async (user) => {
+        await clickButton(user, "Import YAML / JSON");
+        fireEvent.change(await screen.findByLabelText("Document text"), {
+          target: { value: "kind: aircraft_type\n" },
+        });
+        await clickButton(user, "Validate and import");
+      },
+      answer: () => ({
+        import_id: "imp-1",
+        kind: "aircraft_type",
+        result: "ok",
+        file_sha256: "abc",
+        messages: [],
+        diff_from_previous: [],
+      }),
+    },
+  ];
+
+describe("ProfilesPage requests and reads", () => {
+  beforeEach(() => {
+    setCsrfToken(null);
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+    toast.close();
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  function stubApi(options: { onWrite?: () => Promise<Response> } = {}) {
+    const state = {
+      reads: 0,
+      writes: 0,
+      failing: new Set<string>(),
+      held: undefined as Promise<void> | undefined,
+    };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (req.method !== "GET") {
+          state.writes += 1;
+          return options.onWrite?.() ?? jsonResponse({ message: "not found" }, 404);
+        }
+        state.reads += 1;
+        await state.held;
+        if (state.failing.has(pathname)) {
+          return jsonResponse({ message: "backend unavailable" }, 503);
+        }
+        return jsonResponse(READS[pathname]?.());
+      }),
+    });
+    return state;
+  }
+
+  describe.each(WRITES)("$kind after the session ended", ({ send, answer }) => {
+    test.each(["succeeds", "fails"])("shows and stores nothing when it %s", async (outcome) => {
+      const user = userEvent.setup();
+      let respond: (response: Response) => void = () => {};
+      const state = stubApi({
+        onWrite: () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve;
+          }),
+      });
+      const { queryClient } = renderProfiles();
+      await send(user);
+      await waitFor(() => expect(state.writes).toBe(1));
+      const cached = () =>
+        [
+          AIRCRAFT_TYPES_QUERY_KEY,
+          REGISTRATIONS_QUERY_KEY,
+          PILOT_PROFILE_QUERY_KEY,
+          PERSONAL_MINIMA_QUERY_KEY,
+        ].map((key) => queryClient.getQueryData(key));
+      const before = cached();
+      const reads = state.reads;
+
+      act(() => resetSessionStores());
+      const body = answer();
+      respond(
+        outcome === "fails"
+          ? jsonResponse({ message: "refused by the server" }, 422)
+          : body === null
+            ? new Response(null, { status: 204 })
+            : jsonResponse(body),
+      );
+      await waitFor(() =>
+        expect(
+          queryClient
+            .getMutationCache()
+            .getAll()
+            .map((mutation) => mutation.state.status),
+        ).toEqual(["error"]),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+
+      expect(document.querySelector('[data-slot="toast"]')).toBeNull();
+      expect(screen.queryByText(/refused by the server|session of the request/)).toBeNull();
+      expect(state.reads).toBe(reads);
+      cached().forEach((data, index) => {
+        expect(data).toBe(before[index]);
+      });
+    });
+  });
+
+  test.each([
+    {
+      tab: "Aircraft",
+      path: "/api/aircraft/types",
+      subject: "aircraft data",
+      key: AIRCRAFT_TYPES_QUERY_KEY,
+    },
+    {
+      tab: "Personal Minima",
+      path: "/api/profiles/minima",
+      subject: "personal minima",
+      key: PERSONAL_MINIMA_QUERY_KEY,
+      field: "Crosswind max (kt)",
+    },
+    {
+      tab: "Pilot Profile",
+      path: "/api/profiles/pilot",
+      subject: "pilot profile",
+      key: PILOT_PROFILE_QUERY_KEY,
+      field: "Home base (ICAO)",
+    },
+  ])("keeps $tab data and edits when a read fails", async ({ tab, path, subject, key, field }) => {
+    const user = userEvent.setup();
+    const state = stubApi();
+    const { queryClient } = renderProfiles();
+    await openTab(user, tab);
+    if (field) {
+      await typeInto(user, field, "7");
+    } else {
+      await screen.findByRole("button", { name: "Edit OE-TST1" });
+    }
+
+    state.failing.add(path);
+    await act(() => queryClient.invalidateQueries({ queryKey: key }));
+
+    const title = await screen.findByText(`Could not update the ${subject}.`);
+    if (field) {
+      expect(String((screen.getByLabelText(field) as HTMLInputElement).value)).toBe("7");
+    } else {
+      expect(screen.getByRole("button", { name: "Edit OE-TST1" })).toBeInTheDocument();
+    }
+
+    state.failing.clear();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(title).not.toBeInTheDocument());
+  });
+
+  test.each([
+    {
+      tab: "Personal Minima",
+      path: "/api/profiles/minima",
+      field: "Crosswind max (kt)",
+      save: "Save minima revision",
+    },
+    {
+      tab: "Pilot Profile",
+      path: "/api/profiles/pilot",
+      field: "Home base (ICAO)",
+      save: "Save pilot profile",
+    },
+  ])("keeps $tab edits when reloading the latest revision fails", async (entry) => {
+    const user = userEvent.setup();
+    const state = stubApi({
+      onWrite: async () => jsonResponse({ message: "conflict" }, 409),
+    });
+    renderProfiles();
+    await openTab(user, entry.tab);
+    await typeInto(user, entry.field, "7");
+    await clickButton(user, entry.save);
+
+    state.failing.add(entry.path);
+    await clickButton(user, "Reload latest");
+
+    expect(await screen.findByText(/^Could not update the/)).toBeInTheDocument();
+    expect(String((screen.getByLabelText(entry.field) as HTMLInputElement).value)).toBe("7");
+
+    state.failing.clear();
+    await clickButton(user, "Reload latest");
+    await waitFor(() => {
+      expect(String((screen.getByLabelText(entry.field) as HTMLInputElement).value)).not.toBe("7");
+    });
+  });
+
+  test.each([
+    { tab: "Personal Minima", field: "Crosswind max (kt)", save: "Save minima revision" },
+    { tab: "Pilot Profile", field: "Home base (ICAO)", save: "Save pilot profile" },
+  ])("keeps $tab input typed while the latest revision is read", async (entry) => {
+    const user = userEvent.setup();
+    const state = stubApi({
+      onWrite: async () => jsonResponse({ message: "conflict" }, 409),
+    });
+    const { queryClient } = renderProfiles();
+    await openTab(user, entry.tab);
+    await typeInto(user, entry.field, "7");
+    await clickButton(user, entry.save);
+
+    let answer = () => {};
+    state.held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await clickButton(user, "Reload latest");
+    await typeInto(user, entry.field, "9");
+    await act(async () => answer());
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+
+    expect(String((screen.getByLabelText(entry.field) as HTMLInputElement).value)).toBe("9");
+    expect(screen.getByText(/updated elsewhere/i)).toBeInTheDocument();
+
+    await clickButton(user, "Reload latest");
+    await waitFor(() => {
+      expect(String((screen.getByLabelText(entry.field) as HTMLInputElement).value)).not.toBe("9");
+    });
+    expect(screen.queryByText(/updated elsewhere/i)).toBeNull();
   });
 });

@@ -548,6 +548,20 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
+  test("BeforeYouGoCard says from ETD on that it has passed, also for stale data", () => {
+    render(
+      <BeforeYouGoCard
+        etdUtc="2026-12-26T09:00:00Z"
+        deviceNow={new Date("2026-12-26T09:00:00Z")}
+        isStale
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Planned departure time has passed. Refresh weather before flying.",
+    );
+  });
+
   test("BeforeYouGoCard separates offline and session-expired messages", () => {
     const { rerender } = render(
       <BeforeYouGoCard

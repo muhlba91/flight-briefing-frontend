@@ -4,6 +4,7 @@ import { describe, expect, test, vi } from "vitest";
 import {
   getEffectiveAutoDirection,
   getEffectiveFindingRating,
+  isGreenEndedBeforeDeparture,
   isSnapshotClockBehind,
   sortFindingsForDisplay,
   useDeviceClock,
@@ -316,5 +317,48 @@ describe("isSnapshotClockBehind", () => {
 
     expect(isSnapshotClockBehind(snapshot, new Date("2026-12-26T09:11:00Z"))).toBe(false);
     expect(isSnapshotClockBehind(snapshot, new Date("2026-12-26T09:09:00Z"))).toBe(true);
+  });
+});
+
+describe("isGreenEndedBeforeDeparture", () => {
+  const ETD = "2026-12-26T12:00:00Z";
+  const DUE = "2026-12-26T10:00:00Z";
+  const ends = (
+    staleAt: Array<string | null>,
+    overrides?: Partial<BriefingSnapshotDetail>,
+    now = DUE,
+  ) =>
+    isGreenEndedBeforeDeparture(
+      {
+        created_at: "2026-12-26T09:00:00Z",
+        auto_direction: { rating: "green" },
+        findings: staleAt.map((stale_at) => makeFinding({ stale_at })),
+        ...overrides,
+      } as BriefingSnapshotDetail,
+      ETD,
+      new Date(now),
+    );
+
+  test("ends at the departure time", () => {
+    expect(ends([DUE], {}, "2026-12-26T11:59:59Z")).toBe(true);
+    expect(ends([DUE], {}, ETD)).toBe(false);
+  });
+
+  test("holds from 2 h before departure for a briefing made earlier", () => {
+    expect(ends([DUE, "2026-12-26T11:00:00Z", null])).toBe(true);
+    expect(ends([DUE], {}, "2026-12-26T09:59:59Z")).toBe(false);
+  });
+
+  test("holds for a run which crossed the 2 h point", () => {
+    // the end is set from the start of the evaluation, `created_at` comes later
+    expect(ends([DUE], { created_at: "2026-12-26T10:00:20Z" }, "2026-12-26T10:01:00Z")).toBe(true);
+  });
+
+  test("does not hold for any other cause", () => {
+    expect(ends([DUE], { auto_direction: { rating: "amber" } })).toBe(false);
+    expect(ends([DUE, "2026-12-26T09:30:00Z"])).toBe(false);
+    expect(ends([DUE, "unreadable"])).toBe(false);
+    expect(ends(["2026-12-26T10:30:00Z"], {}, "2026-12-26T11:00:00Z")).toBe(false);
+    expect(ends([])).toBe(false);
   });
 });

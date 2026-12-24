@@ -5,6 +5,7 @@ import { client } from "@/api/client.gen";
 import {
   ApiRequestError,
   DEFAULT_REQUEST_TIMEOUT_MS,
+  endSession,
   isImportResponse,
   isOfflineAbortError,
   isTimeoutError,
@@ -13,6 +14,7 @@ import {
   setCsrfToken,
   setRequestTimeoutMs,
   subscribeUnauthorized,
+  toServerTimeMs,
   unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
@@ -21,6 +23,9 @@ import {
   resetQuickCheckSubmit,
   startQuickCheckSubmit,
 } from "@/lib/quick-check-submit";
+
+const isCallerAbort = (listener: unknown) =>
+  typeof listener === "function" && listener.name === "onCallerAbort";
 
 describe("api-client interceptors", () => {
   beforeEach(() => {
@@ -103,6 +108,49 @@ describe("api-client interceptors", () => {
       expect(listener).toHaveBeenCalledTimes(1);
     } finally {
       unsubscribe();
+    }
+  });
+
+  test("ignores a late 401 of an earlier session", async () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeUnauthorized(listener);
+    let answer: (response: Response) => void = () => {};
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
+    client.setConfig({ baseUrl: window.location.origin, fetch });
+    try {
+      const late = client.get({ url: "/api/settings" });
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      endSession();
+      answer(new Response(null, { status: 401 }));
+      await late;
+      expect(listener).not.toHaveBeenCalled();
+
+      const present = client.get({ url: "/api/settings" });
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      answer(new Response(null, { status: 401 }));
+      await present;
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  test("leaves no abort listener behind for a save which is not sent offline", async () => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    const added = vi.spyOn(AbortSignal.prototype, "addEventListener");
+    const removed = vi.spyOn(AbortSignal.prototype, "removeEventListener");
+    const fetch = vi.fn();
+    client.setConfig({ baseUrl: window.location.origin, fetch });
+    try {
+      await client.post({ url: "/api/settings", signal: new AbortController().signal });
+      const ours = added.mock.calls.map((call) => call[1]).find(isCallerAbort);
+      expect(ours).toBeDefined();
+      expect(removed.mock.calls.map((call) => call[1])).toContain(ours);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+      Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
     }
   });
 
@@ -335,5 +383,144 @@ describe("an accepted create or refresh", () => {
     resetQuickCheckSubmit();
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
     vi.restoreAllMocks();
+  });
+});
+
+describe("the limit and the aborts while the body is read", () => {
+  afterEach(() => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    resetRequestTimeoutMs();
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  // headers arrive, the body never ends; it errors with the request, as in a browser
+  function stallBody(status: number) {
+    let sent = () => {};
+    const headersSent = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { signal } = input as Request;
+        const body = new ReadableStream({
+          start(controller) {
+            signal.addEventListener("abort", () => controller.error(signal.reason));
+          },
+        });
+        sent();
+        return new Response(body, { status });
+      }),
+    });
+    return headersSent;
+  }
+
+  async function failureOf(request: Promise<{ error?: unknown }>) {
+    const settled = await Promise.race([
+      request,
+      new Promise<"hangs">((resolve) => setTimeout(() => resolve("hangs"), 500)),
+    ]);
+    return settled === "hangs" ? "hangs" : (settled.error as Error).name;
+  }
+
+  describe.each([200, 500])("a stalled %i", (status) => {
+    test("ends at the limit", async () => {
+      setRequestTimeoutMs(30);
+      void stallBody(status);
+      expect(await failureOf(client.get({ url: "/api/settings" }))).toBe("TimeoutError");
+    });
+
+    test("ends when the browser goes offline", async () => {
+      const headersSent = stallBody(status);
+      const request = client.get({ url: "/api/settings" });
+      await headersSent;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      window.dispatchEvent(new Event("offline"));
+      expect(await failureOf(request)).toBe("OfflineError");
+    });
+
+    test("ends when the caller aborts", async () => {
+      const headersSent = stallBody(status);
+      const caller = new AbortController();
+      const request = client.get({ url: "/api/settings", signal: caller.signal });
+      await headersSent;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      caller.abort();
+      expect(await failureOf(request)).toBe("AbortError");
+    });
+  });
+
+  test.each([204, 304])("passes a %i without a body through", async (status) => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => new Response(null, { status, headers: { ETag: '"a"' } })),
+    });
+
+    const result = await client.get({ url: "/api/settings" });
+
+    expect(result.response?.status).toBe(status);
+    expect(result.response?.headers.get("ETag")).toBe('"a"');
+  });
+
+  test("passes on a 204 whose body is an empty stream", async () => {
+    const response = new Response(null, { status: 204 });
+    const body = new ReadableStream({
+      start(controller) {
+        controller.close();
+      },
+    });
+    Object.defineProperties(response, {
+      body: { value: body },
+      arrayBuffer: { value: () => new Response(body).arrayBuffer() },
+    });
+    client.setConfig({ baseUrl: window.location.origin, fetch: vi.fn(async () => response) });
+
+    const result = await client.delete({ url: "/api/flights/1" });
+
+    expect(result.response?.status).toBe(204);
+  });
+
+  test("measures the server's clock when the headers arrive", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const arrived = Date.parse("2026-12-26T09:00:00Z");
+      vi.setSystemTime(arrived);
+      // 20 s pass until the body has been read
+      const body = new ReadableStream(
+        {
+          pull(controller) {
+            vi.setSystemTime(arrived + 20_000);
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const headers = { Date: new Date(arrived + 60_000).toUTCString() };
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async () => new Response(body, { headers })),
+      });
+
+      await client.get({ url: "/api/settings" });
+
+      expect(toServerTimeMs(0)).toBe(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("does not send a save while offline, but still reads", async () => {
+    const mockFetch = vi.fn(async () => new Response("{}", { status: 200 }));
+    client.setConfig({ baseUrl: window.location.origin, fetch: mockFetch });
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+
+    const saved = await client.put({ url: "/api/profiles/pilot", body: {} });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(isOfflineAbortError(saved.error)).toBe(true);
+    expect((saved.error as Error).message).toBe("The app is offline, so nothing was saved.");
+
+    await client.get({ url: "/api/profiles/pilot" });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -79,6 +79,8 @@ export function createQueryClient(): QueryClient {
         refetchOnWindowFocus: false,
       },
       mutations: {
+        // a paused save would be sent later without a word, over newer data
+        networkMode: "always",
         retry: false,
       },
     },

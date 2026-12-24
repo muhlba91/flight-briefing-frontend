@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import { AlertCircle, Trash2 } from "lucide-react";
 import { useState } from "react";
 
@@ -20,6 +19,7 @@ import {
   isAircraftTypeDeleteConflict,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { useSessionMutation } from "@/lib/use-session-mutation";
 
 function formatTargetName(target: DeleteTarget): string {
   if (target.kind === "registration") {
@@ -42,7 +42,7 @@ function DeleteAircraftDialogBody({
 
   const label = formatTargetName(target);
 
-  const deleteMutation = useMutation<void, Error, DeleteTarget>({
+  const deleteMutation = useSessionMutation<void, DeleteTarget>({
     mutationFn: async (current) => {
       const result =
         current.kind === "registration"

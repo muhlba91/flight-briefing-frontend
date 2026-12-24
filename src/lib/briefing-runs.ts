@@ -18,6 +18,8 @@ import {
 } from "@/api";
 import {
   ApiRequestError,
+  currentSession,
+  endSession,
   isApiErrorStatus,
   toServerTimeMs,
   unwrapAccepted,
@@ -87,8 +89,6 @@ const IDLE_VIEW: BriefingRunView = {
 const runs = new Map<string, Run>();
 const listeners = new Set<() => void>();
 let listening = false;
-// raised when a session ends, so that nothing of it is written afterwards
-let session = 0;
 
 function notify(): void {
   for (const listener of listeners) {
@@ -274,9 +274,9 @@ function recordFailedReads(flightId: string, queryClient: QueryClient): void {
 
 // after a failed request the server may know more than the cache, which only a read can rule out
 function readAfterFailure(flightId: string, queryClient: QueryClient): void {
-  const started = session;
+  const started = currentSession();
   void reloadFlights([flightId], queryClient).then(() => {
-    if (started === session) {
+    if (started === currentSession()) {
       recordFailedReads(flightId, queryClient);
     }
   });
@@ -616,9 +616,9 @@ export class SessionEndedError extends ApiRequestError {
 
 // drops the answer of a request whose session ended meanwhile
 export function inSession<T>(request: Promise<T>): Promise<T> {
-  const started = session;
+  const started = currentSession();
   return request.finally(() => {
-    if (started !== session) {
+    if (started !== currentSession()) {
       throw new SessionEndedError();
     }
   });
@@ -708,6 +708,6 @@ export function resetBriefingRuns(): void {
     stopTimers(run);
   }
   runs.clear();
-  session += 1;
+  endSession();
   notify();
 }

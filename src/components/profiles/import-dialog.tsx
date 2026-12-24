@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import { Upload } from "lucide-react";
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
 
@@ -32,6 +31,7 @@ import {
   isImportResponse,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { useSessionMutation } from "@/lib/use-session-mutation";
 
 export const MAX_IMPORT_BYTES = 1024 * 1024;
 
@@ -82,7 +82,7 @@ function ImportProfileDialogBody({
     setGenericError(null);
   };
 
-  const importMutation = useMutation<ImportResponse, Error, { kind: ImportKind; document: string }>(
+  const importMutation = useSessionMutation<ImportResponse, { kind: ImportKind; document: string }>(
     {
       mutationFn: async (body) => unwrapApiResult(await createImport({ body })),
       onSuccess: (response) => {

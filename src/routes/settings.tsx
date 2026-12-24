@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Clock, Info, MapPin, Save, Star } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
@@ -24,6 +24,7 @@ import {
   type Units,
   type WindUnit,
 } from "@/api";
+import { ReadFailedNotice } from "@/components/aviation/run-state";
 import { isRegistrationEffectiveUnverified } from "@/components/profiles/aircraft-status";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,6 +55,7 @@ import {
 } from "@/lib/query-keys";
 import { useOptionalTheme } from "@/lib/theme";
 import { formatAviationTime } from "@/lib/time";
+import { useSessionMutation } from "@/lib/use-session-mutation";
 
 const NONE_AIRCRAFT_VALUE = "__none__";
 const TIME_PREVIEW_INSTANT = new Date("2026-12-19T12:00:00Z");
@@ -165,29 +167,29 @@ export function SettingsPage() {
 
   const settingsQuery = useQuery<Settings>({
     queryKey: SETTINGS_QUERY_KEY,
-    queryFn: async () => unwrapApiResult(await getSettings()),
+    queryFn: async ({ signal }) => unwrapApiResult(await getSettings({ signal })),
   });
 
   const registrationsQuery = useQuery<RegistrationList>({
     queryKey: REGISTRATIONS_QUERY_KEY,
-    queryFn: async () => unwrapApiResult(await listRegistrations()),
+    queryFn: async ({ signal }) => unwrapApiResult(await listRegistrations({ signal })),
   });
 
   const typesQuery = useQuery<AircraftTypeList>({
     queryKey: AIRCRAFT_TYPES_QUERY_KEY,
-    queryFn: async () => unwrapApiResult(await listAircraftTypes()),
+    queryFn: async ({ signal }) => unwrapApiResult(await listAircraftTypes({ signal })),
   });
 
   const pinsQuery = useQuery<StationPinList>({
     queryKey: STATION_PINS_QUERY_KEY,
-    queryFn: async () => unwrapApiResult(await listStationPins()),
+    queryFn: async ({ signal }) => unwrapApiResult(await listStationPins({ signal })),
   });
 
   const [editedDraft, setEditedDraft] = useState<SettingsDraft | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
-  const saveMutation = useMutation<Settings, Error, SettingsPatch>({
+  const saveMutation = useSessionMutation<Settings, SettingsPatch>({
     mutationFn: async (patch) => unwrapApiResult(await patchSettings({ body: patch })),
     onSuccess: (updated) => {
       setEditedDraft(null);
@@ -335,6 +337,10 @@ export function SettingsPage() {
           pins.
         </p>
       </header>
+
+      {settingsQuery.isError ? (
+        <ReadFailedNotice subject="settings" onRetry={() => void settingsQuery.refetch()} />
+      ) : null}
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
         <section
@@ -626,7 +632,7 @@ export function SettingsPage() {
                 <Star className="size-4 text-star" aria-hidden="true" />
                 <span>Preferred aircraft</span>
               </FieldLabel>
-              {registrationsQuery.isError ? (
+              {registrationsQuery.isError && !registrationsQuery.data ? (
                 <div
                   role="alert"
                   className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
@@ -670,6 +676,23 @@ export function SettingsPage() {
                   </SelectContent>
                 </Select>
               )}
+              {typesQuery.isError && !typesQuery.data ? (
+                <ReadFailedNotice
+                  subject="aircraft types"
+                  hasData={false}
+                  onRetry={() => void typesQuery.refetch()}
+                />
+              ) : null}
+              {(registrationsQuery.isError && registrationsQuery.data) ||
+              (typesQuery.isError && typesQuery.data) ? (
+                <ReadFailedNotice
+                  subject="aircraft list"
+                  onRetry={() => {
+                    void registrationsQuery.refetch();
+                    void typesQuery.refetch();
+                  }}
+                />
+              ) : null}
               <FieldDescription>
                 Pre-fills new flights and quick checks with your starred active registration,
                 falling back to the most recently used active aircraft.
@@ -751,11 +774,17 @@ export function SettingsPage() {
           <span>Station pins are currently read-only.</span>
         </div>
 
+        {pinsQuery.isError && pinsQuery.data ? (
+          <div className="mb-4">
+            <ReadFailedNotice subject="station pins" onRetry={() => void pinsQuery.refetch()} />
+          </div>
+        ) : null}
+
         {pinsQuery.isPending ? (
           <p role="status" className="text-sm text-muted-foreground">
             Loading station pins...
           </p>
-        ) : pinsQuery.isError ? (
+        ) : pinsQuery.isError && !pinsQuery.data ? (
           <p role="alert" className="text-sm text-destructive">
             {extractErrorMessage(pinsQuery.error, "Could not load station pins.")}
           </p>

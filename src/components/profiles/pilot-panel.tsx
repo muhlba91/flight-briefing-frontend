@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, RefreshCw, Save } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
   getPilotProfile,
@@ -8,6 +8,7 @@ import {
   type PilotProfileUpdate,
   putPilotProfile,
 } from "@/api";
+import { ReadFailedNotice } from "@/components/aviation/run-state";
 import { formatRevisionTime } from "@/components/profiles/aircraft-status";
 import {
   MessageList,
@@ -24,12 +25,13 @@ import {
   unwrapApiResult,
 } from "@/lib/api-client";
 import { PILOT_PROFILE_QUERY_KEY } from "@/lib/query-keys";
+import { useSessionMutation } from "@/lib/use-session-mutation";
 
 export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local" }) {
   const queryClient = useQueryClient();
   const pilotQuery = useQuery<PilotProfileResponse>({
     queryKey: PILOT_PROFILE_QUERY_KEY,
-    queryFn: async () => unwrapApiResult(await getPilotProfile()),
+    queryFn: async ({ signal }) => unwrapApiResult(await getPilotProfile({ signal })),
   });
 
   const [editedPilot, setEditedPilot] = useState<{
@@ -37,12 +39,16 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
     nightVfr: boolean;
     baseRevNo: number;
   } | null>(null);
+  const latestEdits = useRef(editedPilot);
+  useEffect(() => {
+    latestEdits.current = editedPilot;
+  }, [editedPilot]);
   const [savedNotice, setSavedNotice] = useState(false);
   const [dismissedWarningsFor, setDismissedWarningsFor] = useState<PilotProfileResponse | null>(
     null,
   );
 
-  const saveMutation = useMutation<PilotProfileResponse, Error, PilotProfileUpdate>({
+  const saveMutation = useSessionMutation<PilotProfileResponse, PilotProfileUpdate>({
     mutationFn: async (body) => unwrapApiResult(await putPilotProfile({ body })),
     onSuccess: (updated) => {
       queryClient.setQueryData(PILOT_PROFILE_QUERY_KEY, updated);
@@ -64,7 +70,7 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
     );
   }
 
-  if (pilotQuery.isError) {
+  if (!pilotQuery.data) {
     return (
       <div
         role="alert"
@@ -106,11 +112,16 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
     });
   };
 
+  // only a revision which was read replaces the edits. Input typed meanwhile keeps them, and with them the conflict
   const handleReloadLatest = () => {
-    saveMutation.reset();
-    setEditedPilot(null);
-    setDismissedWarningsFor(null);
-    void pilotQuery.refetch();
+    const edits = editedPilot;
+    void pilotQuery.refetch().then(({ isError }) => {
+      if (!isError && latestEdits.current === edits) {
+        saveMutation.reset();
+        setEditedPilot(null);
+        setDismissedWarningsFor(null);
+      }
+    });
   };
 
   return (
@@ -132,6 +143,12 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
           <span>{formatRevisionTime(profile.created_at, timeDisplay)}</span>
         </div>
       </div>
+
+      {pilotQuery.isError ? (
+        <div className="mb-4">
+          <ReadFailedNotice subject="pilot profile" onRetry={() => void pilotQuery.refetch()} />
+        </div>
+      ) : null}
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         <FieldGroup>

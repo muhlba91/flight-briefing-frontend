@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -11,8 +11,15 @@ import type {
   StationPinList,
 } from "@/api";
 import { client } from "@/api/client.gen";
-import { Toaster } from "@/components/ui/toast";
+import { Toaster, toast } from "@/components/ui/toast";
 import { setCsrfToken } from "@/lib/api-client";
+import { resetSessionStores } from "@/lib/auth";
+import { createQueryClient } from "@/lib/query";
+import {
+  REGISTRATIONS_QUERY_KEY,
+  SETTINGS_QUERY_KEY,
+  STATION_PINS_QUERY_KEY,
+} from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { SettingsPage } from "@/routes/settings";
 
@@ -164,15 +171,15 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function renderSettings() {
-  const queryClient = new QueryClient({
+function renderSettings(
+  queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
       mutations: { retry: false },
     },
-  });
-
-  return render(
+  }),
+) {
+  const view = render(
     <ThemeProvider defaultPreference="system">
       <QueryClientProvider client={queryClient}>
         <Toaster>
@@ -181,6 +188,7 @@ function renderSettings() {
       </QueryClientProvider>
     </ThemeProvider>,
   );
+  return { ...view, queryClient };
 }
 
 describe("SettingsPage", () => {
@@ -194,6 +202,30 @@ describe("SettingsPage", () => {
   afterEach(() => {
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
     vi.restoreAllMocks();
+  });
+
+  test("aborts the reads of the page when it is left", async () => {
+    const signals = new Map<string, AbortSignal>();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn((input: RequestInfo | URL) => {
+        const req = input as Request;
+        signals.set(new URL(req.url).pathname, req.signal);
+        return new Promise<Response>(() => {});
+      }),
+    });
+    const { unmount } = renderSettings();
+    const paths = [
+      "/api/settings",
+      "/api/aircraft/registrations",
+      "/api/aircraft/types",
+      "/api/station-pins",
+    ];
+    await waitFor(() => expect([...signals.keys()]).toEqual(expect.arrayContaining(paths)));
+    unmount();
+    for (const path of paths) {
+      expect(signals.get(path)?.aborted, path).toBe(true);
+    }
   });
 
   test("toggles theme and time display, clears display_name as empty string, marks unverified type in picker, and saves with CSRF", async () => {
@@ -424,5 +456,139 @@ describe("SettingsPage", () => {
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: /Preferred aircraft/i })).toBeInTheDocument();
     });
+  });
+});
+
+describe("SettingsPage requests and reads", () => {
+  afterEach(() => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+    toast.close();
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  function stubApi(onWrite?: () => Promise<Response>) {
+    const state = { writes: 0, failing: new Set<string>() };
+    const reads: Record<string, unknown> = {
+      "/api/settings": INITIAL_SETTINGS,
+      "/api/aircraft/types": makeTypes(),
+      "/api/aircraft/registrations": REGISTRATIONS,
+      "/api/station-pins": STATION_PINS,
+    };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (req.method !== "GET") {
+          state.writes += 1;
+          return onWrite?.() ?? jsonResponse(INITIAL_SETTINGS);
+        }
+        return state.failing.has(pathname)
+          ? jsonResponse({ message: "backend unavailable" }, 503)
+          : jsonResponse(reads[pathname]);
+      }),
+    });
+    return state;
+  }
+
+  const save = async (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(await screen.findByRole("button", { name: "Save settings" }));
+
+  test.each(["succeeds", "fails"])(
+    "shows and stores nothing when a save %s after the session ended",
+    async (outcome) => {
+      const user = userEvent.setup();
+      let respond: (response: Response) => void = () => {};
+      const state = stubApi(
+        () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve;
+          }),
+      );
+      const { queryClient } = renderSettings();
+      await save(user);
+      await waitFor(() => expect(state.writes).toBe(1));
+      const before = queryClient.getQueryData(SETTINGS_QUERY_KEY);
+
+      act(() => resetSessionStores());
+      respond(
+        outcome === "fails"
+          ? jsonResponse({ message: "refused by the server" }, 422)
+          : jsonResponse({ ...INITIAL_SETTINGS, theme: "dark" }),
+      );
+      await screen.findByRole("button", { name: "Save settings" });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+
+      expect(document.querySelector('[data-slot="toast"]')).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByText("Saved")).toBeNull();
+      expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toBe(before);
+      expect(document.documentElement).not.toHaveClass("dark");
+    },
+  );
+
+  test("says that aircraft types which were never read could not be loaded", async () => {
+    const user = userEvent.setup();
+    const state = stubApi();
+    state.failing.add("/api/aircraft/types");
+    renderSettings();
+
+    const title = await screen.findByText("Could not load the aircraft types.");
+    expect(screen.queryByText("The data shown was loaded earlier.")).toBeNull();
+
+    state.failing.clear();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(title).not.toBeInTheDocument());
+  });
+
+  test("fails a save made offline at once and never sends it later", async () => {
+    const user = userEvent.setup();
+    const state = stubApi();
+    renderSettings(createQueryClient());
+    await screen.findByRole("button", { name: "Save settings" });
+
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    await save(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The app is offline, so nothing was saved.",
+    );
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(state.writes).toBe(0);
+  });
+
+  test.each([
+    { path: "/api/settings", key: SETTINGS_QUERY_KEY, subject: "settings" },
+    { path: "/api/aircraft/registrations", key: REGISTRATIONS_QUERY_KEY, subject: "aircraft list" },
+    { path: "/api/station-pins", key: STATION_PINS_QUERY_KEY, subject: "station pins" },
+  ])("keeps the $subject and edits when a read fails", async ({ path, key, subject }) => {
+    const user = userEvent.setup();
+    const state = stubApi();
+    const { queryClient } = renderSettings();
+    const name = await screen.findByLabelText("Display name");
+    await user.clear(name);
+    await user.type(name, "Unsaved Name");
+    await screen.findByText("Valley station");
+
+    state.failing.add(path);
+    await act(() => queryClient.invalidateQueries({ queryKey: key }));
+
+    const title = await screen.findByText(`Could not update the ${subject}.`);
+    expect(screen.getByLabelText("Display name")).toHaveValue("Unsaved Name");
+    expect(screen.getByRole("combobox", { name: /Preferred aircraft/i })).toBeInTheDocument();
+    expect(screen.getByText("Valley station")).toBeInTheDocument();
+
+    state.failing.clear();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(title).not.toBeInTheDocument());
   });
 });

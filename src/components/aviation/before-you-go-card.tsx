@@ -27,15 +27,15 @@ function computeStaleCue(
   deviceNow: Date,
   isStale: boolean,
 ): string | null {
-  if (isStale) {
-    return "Weather data has passed its freshness window. Refresh before departure.";
-  }
-
   if (etdUtc) {
     const etdDate = new Date(etdUtc);
     if (!Number.isNaN(etdDate.getTime()) && deviceNow.getTime() >= etdDate.getTime()) {
       return "Planned departure time has passed. Refresh weather before flying.";
     }
+  }
+
+  if (isStale) {
+    return "Weather data has passed its freshness window. Refresh before departure.";
   }
 
   if (oldestInputAt) {

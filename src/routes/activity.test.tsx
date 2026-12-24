@@ -2503,6 +2503,24 @@ describe("an answer which comes after another user signed in", () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+  const QUICK_CHECK_READS: Record<string, unknown> = {
+    "/api/quick-check/defaults": {
+      etd_utc: "2026-12-26T10:00:00Z",
+      etd_before_min: 15,
+      etd_after_min: 60,
+      recent_aerodromes: [],
+      resolution_source: "none",
+      preferred_inactive: false,
+    },
+    "/api/aircraft/registrations": {
+      items: [],
+      resolution_source: "none",
+      preferred_inactive: false,
+    },
+    "/api/aircraft/types": { items: [] },
+    "/api/aerodromes": { items: [] },
+  };
+
   test.each([
     ["deleted", () => new Response(null, { status: 204 })],
     ["refused", () => jsonResponse({ message: "boom" }, 500)],
@@ -2518,7 +2536,11 @@ describe("an answer which comes after another user signed in", () => {
             release = () => resolve(response());
           });
         }
-        return path === "/api/me" ? jsonResponse(isSwitched ? OTHER_USER : ME) : undefined;
+        if (path === "/api/me") {
+          return jsonResponse(isSwitched ? OTHER_USER : ME);
+        }
+        const read = QUICK_CHECK_READS[path];
+        return read ? jsonResponse(read) : undefined;
       },
       "/quick-check",
     );
@@ -2528,7 +2550,6 @@ describe("an answer which comes after another user signed in", () => {
     isSwitched = true;
     await act(() => view.queryClient.refetchQueries({ queryKey: ["me"] }));
     await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
-    errors.mockClear();
     await act(async () => release?.());
     await waitFor(() => expect(view.queryClient.isMutating()).toBe(0));
 

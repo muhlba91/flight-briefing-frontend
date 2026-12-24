@@ -11,6 +11,7 @@ import {
 import type { ReactNode, Ref } from "react";
 
 import type { BriefingJobProgress, BriefingStationStatus } from "@/api";
+import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 const STATIONS = {
@@ -172,5 +173,35 @@ export function RunNotice({
       {children}
       {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
     </div>
+  );
+}
+
+// for a failed read which does not replace the screen around it
+export function ReadFailedNotice({
+  subject,
+  onRetry,
+  hasData = true,
+}: {
+  subject: string;
+  onRetry: () => void;
+  hasData?: boolean;
+}) {
+  return (
+    <RunNotice
+      role="alert"
+      tone="error"
+      title={`Could not ${hasData ? "update" : "load"} the ${subject}.`}
+      detail={hasData ? "The data shown was loaded earlier." : undefined}
+      actions={
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onRetry}
+          className="min-h-11 bg-background px-4 font-semibold text-foreground"
+        >
+          Retry
+        </Button>
+      }
+    />
   );
 }
