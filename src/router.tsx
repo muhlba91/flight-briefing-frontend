@@ -18,8 +18,10 @@ import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation
 import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { QuickCheckSubmitBanner } from "@/components/quick-check/quick-check-submit-banner";
 import { Button } from "@/components/ui/button";
-import { unwrapApiResult } from "@/lib/api-client";
+import { toast } from "@/components/ui/toast";
+import { extractErrorMessage, isOfflineAbortError, unwrapApiResult } from "@/lib/api-client";
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
+import { inSession } from "@/lib/briefing-runs";
 import { useIsOffline } from "@/lib/online";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
 import type { ThemePreference } from "@/lib/theme";
@@ -79,7 +81,7 @@ function AuthenticatedLayout() {
       if (auth.status !== "authenticated") {
         return;
       }
-      void patchSettings({ body: { theme: next } })
+      void inSession(patchSettings({ body: { theme: next } }))
         .then((result) => unwrapApiResult(result))
         .then((updated) => {
           queryClient.setQueryData(SETTINGS_QUERY_KEY, updated);
@@ -87,8 +89,11 @@ function AuthenticatedLayout() {
             prev ? { ...prev, settings: updated } : prev,
           );
         })
-        .catch(() => {
-          // keep local theme preference even if the background save fails
+        .catch((error) => {
+          // the local theme stays; only a save which was made offline is worth a word
+          if (isOfflineAbortError(error)) {
+            toast.add({ title: extractErrorMessage(error), type: "error" });
+          }
         });
     },
     [auth.status, queryClient],
@@ -207,7 +212,8 @@ function AuthenticatedLayout() {
         </Link>
       )}
     >
-      <Outlet />
+      {/* another user starts with fresh pages: no draft or open dialog of the previous one */}
+      <Outlet key={auth.user?.id} />
     </AppShell>
   );
 }

@@ -20,8 +20,10 @@ import {
   DEFAULT_LATER_NOT_CHECKED,
   DeleteFlightDialog,
   DirectionChip,
+  deleteFailureMessage,
   describeProgress,
   FindingDetailDrawer,
+  isGreenEndedBeforeDeparture,
   NotCheckedCard,
   RatingCountChips,
   RunNotice,
@@ -39,6 +41,7 @@ import {
   getApiErrorStatus,
   isApiErrorStatus,
   isTimeoutError,
+  toServerTimeMs,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
@@ -79,6 +82,7 @@ import {
   formatAviationDateTime,
   formatAviationTime,
   formatDataAge,
+  formatUtcDate,
   type TimeDisplay,
 } from "@/lib/time";
 import { useCooldown } from "@/lib/use-cooldown";
@@ -102,6 +106,16 @@ function tryFormatAviationTime(iso: string, timeDisplay: TimeDisplay): string {
 function tryFormatAviationDateTime(iso: string, timeDisplay: TimeDisplay): string {
   try {
     return formatAviationDateTime(iso, timeDisplay);
+  } catch {
+    return iso;
+  }
+}
+
+// with the date unless it is from today
+function tryFormatSinceToday(iso: string, nowMs: number, timeDisplay: TimeDisplay): string {
+  try {
+    const isToday = formatUtcDate(iso) === formatUtcDate(toServerTimeMs(nowMs));
+    return (isToday ? formatAviationTime : formatAviationDateTime)(iso, timeDisplay);
   } catch {
     return iso;
   }
@@ -995,7 +1009,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
           <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
             <span className="font-mono text-xs font-semibold text-muted-foreground">
-              {`Briefing ${tryFormatAviationTime(flight.etd_utc, "utc")}`}
+              {`ETD ${tryFormatAviationTime(flight.etd_utc, "utc")}`}
             </span>
             <div className="flex items-center gap-1.5">
               <RefreshButton
@@ -1106,9 +1120,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           }}
           flightLabel={flightTitle}
           isPending={deleteMutation.isPending}
-          errorMessage={
-            deleteMutation.isError ? "Could not delete the flight. Please try again." : null
-          }
+          errorMessage={deleteMutation.isError ? deleteFailureMessage(deleteMutation.error) : null}
           onConfirm={() => deleteMutation.mutate()}
         />
       </div>
@@ -1199,6 +1211,15 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           </div>
         </div>
       </header>
+
+      {/* any other cause of staleness forces it; without a ref, as the clock moves no focus */}
+      {!forceStale && isGreenEndedBeforeDeparture(snapshot, flight.etd_utc, deviceNow) ? (
+        <RunNotice
+          tone="info"
+          title={`Was GREEN at ${tryFormatSinceToday(snapshot.created_at, deviceNow.getTime(), timeDisplay)}, based on the forecast.`}
+          detail="Departure is within 2 h: refresh for current observations."
+        />
+      ) : null}
 
       {baseTrust.isOutdated ? (
         <RunNotice
@@ -1522,9 +1543,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         }}
         flightLabel={flightTitle}
         isPending={deleteMutation.isPending}
-        errorMessage={
-          deleteMutation.isError ? "Could not delete the flight. Please try again." : null
-        }
+        errorMessage={deleteMutation.isError ? deleteFailureMessage(deleteMutation.error) : null}
         onConfirm={() => deleteMutation.mutate()}
       />
     </div>

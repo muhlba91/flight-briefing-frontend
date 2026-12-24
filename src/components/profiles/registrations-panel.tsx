@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import { AlertCircle, Edit3, Plus, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
 
@@ -18,6 +17,7 @@ import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { extractErrorMessage, unwrapApiResult } from "@/lib/api-client";
+import { useSessionMutation } from "@/lib/use-session-mutation";
 
 export interface RegistrationsPanelProps {
   types: readonly AircraftTypeDetail[];
@@ -40,7 +40,7 @@ export function RegistrationsPanel({
 }: RegistrationsPanelProps) {
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const preferredMutation = useMutation<unknown, Error, RegistrationDetail>({
+  const preferredMutation = useSessionMutation<unknown, RegistrationDetail>({
     mutationFn: async (reg) =>
       unwrapApiResult(
         await patchSettings({

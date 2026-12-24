@@ -125,7 +125,7 @@ export function FlightListRow({
             />
           ) : runLabel ? null : (
             <span className="font-mono text-xs text-muted-foreground">
-              {`Briefing ${tryFormatUtcTime(flight.etd_utc)}`}
+              {`ETD ${tryFormatUtcTime(flight.etd_utc)}`}
             </span>
           )}
           {runLabel ? (

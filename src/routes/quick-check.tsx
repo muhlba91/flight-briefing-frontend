@@ -20,7 +20,10 @@ import {
   type QuickCheckDefaults,
   type RegistrationList,
 } from "@/api";
-import { DeleteFlightDialog } from "@/components/aviation/delete-flight-dialog";
+import {
+  DeleteFlightDialog,
+  deleteFailureMessage,
+} from "@/components/aviation/delete-flight-dialog";
 import { useDeviceClock } from "@/components/aviation/staleness";
 import {
   QuickCheckForm,
@@ -404,7 +407,7 @@ export function QuickCheckPage() {
         isPending={deleteMutation.isPending}
         errorMessage={
           deleteMutation.isError && !(deleteMutation.error instanceof SessionEndedError)
-            ? "Could not delete the flight. Please try again."
+            ? deleteFailureMessage(deleteMutation.error)
             : null
         }
         onConfirm={() => {

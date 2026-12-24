@@ -10,6 +10,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { extractErrorMessage, isOfflineAbortError } from "@/lib/api-client";
+
+export function deleteFailureMessage(error: unknown): string {
+  return isOfflineAbortError(error)
+    ? extractErrorMessage(error)
+    : "Could not delete the flight. Please try again.";
+}
 
 export interface DeleteFlightDialogProps {
   open: boolean;

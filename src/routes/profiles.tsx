@@ -11,6 +11,7 @@ import {
   type RegistrationDetail,
   type RegistrationList,
 } from "@/api";
+import { ReadFailedNotice } from "@/components/aviation/run-state";
 import {
   AircraftTypeEditorDialog,
   RegistrationEditorDialog,
@@ -61,12 +62,12 @@ export function ProfilesPage() {
 
   const typesQuery = useQuery<AircraftTypeList>({
     queryKey: AIRCRAFT_TYPES_QUERY_KEY,
-    queryFn: async () => unwrapApiResult(await listAircraftTypes()),
+    queryFn: async ({ signal }) => unwrapApiResult(await listAircraftTypes({ signal })),
   });
 
   const registrationsQuery = useQuery<RegistrationList>({
     queryKey: REGISTRATIONS_QUERY_KEY,
-    queryFn: async () => unwrapApiResult(await listRegistrations()),
+    queryFn: async ({ signal }) => unwrapApiResult(await listRegistrations({ signal })),
   });
 
   const invalidateAllProfiles = () => {
@@ -97,6 +98,11 @@ export function ProfilesPage() {
   const aircraftLoading = typesQuery.isPending || registrationsQuery.isPending;
   const aircraftError = typesQuery.error ?? registrationsQuery.error;
   const types = typesQuery.data?.items ?? [];
+  const hasAircraftData = Boolean(typesQuery.data && registrationsQuery.data);
+  const retryAircraft = () => {
+    void typesQuery.refetch();
+    void registrationsQuery.refetch();
+  };
 
   return (
     <div className="flex flex-col gap-5">
@@ -169,26 +175,21 @@ export function ProfilesPage() {
             <p role="status" className="text-sm text-muted-foreground">
               Loading aircraft data...
             </p>
-          ) : aircraftError ? (
+          ) : aircraftError && !hasAircraftData ? (
             <div
               role="alert"
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
             >
               <span>{extractErrorMessage(aircraftError, "Could not load aircraft profiles.")}</span>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  void typesQuery.refetch();
-                  void registrationsQuery.refetch();
-                }}
-                className="min-h-11"
-              >
+              <Button type="button" variant="outline" onClick={retryAircraft} className="min-h-11">
                 Retry
               </Button>
             </div>
           ) : (
             <div className="flex flex-col gap-6">
+              {aircraftError ? (
+                <ReadFailedNotice subject="aircraft data" onRetry={retryAircraft} />
+              ) : null}
               <PlausibilityWarningsBanner
                 title="Aircraft save warnings"
                 messages={aircraftWarnings}

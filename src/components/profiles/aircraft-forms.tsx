@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import { Info, RefreshCw } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
@@ -43,6 +42,7 @@ import {
   unwrapApiResult,
 } from "@/lib/api-client";
 import { parseFiniteNumber } from "@/lib/numbers";
+import { useSessionMutation } from "@/lib/use-session-mutation";
 
 function numberToInputString(value: number | null | undefined): string {
   return typeof value === "number" && Number.isFinite(value) ? String(value) : "";
@@ -249,7 +249,7 @@ function AircraftTypeEditorForm({
     }
   };
 
-  const mutation = useMutation<AircraftTypeDetail, Error, AircraftTypeUpsert | AircraftTypeUpdate>({
+  const mutation = useSessionMutation<AircraftTypeDetail, AircraftTypeUpsert | AircraftTypeUpdate>({
     mutationFn: async (body) => {
       if (editing && "base_rev_no" in body) {
         return unwrapApiResult(await updateAircraftType({ path: { id: editing.id }, body }));
@@ -684,7 +684,7 @@ function RegistrationEditorForm({
     }
   };
 
-  const mutation = useMutation<RegistrationDetail, Error, RegistrationUpsert | RegistrationUpdate>({
+  const mutation = useSessionMutation<RegistrationDetail, RegistrationUpsert | RegistrationUpdate>({
     mutationFn: async (body) => {
       if (editing && "base_rev_no" in body) {
         return unwrapApiResult(await updateRegistration({ path: { id: editing.id }, body }));

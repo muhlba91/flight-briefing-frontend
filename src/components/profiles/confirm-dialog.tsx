@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import { cn } from "cn";
 import { CheckCircle2, Info, RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -28,6 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ApiRequestError, extractErrorMessage, unwrapApiResult } from "@/lib/api-client";
+import { useSessionMutation } from "@/lib/use-session-mutation";
 
 const ROW_BADGE_LABELS: Record<ConfirmationRowKind, string> = {
   added: "Added",
@@ -218,9 +218,8 @@ function ConfirmAircraftDialogBody({
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
 
-  const confirmMutation = useMutation<
+  const confirmMutation = useSessionMutation<
     AircraftTypeDetail | RegistrationDetail,
-    Error,
     ConfirmTarget
   >({
     mutationFn: async (current) => {

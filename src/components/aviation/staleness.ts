@@ -114,6 +114,31 @@ export function getEffectiveAutoDirection(
   };
 }
 
+// the backend ends such a GREEN here, so that observations are read before departure
+const OBSERVATIONS_DUE_BEFORE_ETD_MS = 2 * 60 * 60 * 1000;
+
+// whether a GREEN briefing is stale only because departure is within 2 h, and ETD is still ahead
+export function isGreenEndedBeforeDeparture(
+  snapshot: BriefingSnapshotDetail,
+  etdUtc: string,
+  deviceNow: Date,
+): boolean {
+  const dueMs = Date.parse(etdUtc) - OBSERVATIONS_DUE_BEFORE_ETD_MS;
+  // an earlier or unreadable end of another GREEN makes this NaN or smaller
+  const firstEndMs = Math.min(
+    ...snapshot.findings
+      .filter((finding) => finding.kind === "check" && finding.rating === "green")
+      .flatMap((finding) => (finding.stale_at ? [Date.parse(finding.stale_at)] : [])),
+  );
+  return (
+    snapshot.auto_direction.rating === "green" &&
+    firstEndMs === dueMs &&
+    latestNowMs(deviceNow.getTime()) >= dueMs &&
+    // the clock of the text on the passed departure time, which follows this one
+    deviceNow.getTime() < Date.parse(etdUtc)
+  );
+}
+
 function displaySortRank(finding: Finding, deviceNow?: Date, isClockBehind = false): number {
   if (finding.kind === "note") {
     return 8;

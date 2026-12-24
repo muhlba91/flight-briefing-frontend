@@ -321,6 +321,7 @@ describe("a flight without a briefing", () => {
     await view.user.click(await findButton("Cancel"));
 
     expect(await findButton("Check weather")).toBeEnabled();
+    expect(screen.getByText(/^ETD \d{4}Z$/)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Check canceled");
     expect(view.posts).toEqual([`/api/flights/${FLIGHT_ID}/briefing-jobs/${running.id}/cancel`]);
     expectNoBriefingParts();

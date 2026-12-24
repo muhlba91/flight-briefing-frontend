@@ -1,15 +1,16 @@
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { MeResponse, SettingsPatch } from "@/api";
+import type { MeResponse, PersonalMinimaResponse, SettingsPatch } from "@/api";
 import { client } from "@/api/client.gen";
 import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
+import { Toaster, toast } from "@/components/ui/toast";
 import { setCsrfToken } from "@/lib/api-client";
-import { AuthProvider } from "@/lib/auth";
+import { AuthProvider, resetSessionStores } from "@/lib/auth";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
@@ -240,5 +241,172 @@ describe("Router and AuthenticatedLayout", () => {
     expect(screen.getByLabelText("Not checked")).toBeInTheDocument();
     expect(screen.getByText(/live weather, aerodrome data/i)).toBeInTheDocument();
     expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
+  });
+});
+
+describe("theme saves", () => {
+  afterEach(() => {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    window.dispatchEvent(new Event("online"));
+    toast.close();
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  function stubApi() {
+    const state = {
+      patches: 0,
+      respond: (_response: Response) => {},
+      reject: (_error: Error) => {},
+    };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        if (req.method === "PATCH") {
+          state.patches += 1;
+          return new Promise<Response>((resolve, reject) => {
+            state.respond = resolve;
+            state.reject = reject;
+          });
+        }
+        return new URL(req.url).pathname === "/api/me"
+          ? jsonResponse(TEST_ME)
+          : jsonResponse({ items: [] });
+      }),
+    });
+    return state;
+  }
+
+  const toggleTheme = async () => {
+    const user = userEvent.setup();
+    const [button] = await screen.findAllByRole("button", { name: /^Theme:/ });
+    await user.click(button);
+  };
+
+  test("says that a theme saved offline was not saved", async () => {
+    const state = stubApi();
+    render(<Toaster />);
+    renderAtPath("/");
+    await screen.findAllByRole("button", { name: /^Theme:/ });
+
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    await toggleTheme();
+
+    expect(
+      await screen.findByText("The app is offline, so nothing was saved."),
+    ).toBeInTheDocument();
+    expect(state.patches).toBe(0);
+  });
+
+  test.each(["succeeds", "fails"])(
+    "shows and stores nothing when it %s after the session ended",
+    async (outcome) => {
+      const state = stubApi();
+      render(<Toaster />);
+      const { queryClient } = renderAtPath("/");
+      await toggleTheme();
+      await waitFor(() => expect(state.patches).toBe(1));
+
+      act(() => resetSessionStores());
+      if (outcome === "fails") {
+        const offline = new Error("The app is offline, so nothing was saved.");
+        offline.name = "OfflineError";
+        state.reject(offline);
+      } else {
+        state.respond(jsonResponse({ ...TEST_ME.settings, theme: "dark" }));
+      }
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+
+      expect(document.querySelector('[data-slot="toast"]')).toBeNull();
+      expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toBeUndefined();
+      expect(queryClient.getQueryData<MeResponse>(ME_QUERY_KEY)?.settings.theme).toBe("system");
+    },
+  );
+});
+
+describe("screen state of the previous user", () => {
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    resetSessionStores();
+    vi.restoreAllMocks();
+  });
+
+  const MINIMA: PersonalMinimaResponse = {
+    current: {
+      id: "minima-rev-1",
+      rev_no: 1,
+      data: {
+        personal_minima: {
+          ceiling_aal_green_min_ft: 2500,
+          visibility_green_min_km: 8,
+          crosswind_green_max_kt: 10,
+          tailwind_green_max_kt: 5,
+          surface_wind_green_max_kt: 15,
+          gust_spread_green_max_kt: 10,
+          temp_dewpoint_spread_green_min_c: 3,
+        },
+        fuel_margins: { contingency_pct: 5, extra_margin_min: 0, final_reserve_min: 30 },
+      },
+      data_hash: "minima-hash-1",
+      created_at: "2026-12-18T10:00:00Z",
+    },
+    diff_from_previous: [],
+    messages: [],
+  };
+
+  // a minima draft and an open import dialog
+  async function openProfiles() {
+    const state = { me: jsonResponse.bind(null, TEST_ME) as () => Response };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL((input as Request).url);
+        if (pathname === "/api/me") return state.me();
+        if (pathname === "/api/profiles/minima") return jsonResponse(MINIMA);
+        if (pathname === "/api/profiles/pilot") return jsonResponse({ message: "none" }, 404);
+        return jsonResponse({ items: [] });
+      }),
+    });
+    const view = renderAtPath("/profiles");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Personal Minima" }));
+    const field = await screen.findByLabelText("Crosswind max (kt)");
+    await user.clear(field);
+    await user.type(field, "7");
+    await user.click(screen.getByRole("button", { name: "Import YAML / JSON" }));
+    await user.type(await screen.findByLabelText("Document text"), "kind: pilot");
+    const confirmSession = () =>
+      act(() => view.queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }));
+    return { ...view, user, state, confirmSession };
+  }
+
+  test("goes with a switch of the user", async () => {
+    const { user, state, confirmSession } = await openProfiles();
+
+    state.me = () => jsonResponse({ ...TEST_ME, user_id: "00000000-0000-4000-8000-000000000002" });
+    await confirmSession();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(await screen.findByRole("tab", { name: "Personal Minima" }));
+    expect(await screen.findByLabelText("Crosswind max (kt)")).toHaveValue(10);
+  });
+
+  test("stays through an expired session and the same user again", async () => {
+    const { state, confirmSession } = await openProfiles();
+    const expectKept = () => {
+      expect(screen.getByLabelText("Document text")).toHaveValue("kind: pilot");
+      expect(screen.getByLabelText("Crosswind max (kt)")).toHaveValue(7);
+    };
+
+    state.me = () => jsonResponse({ message: "unauthorized" }, 401);
+    await confirmSession();
+    await screen.findByText(/Your session expired/);
+    expectKept();
+
+    state.me = () => jsonResponse(TEST_ME);
+    await confirmSession();
+    await waitFor(() => expect(screen.queryByText(/Your session expired/)).toBeNull());
+    expectKept();
   });
 });

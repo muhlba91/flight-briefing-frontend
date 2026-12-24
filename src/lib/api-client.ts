@@ -17,6 +17,9 @@ let activeCsrfToken: string | null = null;
 let activeRequestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
 let configured = false;
 let serverOffsetMs = 0;
+// raised when a session ends, so that nothing of it is written afterwards
+let session = 0;
+const requestSessions = new WeakMap<Request, number>();
 const unauthorizedListeners = new Set<() => void>();
 
 const VALID_IMPORT_KINDS = new Set<ImportKind>([
@@ -81,6 +84,14 @@ export function getCsrfToken(): string | null {
   return activeCsrfToken;
 }
 
+export function currentSession(): number {
+  return session;
+}
+
+export function endSession(): void {
+  session += 1;
+}
+
 export function subscribeUnauthorized(listener: () => void): () => void {
   unauthorizedListeners.add(listener);
   return () => {
@@ -128,6 +139,26 @@ export function isOfflineAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "OfflineError";
 }
 
+// measured as soon as the headers are there, so that a slow body does not shift it
+function measureServerOffset(response: Response): Response {
+  const serverDateMs = Date.parse(response.headers.get("Date") ?? "");
+  if (!Number.isNaN(serverDateMs)) {
+    serverOffsetMs = serverDateMs - Date.now();
+  }
+  return response;
+}
+
+// the body counts as part of the answer, so the limit and the aborts apply until it has been read
+async function readWhole(response: Response): Promise<Response> {
+  if (!response.body) {
+    return response;
+  }
+  const { status, statusText, headers } = response;
+  const body = await response.arrayBuffer();
+  // a browser may give a 204 an empty stream, which the constructor refuses as a body
+  return new Response(body.byteLength > 0 ? body : null, { status, statusText, headers });
+}
+
 export function configureApiClient(): void {
   if (configured) {
     return;
@@ -168,9 +199,6 @@ export function configureApiClient(): void {
 
     const baseFetch = opts.fetch ?? globalThis.fetch;
     opts.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (controller.signal.aborted) {
-        throw controller.signal.reason ?? new DOMException("Aborted", "AbortError");
-      }
       const timeoutError = new Error("Request timed out.");
       timeoutError.name = "TimeoutError";
       const offlineError = new Error("Network connection lost.");
@@ -182,38 +210,51 @@ export function configureApiClient(): void {
 
       const racers: Array<Promise<Response>> = [];
 
-      const fetchPromise = Promise.resolve().then(() => baseFetch(input, init));
-      fetchPromise.catch(() => {
-        // prevent unhandled rejection if timeout or offline abort wins the race
-      });
-      racers.push(fetchPromise);
-
-      if (hasTimeout) {
-        racers.push(
-          new Promise<never>((_, reject) => {
-            timerId = setTimeout(() => {
-              timedOut = true;
-              controller.abort(timeoutError);
-              reject(timeoutError);
-            }, timeoutMs);
-          }),
-        );
-      }
-
-      if (typeof window !== "undefined") {
-        racers.push(
-          new Promise<never>((_, reject) => {
-            onOffline = () => {
-              wentOffline = true;
-              controller.abort(offlineError);
-              reject(offlineError);
-            };
-            window.addEventListener("offline", onOffline, { once: true });
-          }),
-        );
-      }
-
       try {
+        if (controller.signal.aborted) {
+          throw controller.signal.reason ?? new DOMException("Aborted", "AbortError");
+        }
+        // a save which was never sent is certain to have changed nothing
+        if (isMutatingMethod(request.method) && globalThis.navigator?.onLine === false) {
+          const notSentError = new Error("The app is offline, so nothing was saved.");
+          notSentError.name = "OfflineError";
+          throw notSentError;
+        }
+
+        const fetchPromise = Promise.resolve()
+          .then(() => baseFetch(input, init))
+          .then(measureServerOffset)
+          .then(readWhole);
+        fetchPromise.catch(() => {
+          // prevent unhandled rejection if timeout or offline abort wins the race
+        });
+        racers.push(fetchPromise);
+
+        if (hasTimeout) {
+          racers.push(
+            new Promise<never>((_, reject) => {
+              timerId = setTimeout(() => {
+                timedOut = true;
+                controller.abort(timeoutError);
+                reject(timeoutError);
+              }, timeoutMs);
+            }),
+          );
+        }
+
+        if (typeof window !== "undefined") {
+          racers.push(
+            new Promise<never>((_, reject) => {
+              onOffline = () => {
+                wentOffline = true;
+                controller.abort(offlineError);
+                reject(offlineError);
+              };
+              window.addEventListener("offline", onOffline, { once: true });
+            }),
+          );
+        }
+
         return await Promise.race(racers);
       } catch (err) {
         if (wentOffline) {
@@ -236,15 +277,14 @@ export function configureApiClient(): void {
       }
     };
 
-    return new Request(request, { signal: controller.signal });
+    const sent = new Request(request, { signal: controller.signal });
+    requestSessions.set(sent, session);
+    return sent;
   });
 
   client.interceptors.response.use((response, request) => {
-    const serverDateMs = Date.parse(response.headers.get("Date") ?? "");
-    if (!Number.isNaN(serverDateMs)) {
-      serverOffsetMs = serverDateMs - Date.now();
-    }
-    if (response.status === 401) {
+    // a late 401 of an earlier session says nothing about the present one
+    if (response.status === 401 && requestSessions.get(request) === session) {
       const resolved = resolveSameOriginApiUrl(request.url);
       if (resolved && resolved.pathname !== "/api/auth/logout") {
         for (const listener of unauthorizedListeners) {

@@ -1001,7 +1001,10 @@ describe("QuickCheckPage", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Loading defaults..." })).toBeDisabled();
     });
-    expect(screen.getByRole("status")).toHaveTextContent(/loading default/i);
+    // the aerodrome list may still be loading too
+    expect(screen.getAllByRole("status").map((element) => element.textContent)).toContainEqual(
+      expect.stringMatching(/loading default/i),
+    );
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => {
@@ -2308,6 +2311,8 @@ describe("QuickCheckPage", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
     });
+    // user C gets a fresh form, without what user B entered
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
     await user.click(screen.getByRole("button", { name: "Run quick check" }));
     await waitFor(() => {
       expect(createSignals).toHaveLength(3);
