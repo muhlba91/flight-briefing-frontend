@@ -1,11 +1,18 @@
 import { QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
-import { getFlightFailureState, markFlightRetrying, markListRetrying } from "@/lib/briefing-trust";
+import { getApiErrorStatus, isTimeoutError } from "@/lib/api-client";
+import {
+  getFlightFailureState,
+  isOfflineNetworkFailure,
+  markFlightRetrying,
+  markListRetrying,
+} from "@/lib/briefing-trust";
 
 const MAX_QUERY_RETRIES = 2;
 const DEFAULT_STALE_TIME_MS = 30_000;
 const DEFAULT_GC_TIME_MS = 5 * 60_000;
+export const LIST_RETRY_DELAY_MS = 500;
 
 function extractHttpStatus(error: unknown): number | undefined {
   if (typeof error !== "object" || error === null) {
@@ -35,6 +42,27 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
   }
   const status = extractHttpStatus(error);
   if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    return false;
+  }
+  return true;
+}
+
+// one quick retry for the lists a pilot waits for
+export function shouldRetryListQuery(failureCount: number, error: unknown): boolean {
+  if (failureCount >= 1) {
+    return false;
+  }
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return false;
+  }
+  if (isOfflineNetworkFailure(error)) {
+    return false;
+  }
+  if (isTimeoutError(error) || (error instanceof Error && error.name === "AbortError")) {
+    return false;
+  }
+  const status = getApiErrorStatus(error);
+  if (status !== null && status >= 400 && status < 500) {
     return false;
   }
   return true;
@@ -79,7 +107,7 @@ export function attachOnlineReconnectRefetch(queryClient: QueryClient): () => vo
         markListRetrying();
       } else if (key.length === 2 && key[0] === "flights" && typeof key[1] === "string") {
         const failure = getFlightFailureState(key[1]);
-        if (failure && failure.source !== "refresh") {
+        if (failure) {
           markFlightRetrying(key[1]);
         }
       }

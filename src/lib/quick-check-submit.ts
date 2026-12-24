@@ -5,16 +5,21 @@ import { createFlight, listFlights } from "@/api";
 import {
   ApiRequestError,
   extractValidationMessages,
+  isApiErrorStatus,
   isTimeoutError,
   unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { receiveFlight, receiveFlightList } from "@/lib/briefing-runs";
-import { isOfflineNetworkFailure } from "@/lib/briefing-trust";
+import {
+  clearListFailure,
+  isOfflineNetworkFailure,
+  recordListOnlineFailure,
+} from "@/lib/briefing-trust";
 import { formatFlightTitle } from "@/lib/flights";
 import {
+  ACTIVITY_QUERY_KEY,
   FLIGHTS_QUERY_KEY,
-  flightDetailQueryKey,
   QUICK_CHECK_DEFAULTS_QUERY_KEY,
 } from "@/lib/query-keys";
 
@@ -114,8 +119,22 @@ function scheduleOfflineAbortReconnectRefetch(queryClient: QueryClient, requestI
       void queryClient
         .fetchQuery({
           queryKey: FLIGHTS_QUERY_KEY,
-          queryFn: async ({ signal }) =>
-            receiveFlightList(queryClient, unwrapApiResult(await listFlights({ signal }))),
+          // this stays the query's function until a list is mounted again, so it records like theirs
+          queryFn: async ({ signal }) => {
+            try {
+              const data = unwrapApiResult(await listFlights({ signal }));
+              clearListFailure();
+              return receiveFlightList(queryClient, data);
+            } catch (error) {
+              if (!signal.aborted && !isOfflineNetworkFailure(error)) {
+                recordListOnlineFailure(
+                  "Could not load your flights.",
+                  isApiErrorStatus(error, 401) ? "unauthorized" : "error",
+                );
+              }
+              throw error;
+            }
+          },
         })
         .catch((error) => {
           console.error("Failed to refresh flights list after reconnect:", error);
@@ -215,9 +234,9 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
         return;
       }
       activeController = null;
-      const { flight } = receiveFlight(input.queryClient, created);
-      input.queryClient.setQueryData(flightDetailQueryKey(created.id), flight);
+      receiveFlight(input.queryClient, created);
       void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+      void input.queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
       void input.queryClient.invalidateQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });
 
       const activeNavigator = quickCheckNavigators.values().next().value;
@@ -272,6 +291,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
           reconnectedAfterOfflineAbort: false,
         });
         void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+        void input.queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
         return;
       }
 

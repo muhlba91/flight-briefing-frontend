@@ -17,8 +17,12 @@ import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { Toaster } from "@/components/ui/toast";
 import { AuthProvider } from "@/lib/auth";
-import { receiveFlight, resetBriefingRuns } from "@/lib/briefing-runs";
-import { recordFlightOnlineFailure, resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { resetBriefingRuns } from "@/lib/briefing-runs";
+import {
+  getFlightFailureState,
+  recordFlightOnlineFailure,
+  resetBriefingTrustStore,
+} from "@/lib/briefing-trust";
 import { createQueryClient } from "@/lib/query";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
@@ -223,7 +227,7 @@ const RUNS: ReadonlyArray<[string, () => BriefingJob | null, boolean]> = [
   ["expired", () => makeRun("expired"), false],
 ];
 
-const FAILURES = ["none", "failed refresh", "timed out refresh"] as const;
+const FAILURES = ["none", "failed read"] as const;
 
 describe("no rating without a completed, confirmed briefing", () => {
   const cases = RUNS.flatMap(([name, job, isOverdue]) =>
@@ -256,15 +260,12 @@ describe("no rating without a completed, confirmed briefing", () => {
         cleanup();
         resetBriefingRuns();
         resetBriefingTrustStore();
-        if (failure !== "none") {
-          recordFlightOnlineFailure(FLIGHT_ID, "error", "failed", {
-            source: "refresh",
-            snapshotIdAtFailure: hasSnapshot ? SNAPSHOT_ID : null,
-            isTimeout: failure === "timed out refresh",
-          });
-        }
         const view = open(flight, undefined, path);
         await screen.findByText(TITLE);
+        // after the load, which would end an earlier one
+        if (failure !== "none") {
+          act(() => recordFlightOnlineFailure(FLIGHT_ID, "error", "failed"));
+        }
 
         if (mayShowGreen) {
           await waitFor(() => expect(greens(view.container)).toBeGreaterThan(0));
@@ -408,6 +409,7 @@ describe("a refresh of an existing briefing", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await view.user.click(close);
     expect(screen.queryByText("Refresh canceled")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: TITLE })).toHaveFocus();
   });
 
   test("degrades a failed refresh which only the server remembers", async () => {
@@ -496,19 +498,6 @@ describe("a refresh of an existing briefing", () => {
     expect(await screen.findByText(/possible again in 12 s\./)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(greens(view.container)).toBeGreaterThan(0);
-  });
-
-  test("degrades at once on 503", async () => {
-    const view = open(detail(null, greenSnapshot()), (request, path) =>
-      request.method === "POST" && path.endsWith("/refresh")
-        ? jsonResponse({ message: "queue full" }, 503, { "Retry-After": "30" })
-        : undefined,
-    );
-
-    await view.user.click(await findButton("Refresh"));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh the briefing.");
-    expect(greens(view.container)).toBe(0);
   });
 
   test("handles 409 when marking", async () => {
@@ -932,57 +921,6 @@ describe("notices which have ended", () => {
     await screen.findByText("Refreshing", { selector: "p" });
     expect(screen.queryByText("Refresh canceled")).not.toBeInTheDocument();
   });
-
-  test("keeps a degradation when a refresh is accepted after a 503", async () => {
-    let posts = 0;
-    const view = serve(detail(null, greenSnapshot()), FLIGHT_PATH, (request, path) => {
-      if (request.method === "POST") {
-        posts += 1;
-        return posts === 1
-          ? jsonResponse({ message: "queue full" }, 503)
-          : accepted(detail(null, greenSnapshot()));
-      }
-      return path.endsWith("/briefing-status")
-        ? statusResponse(makeRun("running"), SNAPSHOT_ID)
-        : undefined;
-    });
-
-    await view.user.click(await findButton("Refresh"));
-    await view.user.click(await findButton("Retry"));
-    await findButton("Cancel");
-
-    expect(greens(view.container)).toBe(0);
-    await view.goTo("/");
-    await screen.findByText(TITLE);
-    expect(greens(view.container)).toBe(0);
-  });
-});
-
-describe("a failure which only the app knows", () => {
-  test("outlasts a 404 on a later read", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    let isMissing = false;
-    const view = serve(detail(null, greenSnapshot()), FLIGHT_PATH, (request, path) => {
-      if (request.method === "POST") {
-        return jsonResponse({ message: "queue full" }, 503);
-      }
-      return isMissing && path === API_PATH
-        ? jsonResponse({ message: "not found" }, 404)
-        : undefined;
-    });
-    await view.user.click(await findButton("Refresh"));
-    await screen.findByRole("alert");
-
-    isMissing = true;
-    await act(() => view.queryClient.invalidateQueries({ queryKey: ["flights", FLIGHT_ID] }));
-    await screen.findByRole("heading", { name: "Flight not found" });
-    isMissing = false;
-    await act(() => view.queryClient.invalidateQueries({ queryKey: ["flights", FLIGHT_ID] }));
-
-    await screen.findByRole("heading", { name: TITLE });
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh the briefing.");
-    expect(greens(view.container)).toBe(0);
-  });
 });
 
 describe("a read which was pending while a newer briefing was reported", () => {
@@ -1061,9 +999,9 @@ describe("a refused refresh", () => {
 
     await view.user.click(await findButton("Refresh"));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The briefing server is busy. Try again in 30 s.",
-    );
+    expect(
+      await screen.findByText("The briefing server is busy. Try again in 30 s."),
+    ).toBeInTheDocument();
   });
 });
 
@@ -1071,21 +1009,23 @@ describe("an answer which confirms nothing", () => {
   const OTHER_ID = "00000000-0000-4000-8000-000000000803";
 
   test("keeps GREEN stale when a late read has a lower sequence and another snapshot", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
     const current = detail(null, greenSnapshot(), false, 5);
     let isLate = false;
+    let isHeld = false;
     const view = serve(current, FLIGHT_PATH, (request, path) => {
-      if (request.method === "POST") {
-        return jsonResponse({ message: "queue full" }, 503);
-      }
       if (isLate && path === API_PATH) {
         isLate = false;
+        isHeld = true;
         return jsonResponse(detail(null, { ...greenSnapshot(), id: OTHER_ID }, false, 1));
       }
-      return undefined;
+      // the read which follows stays pending, so that the late one is what is shown
+      return isHeld && path === API_PATH
+        ? new Promise<Response>((_, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason));
+          })
+        : undefined;
     });
-    await view.user.click(await findButton("Refresh"));
-    await screen.findByRole("alert");
+    await screen.findAllByText("● GREEN");
     await view.goTo("/");
     view.queryClient.removeQueries({ queryKey: ["flights", FLIGHT_ID] });
 
@@ -1093,36 +1033,63 @@ describe("an answer which confirms nothing", () => {
     await view.goTo(FLIGHT_PATH);
 
     await waitFor(() => expect(isLate).toBe(false));
-    expect(await screen.findByRole("alert")).toHaveTextContent("The briefing server is busy.");
+    expect(await screen.findByText("Loading the new briefing")).toBeInTheDocument();
     expect(greens(view.container)).toBe(0);
   });
 
-  test("records a refused refresh against the reported snapshot, not the shown one", async () => {
+  // a failed read of the flight; `then` lets one more read through and holds all others
+  async function failedRead(answer?: () => Response) {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const answer = deferred();
-    const reload = deferred();
-    let isReported = false;
-    const view = serve(detail(null, greenSnapshot()), FLIGHT_PATH, (request, path) => {
+    const reads: { next: "answered" | "broken" | "one more" | "held" } = { next: "answered" };
+    let posts = 0;
+    const view = serve(detail(null, greenSnapshot(), false, 5), FLIGHT_PATH, (request, path) => {
       if (request.method === "POST") {
-        return answer.promise;
+        posts += 1;
+        return accepted(detail(null, greenSnapshot(), false, 6));
       }
-      return isReported && path === API_PATH ? reload.promise : undefined;
+      if (path !== API_PATH || reads.next === "answered") {
+        return undefined;
+      }
+      if (reads.next === "broken") {
+        return jsonResponse({ message: "boom" }, 500);
+      }
+      if (reads.next === "one more") {
+        reads.next = "held";
+        return answer?.();
+      }
+      return new Promise<Response>((_, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason));
+      });
     });
+    await screen.findAllByText("● GREEN");
+    reads.next = "broken";
+    await act(() => view.queryClient.invalidateQueries({ queryKey: ["flights", FLIGHT_ID] }));
+    await screen.findByRole("alert", {}, { timeout: 3_000 });
+    expect(greens(view.container)).toBe(0);
+    return { view, reads, posts: () => posts };
+  }
+
+  test("keeps GREEN stale after a failed read when a refresh is accepted", async () => {
+    const { view, reads, posts } = await failedRead();
+    reads.next = "held";
+
     await view.user.click(await findButton("Refresh"));
-    const newer = detail(makeRun("canceled"), { ...greenSnapshot(), id: NEWER_ID }, false, 2);
-    // another request reports the newer briefing while the refresh is still unanswered
-    isReported = true;
-    act(() => void receiveFlight(view.queryClient, newer));
-    await screen.findByText("Loading the new briefing", {}, { timeout: 3_000 });
 
-    await act(async () => answer.resolve(jsonResponse({ message: "queue full" }, 503)));
-    await screen.findByRole("alert");
-    await act(async () => reload.resolve(jsonResponse(newer)));
+    await waitFor(() => expect(posts()).toBe(1));
+    await findButton("Cancel");
+    expect(greens(view.container)).toBe(0);
+  });
 
-    await waitFor(() =>
-      expect(screen.queryByText("Loading the new briefing")).not.toBeInTheDocument(),
+  test("keeps GREEN stale after a failed read when a late read has a lower sequence", async () => {
+    const { view, reads } = await failedRead(() =>
+      jsonResponse(detail(null, greenSnapshot(), false, 1)),
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("The briefing server is busy.");
+    reads.next = "one more";
+
+    await act(() => view.queryClient.invalidateQueries({ queryKey: ["flights", FLIGHT_ID] }));
+
+    expect(reads.next).toBe("held");
+    expect(view.queryClient.getQueryState(["flights", FLIGHT_ID])?.status).toBe("success");
     expect(greens(view.container)).toBe(0);
   });
 
@@ -1241,7 +1208,7 @@ describe("a refresh which may have left a run behind", () => {
     ["a dropped connection", dropped],
     ["a 500", () => jsonResponse({ message: "broken" }, 500)],
     ["a 502", () => jsonResponse({ message: "bad gateway" }, 502)],
-  ])("shows the run after %s and keeps the failure", async (_name, failure) => {
+  ])("shows the run which %s left behind", async (_name, failure) => {
     const view = refreshing(() => {
       view.server.flight = detail(makeRun("running"), greenSnapshot(), false, 2);
       return failure();
@@ -1250,10 +1217,8 @@ describe("a refresh which may have left a run behind", () => {
     await view.user.click(await findButton("Refresh"));
 
     expect(await screen.findByText("Refreshing", { selector: "p" })).toBeInTheDocument();
-    expect(
-      screen.getByText(/GREEN ratings are shown as stale until a refresh succeeds\./),
-    ).toBeInTheDocument();
-    expect(greens(view.container)).toBe(0);
+    expect(screen.queryByText(STALE_SENTENCE)).not.toBeInTheDocument();
+    expect(greens(view.container)).toBeGreaterThan(0);
   });
 });
 
@@ -1508,14 +1473,18 @@ function timedOut(): Response {
 }
 
 describe("page and list on an unknown result", () => {
-  async function expectRefreshing(view: ReturnType<typeof serve>) {
+  async function expectRefreshing(view: ReturnType<typeof serve>, isDegraded = true) {
+    const expectRating = () =>
+      isDegraded
+        ? expect(greens(view.container)).toBe(0)
+        : expect(greens(view.container)).toBeGreaterThan(0);
     expect(await screen.findByText("Refreshing", { selector: "p" })).toBeInTheDocument();
     expect(screen.queryByText("Result unknown")).not.toBeInTheDocument();
-    expect(greens(view.container)).toBe(0);
+    expectRating();
     await view.goTo("/");
     expect(await screen.findByText("Refreshing", { selector: "span" })).toBeInTheDocument();
     expect(screen.queryByText("Result unknown")).not.toBeInTheDocument();
-    expect(greens(view.container)).toBe(0);
+    expectRating();
   }
 
   test("agree after a status check", async () => {
@@ -1549,7 +1518,7 @@ describe("page and list on an unknown result", () => {
 
     await view.user.click(await findButton("Refresh"));
 
-    await expectRefreshing(view);
+    await expectRefreshing(view, false);
   });
 
   test("agree while the first status request of an overdue run is pending", async () => {
@@ -1808,8 +1777,8 @@ describe("an accepted answer", () => {
     await view.user.click(await findButton("Refresh"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(FAILED_TITLE);
-    expect(greens(view.container)).toBe(0);
     await waitFor(() => expect(reads).toBe(2));
+    expect(greens(view.container)).toBeGreaterThan(0);
   });
 });
 
@@ -2089,9 +2058,82 @@ describe("a first check which is being started or canceled", () => {
     });
 
     await view.user.click(await findButton("Cancel"));
-    await screen.findByText("Could not cancel the check.");
+    await waitFor(() => expect(view.queryClient.isMutating()).toBe(0));
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(reads).toBe(1);
+    // the session banner says it
+    expect(screen.queryByText("Could not cancel the check.")).not.toBeInTheDocument();
+  });
+});
+
+describe("a refresh which is not accepted after a failed read", () => {
+  // no read succeeds after the retry, which would end the retrying by itself
+  async function retryFailed(answer: () => Response | Promise<Response>) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isAsked = false;
+    const view = open(detail(null, greenSnapshot()), (request, path) => {
+      if (request.method === "POST" && path.endsWith("/refresh")) {
+        isAsked = true;
+        return answer();
+      }
+      // ends with the test, or its offline listener would reach into the next one
+      return isAsked && path === `/api/flights/${FLIGHT_ID}`
+        ? new Promise<Response>((_, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason));
+          })
+        : undefined;
+    });
+    await screen.findAllByText("● GREEN");
+    act(() => recordFlightOnlineFailure(FLIGHT_ID, "error", "failed"));
+    await view.user.click(await findButton("Refresh"));
+    await waitFor(() => expect(view.posts).toHaveLength(1));
+    return view;
+  }
+
+  test("does not stay on retrying after a 429", async () => {
+    await retryFailed(() => jsonResponse({ message: "cooldown" }, 429, { "Retry-After": "30" }));
+
+    await waitFor(() => expect(getFlightFailureState(FLIGHT_ID)?.retrying).toBe(false));
+  });
+
+  test("does not stay on retrying after an offline abort", async () => {
+    await retryFailed(() => new Promise<Response>(() => {}));
+    expect(getFlightFailureState(FLIGHT_ID)?.retrying).toBe(true);
+
+    act(() => setOnline(false));
+
+    await waitFor(() => expect(getFlightFailureState(FLIGHT_ID)?.retrying).toBe(false));
+    reconnectUnmounted();
+  });
+});
+
+describe("Retry on the error banner", () => {
+  test.each([
+    ["a failed read", detail(null, greenSnapshot()), `/api/flights/${FLIGHT_ID}`],
+    [
+      "a failed refresh",
+      detail(makeRun("failed"), greenSnapshot(), true),
+      `/api/flights/${FLIGHT_ID}/refresh`,
+    ],
+  ])("is disabled and keeps GREEN stale while it runs after %s", async (name, flight, held) => {
+    let isHeld = false;
+    const view = open(flight, (request, path) =>
+      isHeld && path === held
+        ? new Promise<Response>((_, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason));
+          })
+        : undefined,
+    );
+    await screen.findByRole("heading", { name: TITLE });
+    if (name === "a failed read") {
+      act(() => recordFlightOnlineFailure(FLIGHT_ID, "error", "failed"));
+    }
+    isHeld = true;
+
+    await view.user.click(await findButton("Retry"));
+
+    expect(await findButton("Retrying...")).toBeDisabled();
+    expect(greens(view.container)).toBe(0);
   });
 });

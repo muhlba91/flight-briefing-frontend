@@ -4,7 +4,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import type { BriefingSnapshotDetail, FlightDetail, FlightList, MeResponse } from "@/api";
+import type { BriefingSnapshotDetail, FlightDetail, MeResponse } from "@/api";
 import { client } from "@/api/client.gen";
 import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
@@ -1054,7 +1054,7 @@ describe("FlightBriefingPage", () => {
     expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
   });
 
-  test("shows refresh-failed alert with cached age, Retry, and no stale GREEN when manual Refresh returns 500", async () => {
+  test("keeps GREEN and offers Retry when manual Refresh returns 500", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:20:00Z"));
     const user = userEvent.setup();
@@ -1099,15 +1099,13 @@ describe("FlightBriefingPage", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => {
-      const alert = screen.getByRole("alert");
+      const alert = screen.getByRole("alert").closest('[data-slot="run-notice"]');
       expect(alert).toHaveTextContent(/could not refresh the briefing/i);
-      expect(alert).toHaveTextContent("20 min ago");
       expect(alert).not.toHaveTextContent("upstream weather 500");
       expect(alert).toHaveTextContent(/Retry/);
     });
-    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
-    expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
 
     failRefresh = false;
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -1118,7 +1116,7 @@ describe("FlightBriefingPage", () => {
     }, POLL_WAIT);
   });
 
-  test("shows refresh-failed alert with cached age, Retry, and no stale GREEN when manual Refresh hits a network error", async () => {
+  test("keeps GREEN and offers Retry when manual Refresh hits a network error", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:20:00Z"));
     const user = userEvent.setup();
@@ -1148,17 +1146,17 @@ describe("FlightBriefingPage", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => {
-      const alert = screen.getByRole("alert");
+      const alert = screen.getByRole("alert").closest('[data-slot="run-notice"]');
       expect(alert).toHaveTextContent(/could not refresh the briefing/i);
-      expect(alert).toHaveTextContent("20 min ago");
       expect(alert).toHaveTextContent(/Retry/);
     });
-    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
-    expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
+    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
   });
 
   test("switches to Flight not found with zero GREEN when manual Refresh returns 404", async () => {
     const user = userEvent.setup();
+    let isDeleted = false;
 
     client.setConfig({
       baseUrl: window.location.origin,
@@ -1167,9 +1165,12 @@ describe("FlightBriefingPage", () => {
         const url = new URL(req.url, window.location.origin);
         if (url.pathname === "/api/me") return jsonResponse(makeMe());
         if (url.pathname === `/api/flights/${FLIGHT_ID}` && req.method === "GET") {
-          return jsonResponse(makeFlightDetail());
+          return isDeleted
+            ? jsonResponse({ message: "flight not found" }, 404)
+            : jsonResponse(makeFlightDetail());
         }
         if (url.pathname === `/api/flights/${FLIGHT_ID}/refresh` && req.method === "POST") {
+          isDeleted = true;
           return jsonResponse({ message: "flight not found" }, 404);
         }
         return jsonResponse({ message: "not found" }, 404);
@@ -1346,181 +1347,6 @@ describe("FlightBriefingPage", () => {
     expect(changeSection).not.toHaveTextContent("PURPLE · stale");
   });
 
-  test("persists failed manual Refresh across navigating to Home and back until a refresh succeeds", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
-    const user = userEvent.setup();
-    let failRefresh = true;
-
-    const flightsList: FlightList = {
-      items: [
-        {
-          id: FLIGHT_ID,
-          title: "Quick check: LZA1",
-          target_aerodrome: "LZA1",
-          etd_utc: "2026-12-26T10:00:00Z",
-          registration: "ZZ-TST1",
-          keep: false,
-          briefing_job: null,
-          refreshing: false,
-          refresh_failed: false,
-          briefing_sequence: 1,
-          created_at: "2026-12-26T09:05:00Z",
-          updated_at: "2026-12-26T09:05:00Z",
-          latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
-          latest_snapshot_created_at: "2026-12-26T09:05:00Z",
-          overall: { rating: "green" },
-          auto_direction: { rating: "green" },
-          oldest_input_at: "2026-12-26T09:00:00Z",
-          earliest_green_stale_at: "2026-12-26T10:20:00Z",
-          has_exceeds_red: false,
-        },
-      ],
-    };
-
-    let snapshotId = makeBaseSnapshot().id;
-
-    client.setConfig({
-      baseUrl: window.location.origin,
-      fetch: vi.fn(async (input: RequestInfo | URL) => {
-        const req = input instanceof Request ? input : new Request(input);
-        const url = new URL(req.url, window.location.origin);
-        if (url.pathname === "/api/me") return jsonResponse(makeMe());
-        if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse(flightsList);
-        }
-        if (url.pathname === `/api/flights/${FLIGHT_ID}` && req.method === "GET") {
-          return jsonResponse(
-            makeFlightDetail({
-              latest_snapshot: makeBaseSnapshot({ id: snapshotId }),
-              briefing_sequence: snapshotId === NEWER_SNAPSHOT_ID ? 3 : 1,
-            }),
-          );
-        }
-        if (url.pathname === `/api/flights/${FLIGHT_ID}/refresh` && req.method === "POST") {
-          if (failRefresh) {
-            return jsonResponse({ message: "upstream weather 500" }, 500);
-          }
-          return accepted(makeFlightDetail());
-        }
-        if (url.pathname === `/api/flights/${FLIGHT_ID}/briefing-status`) {
-          snapshotId = NEWER_SNAPSHOT_ID;
-          return statusResponse(makeRun("succeeded"), snapshotId, '"2"', false, 3);
-        }
-        return jsonResponse({ message: "not found" }, 404);
-      }),
-    });
-
-    const { container } = renderBriefingRoute();
-
-    await waitFor(() => {
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
-    });
-
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/could not refresh the briefing/i);
-    });
-    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
-
-    // navigate to Home: flight row must also stay degraded
-    await user.click(screen.getAllByRole("link", { name: "Flights" })[0]);
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Flights" })).toBeInTheDocument();
-      expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
-    });
-    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
-    expect(screen.getByText("◆ PURPLE · stale")).toBeInTheDocument();
-
-    // navigate back to Briefing: failed-refresh banner and degraded state must persist
-    await user.click(screen.getByRole("link", { name: /Quick check: LZA1/ }));
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Quick check: LZA1" })).toBeInTheDocument();
-    });
-    expect(screen.getByRole("alert")).toHaveTextContent(/could not refresh the briefing/i);
-    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
-    expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
-
-    // Retry succeeds and clears failure
-    failRefresh = false;
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => {
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
-    }, POLL_WAIT);
-  });
-
-  test("keeps failed-refresh banner and degraded state while Retry is in flight until request resolves", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
-    const user = userEvent.setup();
-    let refreshAttempt = 0;
-    let resolveSecondRefresh: ((res: Response) => void) | null = null;
-
-    let snapshotId = makeBaseSnapshot().id;
-
-    client.setConfig({
-      baseUrl: window.location.origin,
-      fetch: vi.fn(async (input: RequestInfo | URL) => {
-        const req = input instanceof Request ? input : new Request(input);
-        const url = new URL(req.url, window.location.origin);
-        if (url.pathname === "/api/me") return jsonResponse(makeMe());
-        if (url.pathname === `/api/flights/${FLIGHT_ID}` && req.method === "GET") {
-          return jsonResponse(
-            makeFlightDetail({
-              latest_snapshot: makeBaseSnapshot({ id: snapshotId }),
-              briefing_sequence: snapshotId === NEWER_SNAPSHOT_ID ? 3 : 1,
-            }),
-          );
-        }
-        if (url.pathname === `/api/flights/${FLIGHT_ID}/refresh` && req.method === "POST") {
-          refreshAttempt += 1;
-          if (refreshAttempt === 1) {
-            return jsonResponse({ message: "upstream weather 500" }, 500);
-          }
-          return await new Promise<Response>((resolve) => {
-            resolveSecondRefresh = resolve;
-          });
-        }
-        if (url.pathname === `/api/flights/${FLIGHT_ID}/briefing-status`) {
-          snapshotId = NEWER_SNAPSHOT_ID;
-          return statusResponse(makeRun("succeeded"), snapshotId, '"2"', false, 3);
-        }
-        return jsonResponse({ message: "not found" }, 404);
-      }),
-    });
-
-    const { container } = renderBriefingRoute();
-
-    await waitFor(() => {
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
-    });
-
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/could not refresh the briefing/i);
-    });
-
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-
-    // while Retry is still in flight: banner stays visible, button shows Retrying..., zero GREEN
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Retrying..." })).toBeDisabled();
-    });
-    expect(screen.getByRole("alert")).toHaveTextContent(/could not refresh the briefing/i);
-    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
-    expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
-
-    act(() => {
-      resolveSecondRefresh?.(accepted(makeFlightDetail()));
-    });
-
-    await waitFor(() => {
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
-    }, POLL_WAIT);
-  });
-
   test("refetches active flight query on reconnect and does not restore GREEN until refetch resolves", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
@@ -1594,7 +1420,7 @@ describe("FlightBriefingPage", () => {
     });
   });
 
-  test("times out hanging manual Refresh, shows failed-refresh banner with Retry, and degrades GREEN", async () => {
+  test("times out hanging manual Refresh, keeps GREEN and offers Retry", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     setRequestTimeoutMs(500);
@@ -1633,16 +1459,15 @@ describe("FlightBriefingPage", () => {
     });
 
     await waitFor(() => {
-      const alert = screen.getByRole("alert");
+      const alert = screen.getByRole("alert").closest('[data-slot="run-notice"]');
       expect(alert).toHaveTextContent(/could not refresh the briefing/i);
       expect(alert).toHaveTextContent(/Retry/);
     });
-    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
-    expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
   });
 
-  test("refetches the flight after a timed-out Refresh and clears the banner for a newer snapshot", async () => {
+  test("refetches the flight after a timed-out Refresh and ends the notice for a newer snapshot", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     setRequestTimeoutMs(500);
@@ -1701,11 +1526,11 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(/could not refresh the briefing/i);
-    expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
+    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
     expect(flightGetCalls).toBeGreaterThan(getCallsBeforeTimeout);
     expect(queryClient.getQueryState(["flights"])?.isInvalidated).toBe(true);
 
-    // the refetch after a second timeout returns a newer snapshot, which clears the banner
+    // the refetch after a second timeout returns a newer snapshot, which ends the notice
     returnNewerSnapshotOnNextGet = true;
     await act(async () => {
       screen.getByRole("button", { name: "Retry" }).click();
@@ -1777,7 +1602,11 @@ describe("FlightBriefingPage", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
     });
-    expect(document.activeElement).toBe(screen.getByRole("alert"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("alert").closest('[data-slot="run-notice"]'),
+      ),
+    );
 
     // (c) when Retry succeeds and the error banner unmounts, focus must not drop to document.body
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -1831,9 +1660,7 @@ describe("FlightBriefingPage", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Retrying..." })).toBeDisabled();
-    });
+    await waitFor(() => expect(refreshAttempt).toBe(2));
 
     // Transition offline mid-retry: must abort immediately without waiting 65s
     act(() => {
@@ -1842,13 +1669,13 @@ describe("FlightBriefingPage", () => {
 
     await waitFor(() => {
       expect(secondRefreshAborted).toBe(true);
-      expect(screen.queryByRole("button", { name: "Retrying..." })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Refreshing" })).not.toBeInTheDocument();
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const offlineBanner = screen.getByText(/Offline, as of 0900Z/i).closest('[role="status"]');
     expect(offlineBanner).toBeInTheDocument();
     expect(screen.queryByText(/Could not refresh the briefing/i)).not.toBeInTheDocument();
-    expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
   });
 
   test("shows plain-language error banner without raw server text on 500 and logs detail via console.error", async () => {

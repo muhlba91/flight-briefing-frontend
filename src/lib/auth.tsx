@@ -24,7 +24,7 @@ import {
 import { pauseSignedOutRuns, resetBriefingRuns, resumeSignedOutRuns } from "@/lib/briefing-runs";
 import { resetBriefingTrustStore } from "@/lib/briefing-trust";
 import { useReconnectRefetch } from "@/lib/query";
-import { ME_QUERY_KEY } from "@/lib/query-keys";
+import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY } from "@/lib/query-keys";
 import { resetQuickCheckSubmit } from "@/lib/quick-check-submit";
 import { isThemePreference, useOptionalTheme } from "@/lib/theme";
 
@@ -204,6 +204,8 @@ export function AuthProvider({
 
   const hadSessionRef = useRef(false);
   const loggingOutRef = useRef(false);
+  // the session expired and has not been confirmed again
+  const isExpiredRef = useRef(false);
   const syncedServerThemeRef = useRef<string | null>(null);
   const lastAuthenticatedUserIdRef = useRef<string | null>(null);
 
@@ -225,7 +227,11 @@ export function AuthProvider({
         void queryClient.resetQueries({
           predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0],
         });
+      } else if (isExpiredRef.current) {
+        // only a read may end the failures which the expired session left
+        void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, refetchType: "all" });
       }
+      isExpiredRef.current = false;
       lastAuthenticatedUserIdRef.current = data.user_id;
       setCsrfToken(data.csrf_token);
       hadSessionRef.current = true;
@@ -259,6 +265,7 @@ export function AuthProvider({
         return;
       }
       if (hadSessionRef.current) {
+        isExpiredRef.current = true;
         setSessionExpired(true);
         pauseSignedOutRuns();
       } else {
@@ -286,6 +293,7 @@ export function AuthProvider({
     try {
       serverRevoked = await cleanupPromise;
       hadSessionRef.current = false;
+      isExpiredRef.current = false;
       lastAuthenticatedUserIdRef.current = null;
       syncedServerThemeRef.current = null;
       setLogoutFailed(!serverRevoked);

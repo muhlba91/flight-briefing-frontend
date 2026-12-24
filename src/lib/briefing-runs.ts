@@ -5,24 +5,47 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import {
   type BriefingJob,
+  type BriefingJobList,
+  type BriefingJobListItem,
+  type BriefingRunAccepted,
   type BriefingStatus,
   cancelBriefingJob,
   type FlightDetail,
   type FlightList,
   type FlightSummary,
   getBriefingStatus,
+  refreshFlight,
 } from "@/api";
-import { toServerTimeMs, unwrapApiResult } from "@/lib/api-client";
+import {
+  ApiRequestError,
+  isApiErrorStatus,
+  toServerTimeMs,
+  unwrapAccepted,
+  unwrapApiResult,
+} from "@/lib/api-client";
 import {
   clearFlightFailure,
   type FlightReport,
   getFlightFailureState,
+  getListFailureState,
   isActiveRun,
+  isFailedRun,
+  isOfflineNetworkFailure,
+  markFlightRetrying,
   RESULT_UNKNOWN_AFTER_MS,
+  RUN_FAILED_MESSAGE,
+  recordFlightOnlineFailure,
+  recordListOnlineFailure,
+  stopFlightRetrying,
   toFlightReport,
 } from "@/lib/briefing-trust";
 import { useIsOffline } from "@/lib/online";
-import { FLIGHTS_QUERY_KEY, flightDetailQueryKey, ME_QUERY_KEY } from "@/lib/query-keys";
+import {
+  ACTIVITY_QUERY_KEY,
+  FLIGHTS_QUERY_KEY,
+  flightDetailQueryKey,
+  ME_QUERY_KEY,
+} from "@/lib/query-keys";
 
 // the last step repeats
 const POLL_DELAYS_MS = [1_000, 2_000, 5_000] as const;
@@ -64,6 +87,8 @@ const IDLE_VIEW: BriefingRunView = {
 const runs = new Map<string, Run>();
 const listeners = new Set<() => void>();
 let listening = false;
+// raised when a session ends, so that nothing of it is written afterwards
+let session = 0;
 
 function notify(): void {
   for (const listener of listeners) {
@@ -148,12 +173,6 @@ function takeIn(flightId: string, report: FlightReport): boolean {
       : isActiveRun(job) && performance.now() >= run.deadlineMs,
     signedOut: isSameActiveRun && run.view.signedOut,
   });
-
-  // a failure which only the app knows ends with another snapshot
-  const failure = getFlightFailureState(flightId);
-  if (failure?.source === "refresh" && failure.snapshotIdAtFailure !== report.snapshotId) {
-    clearFlightFailure(flightId);
-  }
   return true;
 }
 
@@ -228,18 +247,90 @@ export function receiveFlightList(queryClient: QueryClient, list: FlightList): F
   return { ...list, items };
 }
 
-export function reloadFlight(flightId: string, queryClient: QueryClient): void {
+async function reloadFlights(flightIds: readonly string[], queryClient: QueryClient) {
+  const keys = [...flightIds.map(flightDetailQueryKey), FLIGHTS_QUERY_KEY];
   // also inactive queries, so that no cached briefing outlives its run
-  void queryClient.invalidateQueries({
-    queryKey: flightDetailQueryKey(flightId),
-    exact: true,
-    refetchType: "all",
+  await Promise.all(
+    keys.map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "all" }),
+    ),
+  );
+}
+
+// also counts an offline abort, which the queries do not record, and a read which was given up
+function recordFailedReads(flightId: string, queryClient: QueryClient): void {
+  const hasFailed = (queryKey: readonly string[]) => {
+    const state = queryClient.getQueryState(queryKey);
+    const isGivenUp = state?.isInvalidated && state.fetchStatus === "idle";
+    return state?.status === "error" || (state?.data !== undefined && isGivenUp);
+  };
+  if (hasFailed(flightDetailQueryKey(flightId)) && !getFlightFailureState(flightId)) {
+    recordFlightOnlineFailure(flightId, "error", "Could not load the briefing from the server.");
+  }
+  if (hasFailed(FLIGHTS_QUERY_KEY) && !getListFailureState()) {
+    recordListOnlineFailure("Could not load your flights.");
+  }
+}
+
+// after a failed request the server may know more than the cache, which only a read can rule out
+function readAfterFailure(flightId: string, queryClient: QueryClient): void {
+  const started = session;
+  void reloadFlights([flightId], queryClient).then(() => {
+    if (started === session) {
+      recordFailedReads(flightId, queryClient);
+    }
   });
-  void queryClient.invalidateQueries({
-    queryKey: FLIGHTS_QUERY_KEY,
-    exact: true,
-    refetchType: "all",
+}
+
+// Taken in before the flight is read, so that no view shows the old rating meanwhile. The sequence
+// stays, so that the server's next answer replaces this one.
+function takeInEnded(run: Run, report: FlightReport, job: BriefingJob): boolean {
+  const known = report.job;
+  const isSameRun = known?.id === job.id;
+  // the list may be the older answer
+  const isOlder = known && Date.parse(job.enqueued_at) < Date.parse(known.enqueued_at);
+  if ((isSameRun && known.state === job.state) || isOlder) {
+    return false;
+  }
+  const hasFailed = isFailedRun(job);
+  // otherwise there may be a briefing which is not shown yet
+  const isSnapshotKept = hasFailed || (job.state === "canceled" && isSameRun);
+  stopTimers(run);
+  run.readAgain.clear();
+  setView(run, {
+    ...IDLE_VIEW,
+    report: {
+      ...report,
+      job,
+      refreshFailed: hasFailed || report.refreshFailed,
+      snapshotId: isSnapshotKept ? report.snapshotId : null,
+    },
   });
+  return true;
+}
+
+// a run can end while only the activity list is read, which leaves the cached flight behind
+export function reloadEndedRuns(
+  items: readonly BriefingJobListItem[],
+  queryClient: QueryClient,
+): void {
+  const seen = new Set<string>();
+  const ended: string[] = [];
+  for (const { flight, job } of items) {
+    // the list is newest first
+    if (seen.has(flight.id)) {
+      continue;
+    }
+    seen.add(flight.id);
+    const run = runs.get(flight.id);
+    const report = run?.view.report;
+    if (run && report && !isActiveRun(job) && takeInEnded(run, report, job)) {
+      ended.push(flight.id);
+    }
+  }
+  if (ended.length) {
+    void reloadFlights(ended, queryClient);
+  }
 }
 
 function applyStatus(flightId: string, status: BriefingStatus, queryClient: QueryClient): boolean {
@@ -254,7 +345,7 @@ function applyStatus(flightId: string, status: BriefingStatus, queryClient: Quer
   if (isActiveRun(status.briefing_job)) {
     invalidateOutdated(queryClient, flightId);
   } else {
-    reloadFlight(flightId, queryClient);
+    void reloadFlights([flightId], queryClient);
   }
   return true;
 }
@@ -318,7 +409,7 @@ async function poll(flightId: string, run: Run): Promise<void> {
     // polling ends, but the limit still applies, so that the run does not stay active for good
     run.halted = true;
     if (status === 404) {
-      reloadFlight(flightId, queryClient);
+      readAfterFailure(flightId, queryClient);
     } else {
       setView(run, { ...run.view, signedOut: true });
     }
@@ -516,24 +607,100 @@ export function isResultUnknown(
   return run.unknown || (run.isOffline && trust.isRunOverdue);
 }
 
+// a 401, so that whoever passes over a refused session passes over this too
+export class SessionEndedError extends ApiRequestError {
+  constructor() {
+    super("the session of the request has ended", 401);
+  }
+}
+
+// drops the answer of a request whose session ended meanwhile
+export function inSession<T>(request: Promise<T>): Promise<T> {
+  const started = session;
+  return request.finally(() => {
+    if (started !== session) {
+      throw new SessionEndedError();
+    }
+  });
+}
+
 export async function cancelBriefingRun(
   flightId: string,
   jobId: string,
   queryClient: QueryClient,
-): Promise<void> {
+): Promise<BriefingStatus> {
   const status = unwrapApiResult(
-    await cancelBriefingJob({ path: { id: flightId, job_id: jobId } }),
+    await inSession(cancelBriefingJob({ path: { id: flightId, job_id: jobId } })),
   );
   applyStatus(flightId, status, queryClient);
+  void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY, refetchType: "all" });
+  return status;
 }
 
-export function forgetBriefingRun(flightId: string): void {
+// a refused session, a full queue and an offline abort leave nothing to read
+export function isNothingToRead(error: unknown): boolean {
+  return (
+    isOfflineNetworkFailure(error) || [401, 503].some((status) => isApiErrorStatus(error, status))
+  );
+}
+
+export function refreshFailureMessage(error: unknown): string {
+  if (!(error instanceof ApiRequestError && error.status === 503)) {
+    return RUN_FAILED_MESSAGE;
+  }
+  const wait = error.retryAfterSeconds ? `in ${error.retryAfterSeconds} s` : "later";
+  return `The briefing server is busy. Try again ${wait}.`;
+}
+
+// the only way to ask for a refresh. A request which does not get through never changes a rating:
+// only what the server then reports, or a failed read, does
+export async function requestRefresh(flightId: string, queryClient: QueryClient) {
+  markFlightRetrying(flightId);
+  let answer: BriefingRunAccepted;
+  try {
+    answer = unwrapAccepted(await inSession(refreshFlight({ path: { id: flightId } })));
+  } catch (error) {
+    console.error("failed to refresh the flight briefing:", error);
+    stopFlightRetrying(flightId);
+    // otherwise a run may have started, one has just succeeded (429) or the flight is gone (404)
+    if (!isNothingToRead(error)) {
+      readAfterFailure(flightId, queryClient);
+    }
+    throw error;
+  }
+  // an accepted run confirms nothing: a degradation stays
+  stopFlightRetrying(flightId);
+  const { flight, isCurrent } = receiveFlight(queryClient, answer.flight);
+  // a query made here would have no way to load, so a flight which was never opened gets none
+  queryClient.setQueryData<FlightDetail>(
+    flightDetailQueryKey(flight.id),
+    (cached) => cached && flight,
+  );
+  // without a snapshot there is no rating that a failure would have to degrade
+  if (isCurrent && !flight.latest_snapshot) {
+    clearFlightFailure(flightId);
+  }
+  void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+  return answer;
+}
+
+// everything this device holds about a deleted flight
+export function forgetFlight(flightId: string, queryClient: QueryClient): void {
+  clearFlightFailure(flightId);
   const run = runs.get(flightId);
   if (run) {
     stopTimers(run);
     runs.delete(flightId);
     notify();
   }
+  queryClient.removeQueries({ queryKey: flightDetailQueryKey(flightId) });
+  queryClient.setQueryData<BriefingJobList>(
+    ACTIVITY_QUERY_KEY,
+    (list) => list && { ...list, items: list.items.filter((item) => item.flight.id !== flightId) },
+    // the list is not read again by this, so it is as old as before
+    { updatedAt: queryClient.getQueryState(ACTIVITY_QUERY_KEY)?.dataUpdatedAt },
+  );
+  void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
 }
 
 export function resetBriefingRuns(): void {
@@ -541,5 +708,6 @@ export function resetBriefingRuns(): void {
     stopTimers(run);
   }
   runs.clear();
+  session += 1;
   notify();
 }

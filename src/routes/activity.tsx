@@ -1,0 +1,434 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Activity, AlertCircle, WifiOff } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import {
+  type BriefingJobFlight,
+  type BriefingJobList,
+  type BriefingJobListItem,
+  listBriefingJobs,
+} from "@/api";
+import {
+  ActivityRow,
+  findRunLink,
+  focusRunLink,
+  formatEtd,
+} from "@/components/aviation/activity-row";
+import { RunNotice } from "@/components/aviation/run-state";
+import { useDeviceClock } from "@/components/aviation/staleness";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  ApiRequestError,
+  isApiErrorStatus,
+  toServerTimeMs,
+  unwrapApiResult,
+} from "@/lib/api-client";
+import { useAuth } from "@/lib/auth";
+import {
+  isNothingToRead,
+  refreshFailureMessage,
+  reloadEndedRuns,
+  requestRefresh,
+} from "@/lib/briefing-runs";
+import {
+  formatAsOfLabel,
+  isActiveRun,
+  isFailedRun,
+  isOfflineNetworkFailure,
+} from "@/lib/briefing-trust";
+import { formatFlightTitle } from "@/lib/flights";
+import { focusAlertIfSafe, isSafeToMoveFocus } from "@/lib/focus";
+import { useIsOffline } from "@/lib/online";
+import { LIST_RETRY_DELAY_MS, shouldRetryListQuery } from "@/lib/query";
+import { ACTIVITY_QUERY_KEY } from "@/lib/query-keys";
+import type { TimeDisplay } from "@/lib/time";
+import { useCooldown } from "@/lib/use-cooldown";
+
+const LIMIT = 50;
+const POLL_INTERVAL_MS = 5_000;
+const RECOVERY_INTERVAL_MS = 30_000;
+const DELETION_NOTICE_MS = 24 * 60 * 60_000;
+
+type RetryNotice =
+  | { kind: "deleted" }
+  // the number of list reads which had succeeded when the answer came
+  | { kind: "already_running"; flightId: string; reads: number }
+  | { kind: "cooldown"; flightId: string }
+  // the newest listed run of the flight when the request was sent
+  | { kind: "failed"; message: string; flightId: string; runId: string | undefined };
+
+// what a run's place in the list, newest first, says about it
+function describePlaces(items: readonly BriefingJobListItem[]) {
+  const seen = new Set<string>();
+  const withLaterResult = new Set<string>();
+  return items.map((item) => {
+    const { flight, job } = item;
+    const place = {
+      item,
+      // only the newest run of a flight: a later one has replaced the older ones
+      isRetryable: !seen.has(flight.id) && (isFailedRun(job) || job.state === "canceled"),
+      // the backend keeps the last failed or expired run until a later one ends with a result
+      isKept: isFailedRun(job) && !withLaterResult.has(flight.id),
+    };
+    seen.add(flight.id);
+    if (job.state === "succeeded" || isFailedRun(job)) {
+      withLaterResult.add(flight.id);
+    }
+    return place;
+  });
+}
+
+function RetryDialog({
+  item,
+  timeDisplay,
+  isBlocked,
+  onClose,
+  onConfirm,
+}: {
+  item: BriefingJobListItem | null;
+  timeDisplay: TimeDisplay;
+  isBlocked: boolean;
+  onClose: () => void;
+  onConfirm: (flight: BriefingJobFlight) => void;
+}) {
+  return (
+    <Dialog open={item !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+      {item ? (
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <DialogHeader className="pr-4">
+            <DialogTitle>Check the weather again?</DialogTitle>
+            <DialogDescription className="break-words">
+              This starts a new check for {formatFlightTitle(item.flight)}, ETD{" "}
+              {formatEtd(item.flight.etd_utc, timeDisplay)}. The previous check stays in the list.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+              Close
+            </Button>
+            <Button
+              type="button"
+              disabled={isBlocked}
+              onClick={() => onConfirm(item.flight)}
+              className="min-h-11"
+            >
+              Start check
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+export function ActivityPage() {
+  const auth = useAuth();
+  const queryClient = useQueryClient();
+  const isOffline = useIsOffline();
+  const deviceNow = useDeviceClock(30_000);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  // said once after a request of the pilot; what polling changes is not announced
+  const [announcement, setAnnouncement] = useState("");
+  // a run whose row takes the focus once it is listed
+  const startedJobRef = useRef<string | null>(null);
+  const [notice, setNotice] = useState<RetryNotice | null>(null);
+  const { cooldown, startCooldown, clearCooldown } = useCooldown();
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  const shownNoticeRef = useRef<RetryNotice | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+
+  const timeDisplay: TimeDisplay = auth.settings?.time_display ?? "utc";
+  const isSignedOut = auth.status === "session-expired";
+  const isPaused = isOffline || isSignedOut;
+
+  // a log of the runs: it feeds no rating
+  const activityQuery = useQuery<BriefingJobList>({
+    queryKey: ACTIVITY_QUERY_KEY,
+    queryFn: async ({ signal }) => {
+      const list = unwrapApiResult(await listBriefingJobs({ query: { limit: LIMIT }, signal }));
+      reloadEndedRuns(list.items, queryClient);
+      return list;
+    },
+    retry: shouldRetryListQuery,
+    retryDelay: LIST_RETRY_DELAY_MS,
+    refetchOnMount: "always",
+    refetchInterval: ({ state }) => {
+      if (isPaused) {
+        return false;
+      }
+      // a failed read is tried again at a slower pace, so that the list recovers by itself
+      if (state.status === "error") {
+        return RECOVERY_INTERVAL_MS;
+      }
+      return state.data?.items.some((item) => isActiveRun(item.job)) ? POLL_INTERVAL_MS : false;
+    },
+  });
+
+  const countReads = () => queryClient.getQueryState(ACTIVITY_QUERY_KEY)?.dataUpdateCount ?? 0;
+
+  // the list is newest first
+  const newestRunId = (flightId: string) =>
+    activityQuery.data?.items.find((item) => item.flight.id === flightId)?.job.id;
+
+  const retryMutation = useMutation({
+    mutationFn: async (flight: BriefingJobFlight) => requestRefresh(flight.id, queryClient),
+    onMutate: (flight) => {
+      setNotice(null);
+      setAnnouncement("");
+      startedJobRef.current = null;
+      clearCooldown();
+      return { runId: newestRunId(flight.id) };
+    },
+    onSuccess: ({ flight, already_running: alreadyRunning }) => {
+      if (alreadyRunning) {
+        setNotice({ kind: "already_running", flightId: flight.id, reads: countReads() });
+      } else {
+        setAnnouncement("Check started");
+        startedJobRef.current = flight.briefing_job?.id ?? null;
+      }
+    },
+    onError: (error, flight, context) => {
+      // the offline and session banners say why
+      if (isOfflineNetworkFailure(error) || isApiErrorStatus(error, 401)) {
+        return;
+      }
+      const status = error instanceof ApiRequestError ? error.status : null;
+      if (error instanceof ApiRequestError && status === 429) {
+        startCooldown(error.retryAfterSeconds);
+        setNotice({ kind: "cooldown", flightId: flight.id });
+      } else if (status === 404) {
+        setNotice({ kind: "deleted" });
+      } else {
+        setNotice({
+          kind: "failed",
+          message: refreshFailureMessage(error),
+          flightId: flight.id,
+          runId: context?.runId,
+        });
+      }
+    },
+    onSettled: (_answer, error) => {
+      if (!isNothingToRead(error)) {
+        return queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
+      }
+    },
+  });
+
+  const items = activityQuery.data?.items;
+  const places = describePlaces(items ?? []);
+  // read from the current list, so that the dialog closes once its run may not be retried
+  const confirming =
+    places.find((place) => place.isRetryable && place.item.job.id === confirmingId)?.item ?? null;
+  const isStaleConfirmation = confirmingId !== null && confirming === null;
+  const hasNoActiveRun =
+    notice?.kind === "already_running" &&
+    !retryMutation.isPending &&
+    // only a list read after the answer can tell that the run has ended
+    countReads() > notice.reads &&
+    !items?.some((item) => item.flight.id === notice.flightId && isActiveRun(item.job));
+
+  // a newer run or a flight which is gone ends the notice of a failed request
+  const isNoticeOver =
+    (notice?.kind === "failed" && newestRunId(notice.flightId) !== notice.runId) ||
+    (notice?.kind === "cooldown" && cooldown === null) ||
+    hasNoActiveRun;
+
+  if (isStaleConfirmation) {
+    setConfirmingId(null);
+  }
+
+  // shows a notice and takes it away, with the focus
+  useLayoutEffect(() => {
+    if (!notice) {
+      return;
+    }
+    const isNew = shownNoticeRef.current !== notice;
+    shownNoticeRef.current = notice;
+    if (!isNoticeOver) {
+      if (isNew) {
+        focusAlertIfSafe(noticeRef.current);
+      }
+      return;
+    }
+    // one which is over when it comes was never shown, so it cannot have the focus yet
+    const takesFocus =
+      noticeRef.current?.contains(document.activeElement) || (isNew && isSafeToMoveFocus());
+    if (takesFocus) {
+      const newest = "flightId" in notice ? newestRunId(notice.flightId) : undefined;
+      (findRunLink(newest ?? "") ?? headingRef.current)?.focus();
+    }
+    // biome-ignore lint/nursery/useReactCompiler: taken away only after its focus is read
+    setNotice(null);
+  });
+
+  // after every render: a poll may list the run before the answer names it
+  useEffect(() => {
+    const jobId = startedJobRef.current;
+    if (jobId && items?.some((item) => item.job.id === jobId)) {
+      startedJobRef.current = null;
+      focusRunLink(jobId);
+    }
+  });
+
+  const isFailed = activityQuery.isError && !isPaused;
+  // by the server's clock, like the times of the rows
+  const { dataUpdatedAt } = activityQuery;
+  const asOf = dataUpdatedAt ? formatAsOfLabel(toServerTimeMs(dataUpdatedAt), timeDisplay) : "";
+
+  return (
+    <div className="flex flex-col gap-3">
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="text-2xl font-bold tracking-tight focus:outline-none"
+      >
+        Activity
+      </h1>
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+
+      {isOffline ? (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-lg border border-dashed border-info-border bg-info-bg px-3.5 py-2.5 text-xs font-semibold text-foreground"
+        >
+          <WifiOff className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
+          <span>
+            {items
+              ? `Offline${asOf ? `, as of ${asOf}` : ""}. Showing the last known checks.`
+              : "Offline. Reconnect to load the activity."}
+          </span>
+        </div>
+      ) : null}
+
+      {notice?.kind === "already_running" ? (
+        <RunNotice
+          ref={noticeRef}
+          tone="info"
+          title="A check is already running"
+          detail="It was started elsewhere and is now in the list."
+        />
+      ) : null}
+      {notice?.kind === "cooldown" ? (
+        <RunNotice
+          ref={noticeRef}
+          tone="info"
+          title="A newer check just finished"
+          detail={`A new one is possible in ${cooldown?.secondsLeft ?? 0} s.`}
+        />
+      ) : null}
+      {notice?.kind === "failed" ? (
+        <RunNotice
+          ref={noticeRef}
+          tone="error"
+          role="alert"
+          title="Could not start the check"
+          detail={notice.message}
+        />
+      ) : null}
+      {notice?.kind === "deleted" ? (
+        <RunNotice
+          ref={noticeRef}
+          tone="info"
+          title="This flight was deleted"
+          detail="Its checks are no longer in the list."
+        />
+      ) : null}
+
+      {isFailed ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs font-semibold text-destructive"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+            <span>Could not load the activity.</span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={activityQuery.isFetching}
+            onClick={() => void activityQuery.refetch()}
+            className="min-h-11 bg-background text-foreground"
+          >
+            Try again
+          </Button>
+        </div>
+      ) : null}
+
+      {activityQuery.isPending && !isPaused ? (
+        <div
+          role="status"
+          className="space-y-3 rounded-xl border border-border-soft bg-card p-3 shadow-card"
+        >
+          <span className="sr-only">Loading activity...</span>
+          <div className="h-16 animate-pulse rounded-lg bg-skeleton motion-reduce:animate-none" />
+          <div className="h-16 animate-pulse rounded-lg bg-skeleton motion-reduce:animate-none" />
+          <div className="h-16 animate-pulse rounded-lg bg-skeleton motion-reduce:animate-none" />
+        </div>
+      ) : null}
+
+      {items?.length === 0 && !isFailed ? (
+        <section className="flex flex-col items-center gap-2 rounded-xl border border-border-soft bg-card px-4 py-7 text-center shadow-card">
+          <Activity className="size-6 text-muted-foreground" aria-hidden="true" />
+          <p className="text-sm font-semibold">No recent checks</p>
+          <p className="text-xs text-muted-foreground">
+            Recent weather checks from your flights appear here.
+          </p>
+        </section>
+      ) : null}
+
+      {items?.length ? (
+        <ul
+          aria-label="Recent checks"
+          className="divide-y divide-border-soft overflow-hidden rounded-xl border border-border-soft bg-card shadow-card"
+        >
+          {places.map(({ item, isRetryable, isKept }) => (
+            <ActivityRow
+              key={item.job.id}
+              item={item}
+              timeDisplay={timeDisplay}
+              nowMs={deviceNow.getTime()}
+              isPaused={isPaused}
+              isDeletedSoon={
+                !isKept &&
+                item.retain_until !== null &&
+                Date.parse(item.retain_until) - toServerTimeMs(deviceNow.getTime()) <
+                  DELETION_NOTICE_MS
+              }
+              isRetryDisabled={
+                retryMutation.isPending ||
+                (cooldown !== null &&
+                  notice?.kind === "cooldown" &&
+                  notice.flightId === item.flight.id)
+              }
+              onRetry={isRetryable ? () => setConfirmingId(item.job.id) : undefined}
+              onCancelStart={() => setAnnouncement("")}
+              onCancelEnd={setAnnouncement}
+            />
+          ))}
+        </ul>
+      ) : null}
+
+      <RetryDialog
+        item={confirming}
+        timeDisplay={timeDisplay}
+        isBlocked={isPaused}
+        onClose={() => setConfirmingId(null)}
+        onConfirm={(flight) => {
+          setConfirmingId(null);
+          retryMutation.mutate(flight);
+        }}
+      />
+    </div>
+  );
+}

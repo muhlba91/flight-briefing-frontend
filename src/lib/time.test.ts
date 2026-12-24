@@ -9,6 +9,7 @@ import {
   formatDataAge,
   formatDaylightEventTime,
   formatDaylightMargin,
+  formatRunDuration,
   formatUtcDate,
   isDeviceClockBehind,
 } from "@/lib/time";
@@ -164,5 +165,17 @@ describe("ceilToWholeMinute and floorToWholeMinute", () => {
     expect(floorToWholeMinute("2026-12-21T15:04:00.000Z").toISOString()).toBe(
       "2026-12-21T15:04:00.000Z",
     );
+  });
+});
+
+describe("formatRunDuration", () => {
+  test.each([
+    [-5_000, "0 s"],
+    [999, "0 s"],
+    [59_999, "59 s"],
+    [60_000, "1 min"],
+    [3_900_000, "1 h 5 min"],
+  ])("formats %i ms", (milliseconds, expected) => {
+    expect(formatRunDuration(milliseconds).replace(/\s/g, " ")).toBe(expected);
   });
 });

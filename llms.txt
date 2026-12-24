@@ -1,6 +1,6 @@
 # Flight Briefing Frontend
 
-> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft, reference aerodromes, single-aerodrome quick checks and briefing views are implemented, with route flights, fuel, weight and balance, airspace overlays and NOTAM summaries planned.
+> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft, reference aerodromes, single-aerodrome quick checks, briefing views and the activity list are implemented, with route flights, fuel, weight and balance, airspace overlays and NOTAM summaries planned.
 
 ## Start Here
 
@@ -15,4 +15,5 @@
   - [`docs/adr/0005-asynchronous-briefing-polling-and-sse.md`](docs/adr/0005-asynchronous-briefing-polling-and-sse.md): asynchronous briefing polling contract and SSE seams
   - [`docs/adr/0006-briefing-job-cancellation-activity-and-offline-cache.md`](docs/adr/0006-briefing-job-cancellation-activity-and-offline-cache.md): briefing job cancellation, activity view and IndexedDB offline cache
   - [`docs/adr/0007-one-request-timeout-and-server-reported-refresh-failure.md`](docs/adr/0007-one-request-timeout-and-server-reported-refresh-failure.md): changes to 4, 5 and 6 for the timeout, refresh failures and list polling
+  - [`docs/adr/0008-refresh-request-which-fails-keeps-the-rating.md`](docs/adr/0008-refresh-request-which-fails-keeps-the-rating.md): changes to 4, 6 and 7, a failed refresh request keeps the rating
 - [`docs/development.md`](docs/development.md): run, test, release

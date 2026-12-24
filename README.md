@@ -16,7 +16,7 @@ This repository is for the web frontend of a briefing assistant for VFR (visual 
 
 ## Status
 
-The app implements the authenticated platform under a strict Content Security Policy: OIDC sessions, settings, pilot and personal minima profiles, aircraft types and registrations with Pilot's Operating Handbook (POH) revision confirmation and YAML/JSON imports, reference aerodrome browsing, single-aerodrome quick checks and briefing views with runway wind, ceiling, daylight, verbatim source inspection and briefing marks. Route flights, fuel calculations, weight and balance, airspace overlays and NOTAM summaries are planned; see `docs/architecture.md`.
+The app implements the authenticated platform under a strict Content Security Policy: OIDC sessions, settings, pilot and personal minima profiles, aircraft types and registrations with Pilot's Operating Handbook (POH) revision confirmation and YAML/JSON imports, reference aerodrome browsing, single-aerodrome quick checks and briefing views with runway wind, ceiling, daylight, verbatim source inspection and briefing marks, and an activity list of recent weather checks. Route flights, fuel calculations, weight and balance, airspace overlays and NOTAM summaries are planned; see `docs/architecture.md`.
 
 ---
 

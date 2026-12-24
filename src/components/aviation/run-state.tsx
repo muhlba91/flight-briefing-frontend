@@ -48,13 +48,29 @@ function countStations(stations: BriefingJobProgress["stations"]): string {
 }
 
 // keyed by the run at the caller, so that the list stays open while the run is polled
-export function StationProgress({ progress }: { progress: BriefingJobProgress }) {
+export function StationProgress({
+  progress,
+  isCompact = false,
+  describedBy,
+}: {
+  progress: BriefingJobProgress;
+  // for a row of a list: no divider, and on wide screens `Details` stands next to the count
+  isCompact?: boolean;
+  // tells the triggers of several lists apart
+  describedBy?: string;
+}) {
   if (progress.stations.length === 0) {
     return null;
   }
   return (
-    <Collapsible className="border-t border-border-soft">
-      <CollapsibleTrigger className="group flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring">
+    <Collapsible className={cn(isCompact ? "lg:max-w-xs" : "border-t border-border-soft")}>
+      <CollapsibleTrigger
+        aria-describedby={describedBy}
+        className={cn(
+          "group flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring",
+          isCompact && "lg:justify-start",
+        )}
+      >
         <span>{countStations(progress.stations)}</span>{" "}
         <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
           Details

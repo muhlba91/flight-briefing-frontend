@@ -150,6 +150,11 @@ function formatDurationMinutes(totalMinutes: number): string {
   return `${hours} h ${mins} min`;
 }
 
+export function formatRunDuration(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1_000));
+  return seconds < 60 ? `${seconds} s` : formatDurationMinutes(Math.floor(seconds / 60));
+}
+
 export function formatDaylightMargin(minutes: number): string {
   if (!Number.isFinite(minutes)) {
     throw new RangeError("invalid daylight margin");
