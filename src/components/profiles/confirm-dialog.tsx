@@ -222,6 +222,7 @@ function ConfirmAircraftDialogBody({
     AircraftTypeDetail | RegistrationDetail,
     ConfirmTarget
   >({
+    changesBriefings: true,
     mutationFn: async (current) => {
       if (current.kind === "type") {
         return unwrapApiResult(

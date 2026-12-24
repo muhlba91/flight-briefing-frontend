@@ -5,6 +5,7 @@ import { type Ref, useEffect, useRef, useState } from "react";
 
 import {
   type BriefingJob,
+  type ChangedProfile,
   deleteFlight,
   type FlightDetail,
   getFlight,
@@ -50,6 +51,7 @@ import {
   forgetFlight,
   inSession,
   isResultUnknown,
+  nextReadNumber,
   receiveFlight,
   refreshFailureMessage,
   requestRefresh,
@@ -258,6 +260,19 @@ function RefreshButton({
   );
 }
 
+// short enough to explain a stale rating, long enough not to flash on a fast connection
+const PROFILE_CHECK_NOTICE_MS = 1_000;
+
+function describeChangedProfiles(changed: readonly ChangedProfile[]): string {
+  const hasMinima = changed.includes("personal_minima");
+  const subject = !hasMinima
+    ? "The aircraft data"
+    : changed.includes("aircraft")
+      ? "Your personal minima and the aircraft data"
+      : "Your personal minima";
+  return `${subject} changed after this briefing.`;
+}
+
 function firstRunNotice(job: BriefingJob | null, unknown: boolean) {
   if (isActiveRun(job)) {
     return unknown
@@ -411,8 +426,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const isSessionExpired = auth.status === "session-expired";
   const mutationsBlocked = isOffline || isSessionExpired;
 
-  const storeFlight = (answer: FlightDetail) => {
-    const received = receiveFlight(queryClient, answer);
+  const storeFlight = (answer: FlightDetail, readNumber: number) => {
+    const received = receiveFlight(queryClient, answer, readNumber);
     queryClient.setQueryData(flightDetailQueryKey(answer.id), received.flight);
     return received;
   };
@@ -422,9 +437,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     enabled: flightId.length > 0,
     networkMode: "always",
     queryFn: async ({ signal }) => {
+      const readNumber = nextReadNumber();
       try {
         const data = unwrapApiResult(await getFlight({ path: { id: flightId }, signal }));
-        const { flight, isCurrent } = receiveFlight(queryClient, data);
+        const { flight, isCurrent } = receiveFlight(queryClient, data, readNumber);
         // an outdated answer must not end a failure
         if (isCurrent) {
           clearFlightFailure(flightId);
@@ -508,11 +524,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     onMutate: () => {
       dismissMarkToast();
       setMarkError(null);
+      return { readNumber: nextReadNumber() };
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, _variables, { readNumber }) => {
       dismissMarkToast();
       setMarkError(null);
-      storeFlight(updated);
+      storeFlight(updated, readNumber);
       void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
     onError: (error) => {
@@ -559,11 +576,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     onMutate: () => {
       dismissMarkToast();
       setMarkError(null);
+      return { readNumber: nextReadNumber() };
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, _variables, { readNumber }) => {
       dismissMarkToast();
       setMarkError(null);
-      storeFlight(updated);
+      storeFlight(updated, readNumber);
       void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
     onError: (error) => {
@@ -622,6 +640,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     },
   });
 
+  const deleteError =
+    deleteMutation.isError && !(deleteMutation.error instanceof SessionEndedError)
+      ? deleteFailureMessage(deleteMutation.error)
+      : null;
+
   const run = useBriefingRun(flightId, flightQuery.data);
   const job = run.job;
   // a new run or another briefing ends the notice of a failed request
@@ -641,6 +664,16 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     failureState: flightFailure,
   });
 
+  // a failed, offline or replaced read and a refresh have their own messages
+  const isProfileCheckSlow = useSlowPendingNotice(
+    baseTrust.isProfileReadDue &&
+      baseTrust.isForcedByProfilesOnly &&
+      baseTrust.changedProfiles.length === 0 &&
+      !isOffline &&
+      !isRunActive &&
+      !refreshMutation.isPending,
+    PROFILE_CHECK_NOTICE_MS,
+  );
   const isUnknown = isResultUnknown(run, baseTrust);
   const isLimitOnly = baseTrust.isTimeoutFailure && !(run.report && isReportedFailure(run.report));
   const isCoolingDown = cooldown !== null;
@@ -1120,7 +1153,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           }}
           flightLabel={flightTitle}
           isPending={deleteMutation.isPending}
-          errorMessage={deleteMutation.isError ? deleteFailureMessage(deleteMutation.error) : null}
+          errorMessage={deleteError}
           onConfirm={() => deleteMutation.mutate()}
         />
       </div>
@@ -1137,6 +1170,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const effectiveDirection = resolveEffectiveAutoDirection(snapshot, deviceNow, baseTrust);
   const hasExceedsRed = checkFindings.some((finding) => finding.exceeds_red);
   const sortedChecks = sortFindingsForDisplay(checkFindings, deviceNow, forceStale);
+  const isEndedBeforeDeparture = isGreenEndedBeforeDeparture(snapshot, flight.etd_utc, deviceNow);
+  // changed profiles say nothing about the age of the weather data
+  const isWeatherStale = baseTrust.isForcedByProfilesOnly
+    ? checkFindings.some((finding) => resolveEffectiveFindingRating(finding, deviceNow).isStale)
+    : effectiveDirection.isStale;
   const decisiveFinding = sortedChecks[0] ?? null;
 
   const hasUnverifiedRef = snapshot.references.some((ref) => ref.unverified);
@@ -1212,12 +1250,37 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         </div>
       </header>
 
-      {/* any other cause of staleness forces it; without a ref, as the clock moves no focus */}
-      {!forceStale && isGreenEndedBeforeDeparture(snapshot, flight.etd_utc, deviceNow) ? (
+      {/* only when no other cause ends the GREEN. It appears with time and not after an action, so it takes no focus */}
+      {!forceStale && isEndedBeforeDeparture ? (
         <RunNotice
           tone="info"
           title={`Was GREEN at ${tryFormatSinceToday(snapshot.created_at, deviceNow.getTime(), timeDisplay)}, based on the forecast.`}
           detail="Departure is within 2 h: refresh for current observations."
+        />
+      ) : null}
+
+      {/* a briefing which is about to be replaced has nothing to say about it */}
+      {baseTrust.changedProfiles.length > 0 && !baseTrust.isOutdated ? (
+        <RunNotice
+          tone="info"
+          title={describeChangedProfiles(baseTrust.changedProfiles)}
+          // a run which is under way rates it again already
+          detail={
+            refreshMutation.isPending || isRunActive
+              ? undefined
+              : isOffline
+                ? "Reconnect, then refresh to rate it again."
+                : "Refresh to rate it again."
+          }
+        />
+      ) : null}
+
+      {isProfileCheckSlow ? (
+        <RunNotice
+          tone="info"
+          busy
+          title="Checking whether your changes affect this briefing"
+          detail="GREEN ratings are shown as stale until then."
         />
       ) : null}
 
@@ -1492,7 +1555,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         oldestInputAt={snapshot.oldest_input_at}
         etdUtc={flight.etd_utc}
         deviceNow={deviceNow}
-        isStale={effectiveDirection.isStale}
+        // the notices above say what is due, and the weather data may be recent
+        isStale={
+          isWeatherStale &&
+          !(isEndedBeforeDeparture && (!forceStale || baseTrust.isForcedByProfilesOnly))
+        }
         isOffline={isOffline}
         isSessionExpired={isSessionExpired}
         isRefreshing={isSpinning}
@@ -1543,7 +1610,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         }}
         flightLabel={flightTitle}
         isPending={deleteMutation.isPending}
-        errorMessage={deleteMutation.isError ? deleteFailureMessage(deleteMutation.error) : null}
+        errorMessage={deleteError}
         onConfirm={() => deleteMutation.mutate()}
       />
     </div>

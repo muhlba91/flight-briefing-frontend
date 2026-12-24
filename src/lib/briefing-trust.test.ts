@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "vitest";
 
-import type { BriefingJobState, BriefingSnapshotDetail, FlightSummary } from "@/api";
+import type {
+  BriefingJobState,
+  BriefingSnapshotDetail,
+  ChangedProfile,
+  FlightSummary,
+} from "@/api";
 import {
   clearFlightFailure,
   clearListFailure,
@@ -21,6 +26,7 @@ import {
   resolveListTrust,
   stopFlightRetrying,
   stopListRetrying,
+  toFlightReport,
 } from "@/lib/briefing-trust";
 import { makeRun } from "@/test/runs";
 
@@ -83,6 +89,7 @@ function makeSummary(overrides?: Partial<FlightSummary>): FlightSummary {
     briefing_job: null,
     refreshing: false,
     refresh_failed: false,
+    changed_profiles: [],
     briefing_sequence: 1,
     created_at: "2026-12-26T09:00:00Z",
     updated_at: "2026-12-26T09:00:00Z",
@@ -355,6 +362,7 @@ describe("degradation derived from what the server reports", () => {
       makeSummary({
         briefing_job: makeRun(state, { enqueued_at: enqueuedAt }),
         refresh_failed: refreshFailed,
+        changed_profiles: [],
         briefing_sequence: 1,
       }),
       new Date(nowMs),
@@ -378,5 +386,88 @@ describe("degradation derived from what the server reports", () => {
 
   test.each(["succeeded", "canceled"] as const)("keeps GREEN for a %s run", (state) => {
     expect(resolve(state, RESULT_UNKNOWN_AFTER_MS)).toBe("green");
+  });
+});
+
+describe("changed profiles", () => {
+  const NOW_MS = Date.parse("2026-12-26T09:15:00Z");
+  const CAUSES: ChangedProfile[][] = [
+    ["personal_minima"],
+    ["aircraft"],
+    ["personal_minima", "aircraft"],
+  ];
+
+  function resolveAll(overrides: Partial<FlightSummary>, isOffline = false) {
+    const summary = makeSummary(overrides);
+    return {
+      trust: resolveFlightTrust({ flightId: FLIGHT_ID, summary, nowMs: NOW_MS, isOffline }),
+      rating: resolveEffectiveSummaryDirection(summary, new Date(NOW_MS), { isOffline }),
+    };
+  }
+
+  test.each(CAUSES)("ends a GREEN for %s, online and offline, without a failure", (...changed) => {
+    for (const isOffline of [false, true]) {
+      const { trust, rating } = resolveAll({ changed_profiles: changed }, isOffline);
+
+      expect(rating).toMatchObject({ rating: "purple", subType: "stale" });
+      expect(trust.forceStale).toBe(true);
+      expect(trust.changedProfiles).toEqual(changed);
+      expect(trust.bannerMode).toBe(isOffline ? "offline" : "none");
+      expect(trust.hasPriorOnlineFailure).toBe(false);
+    }
+    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
+  });
+
+  test.each(["amber", "red", "unknown", "purple"] as const)("keeps %s", (worse) => {
+    const { rating } = resolveAll({
+      changed_profiles: ["aircraft"],
+      auto_direction: { rating: worse },
+    });
+
+    expect(rating?.rating).toBe(worse);
+    expect(rating?.isStale).toBe(true);
+  });
+
+  test("keeps a GREEN without a change, also while a refresh runs", () => {
+    const job = makeRun("running", { enqueued_at: new Date(NOW_MS).toISOString() });
+
+    expect(resolveAll({ briefing_job: job }).rating?.rating).toBe("green");
+    expect(resolveAll({ briefing_job: job, changed_profiles: ["aircraft"] }).rating?.rating).toBe(
+      "purple",
+    );
+  });
+
+  test("ends the GREEN findings and the change since the mark of the briefing", () => {
+    const snapshot = makeSnapshot();
+    const trust = resolveFlightTrust({
+      flightId: FLIGHT_ID,
+      snapshot,
+      report: toFlightReport(makeSummary({ changed_profiles: ["personal_minima"] })),
+      nowMs: NOW_MS,
+      isOffline: false,
+    });
+    const direction = resolveEffectiveAutoDirection(snapshot, new Date(NOW_MS), trust);
+    const change = { subject: "flight", label: "Overall", from: "AMBER", to: "GREEN" };
+
+    expect(direction).toMatchObject({ rating: "purple", subType: "stale" });
+    expect(resolveEffectiveChangeTo(change, direction, [], trust.forceStale)).toBe(
+      "PURPLE · stale",
+    );
+    expect(trust.isForcedByProfilesOnly).toBe(true);
+  });
+
+  test("ends a GREEN while the flight is not read again after a save", () => {
+    const summary = makeSummary();
+    const trust = resolveFlightTrust({
+      flightId: FLIGHT_ID,
+      summary,
+      report: { ...toFlightReport(summary), isProfileReadDue: true },
+      nowMs: NOW_MS,
+      isOffline: false,
+    });
+
+    expect(trust.forceStale).toBe(true);
+    expect(trust.changedProfiles).toEqual([]);
+    expect(trust.bannerMode).toBe("none");
   });
 });

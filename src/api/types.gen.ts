@@ -788,7 +788,18 @@ export type BriefingRunAccepted = {
     already_running: boolean;
 };
 
+/**
+ * Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also while a refresh runs. The list can change without a new briefing_sequence.
+ */
+export type ChangedProfiles = Array<ChangedProfile>;
+
+/**
+ * personal_minima: other minima than the snapshot used, also minima first saved after a briefing on the default values. aircraft: other data or another verification state of the aircraft type or registration; never set for a flight without a registration.
+ */
+export type ChangedProfile = 'personal_minima' | 'aircraft';
+
 export type FlightSummary = {
+    changed_profiles: ChangedProfiles;
     id: string;
     title?: string | null;
     route_id?: string | null;
@@ -838,6 +849,7 @@ export type FlightList = {
 };
 
 export type FlightDetail = {
+    changed_profiles: ChangedProfiles;
     id: string;
     title?: string | null;
     route_id?: string | null;

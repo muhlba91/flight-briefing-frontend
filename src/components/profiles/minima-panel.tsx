@@ -254,6 +254,7 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
   );
 
   const saveMutation = useSessionMutation<PersonalMinimaResponse, PersonalMinimaUpdate>({
+    changesBriefings: true,
     mutationFn: async (body) => unwrapApiResult(await putPersonalMinima({ body })),
     onSuccess: (updated) => {
       queryClient.setQueryData(PERSONAL_MINIMA_QUERY_KEY, updated);

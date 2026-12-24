@@ -91,6 +91,7 @@ function greenFlight(): FlightDetail {
     briefing_job: null,
     refreshing: false,
     refresh_failed: false,
+    changed_profiles: [],
     briefing_sequence: 1,
     change_since_mark: [],
     latest_snapshot: {

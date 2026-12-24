@@ -10,7 +10,7 @@ import {
   unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
-import { receiveFlight, receiveFlightList } from "@/lib/briefing-runs";
+import { nextReadNumber, receiveFlight, receiveFlightList } from "@/lib/briefing-runs";
 import {
   clearListFailure,
   isOfflineNetworkFailure,
@@ -121,10 +121,11 @@ function scheduleOfflineAbortReconnectRefetch(queryClient: QueryClient, requestI
           queryKey: FLIGHTS_QUERY_KEY,
           // this stays the query's function until a list is mounted again, so it records like theirs
           queryFn: async ({ signal }) => {
+            const readNumber = nextReadNumber();
             try {
               const data = unwrapApiResult(await listFlights({ signal }));
               clearListFailure();
-              return receiveFlightList(queryClient, data);
+              return receiveFlightList(queryClient, data, readNumber);
             } catch (error) {
               if (!signal.aborted && !isOfflineNetworkFailure(error)) {
                 recordListOnlineFailure(
@@ -217,6 +218,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
   });
 
   void (async () => {
+    const readNumber = nextReadNumber();
     try {
       const { flight: created } = unwrapAccepted(
         await createFlight({
@@ -234,7 +236,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
         return;
       }
       activeController = null;
-      receiveFlight(input.queryClient, created);
+      receiveFlight(input.queryClient, created, readNumber);
       void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
       void input.queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
       void input.queryClient.invalidateQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });

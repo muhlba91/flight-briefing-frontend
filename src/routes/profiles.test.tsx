@@ -20,10 +20,12 @@ import type {
 import { client } from "@/api/client.gen";
 import { MAX_IMPORT_BYTES } from "@/components/profiles/import-dialog";
 import { Toaster, toast } from "@/components/ui/toast";
-import { setCsrfToken } from "@/lib/api-client";
+import { setCsrfToken, setRequestTimeoutMs } from "@/lib/api-client";
 import { AuthProvider, resetSessionStores } from "@/lib/auth";
 import {
   AIRCRAFT_TYPES_QUERY_KEY,
+  FLIGHTS_QUERY_KEY,
+  flightDetailQueryKey,
   PERSONAL_MINIMA_QUERY_KEY,
   PILOT_PROFILE_QUERY_KEY,
   REGISTRATIONS_QUERY_KEY,
@@ -1160,6 +1162,71 @@ describe("ProfilesPage requests and reads", () => {
     });
     return state;
   }
+
+  // the pilot profile and the preferred aircraft are no part of a rating
+  describe.each(WRITES)("flights after a save of $kind", ({ kind, send, answer }) => {
+    const changesBriefings = kind !== "pilot profile" && kind !== "preferred aircraft";
+
+    test.each([
+      ["succeeds", 200, true],
+      ["fails", 500, true],
+      ["conflicts", 409, true],
+      ["is refused", 422, false],
+      ["is signed out", 401, false],
+      ["times out", null, true],
+    ])("when it %s", async (_outcome, status, mayHaveChanged) => {
+      const changes = changesBriefings && mayHaveChanged;
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      if (status === null) {
+        setRequestTimeoutMs(200);
+      }
+      const state = stubApi({
+        onWrite: async () => {
+          if (status === null) {
+            return new Promise<Response>(() => {});
+          }
+          const body = answer();
+          if (status !== 200) {
+            return jsonResponse({ message: "refused by the server" }, status);
+          }
+          return body === null ? new Response(null, { status: 204 }) : jsonResponse(body);
+        },
+      });
+      const { queryClient } = renderProfiles();
+      const list = vi.fn(async () => ({ items: [] }));
+      const detail = vi.fn(async () => ({}));
+      await queryClient.prefetchQuery({ queryKey: FLIGHTS_QUERY_KEY, queryFn: list });
+      await queryClient.prefetchQuery({ queryKey: flightDetailQueryKey("f-1"), queryFn: detail });
+
+      await send(user);
+      await waitFor(() => expect(state.writes).toBe(1));
+      await waitFor(() =>
+        expect(queryClient.getMutationCache().getAll()[0]?.state.status).not.toBe("pending"),
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+
+      expect(list).toHaveBeenCalledTimes(changes ? 2 : 1);
+      expect(detail).toHaveBeenCalledTimes(changes ? 2 : 1);
+    });
+  });
+
+  test("reads no flight again after a save which was not sent offline", async () => {
+    const user = userEvent.setup();
+    const state = stubApi();
+    const { queryClient } = renderProfiles();
+    const list = vi.fn(async () => ({ items: [] }));
+    await queryClient.prefetchQuery({ queryKey: FLIGHTS_QUERY_KEY, queryFn: list });
+    await openTab(user, "Personal Minima");
+    await typeInto(user, "Crosswind max (kt)", "9");
+
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    await clickButton(user, "Save minima revision");
+    expect(await screen.findByText(/nothing was changed/)).toBeInTheDocument();
+
+    expect(state.writes).toBe(0);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
 
   describe.each(WRITES)("$kind after the session ended", ({ send, answer }) => {
     test.each(["succeeds", "fails"])("shows and stores nothing when it %s", async (outcome) => {

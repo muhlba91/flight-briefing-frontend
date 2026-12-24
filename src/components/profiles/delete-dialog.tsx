@@ -43,6 +43,7 @@ function DeleteAircraftDialogBody({
   const label = formatTargetName(target);
 
   const deleteMutation = useSessionMutation<void, DeleteTarget>({
+    changesBriefings: true,
     mutationFn: async (current) => {
       const result =
         current.kind === "registration"

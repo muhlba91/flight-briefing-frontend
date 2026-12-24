@@ -2,12 +2,13 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { ChevronRight, Clock, RefreshCw, Trash2 } from "lucide-react";
 
-import type { FlightDetail, FlightSummary } from "@/api";
+import type { ChangedProfile, FlightDetail, FlightSummary } from "@/api";
 import { Button } from "@/components/ui/button";
 import { isResultUnknown, useBriefingRun } from "@/lib/briefing-runs";
 import {
   isActiveRun,
   isFailedRun,
+  type ResolvedFlightTrust,
   resolveSummaryTrust,
   useFlightFailureState,
   useListFailureState,
@@ -43,6 +44,33 @@ function tryFormatUtcTime(iso: string): string {
   }
 }
 
+const CHANGED_LABELS = {
+  personal_minima: "Minima changed",
+  aircraft: "Aircraft changed",
+} as const satisfies Record<ChangedProfile, string>;
+
+// what is wrong with the briefing of a flight without an active run; the flight page says what to do
+function describeStaleness(
+  trust: ResolvedFlightTrust,
+  hasReadFailed: boolean,
+  hasDeparted: boolean,
+): string | null {
+  if (trust.failureSource === "refresh") {
+    return "Refresh failed";
+  }
+  if (hasReadFailed) {
+    return "Could not update";
+  }
+  const [changed, ...others] = trust.changedProfiles;
+  if (changed) {
+    return others.length > 0 ? "Profiles changed" : CHANGED_LABELS[changed];
+  }
+  if (trust.isProfileReadDue && trust.bannerMode !== "session_expired") {
+    return "Checking changes";
+  }
+  return trust.isStale && !trust.forceStale && !hasDeparted ? "Refresh due" : null;
+}
+
 export function FlightListRow({
   flight,
   deviceNow,
@@ -74,7 +102,12 @@ export function FlightListRow({
         ? "Refreshing"
         : "Checking";
   } else if (effective) {
-    runLabel = trust.failureSource === "refresh" ? "Refresh failed" : null;
+    runLabel = describeStaleness(
+      trust,
+      // after a save, the list read is the one which would bring the answer
+      flightFailure?.kind === "error" || (trust.isProfileReadDue && listFailure?.kind === "error"),
+      deviceNow.getTime() >= Date.parse(flight.etd_utc),
+    );
   } else if (run.job?.state === "canceled") {
     runLabel = "Canceled";
   } else if (isFailedRun(run.job)) {
@@ -84,6 +117,7 @@ export function FlightListRow({
   // what did not work out stands out by weight, without a rating color
   const isProblem =
     runLabel === "Refresh failed" ||
+    runLabel === "Could not update" ||
     runLabel === "Could not check" ||
     runLabel === "Result unknown";
   const title = formatFlightTitle(flight);
