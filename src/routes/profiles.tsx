@@ -170,7 +170,7 @@ export function ProfilesPage() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="aircraft">
+        <TabsContent value="aircraft" keepMounted>
           {aircraftLoading ? (
             <p role="status" className="text-sm text-muted-foreground">
               Loading aircraft data...
@@ -229,11 +229,11 @@ export function ProfilesPage() {
           )}
         </TabsContent>
 
-        <TabsContent value="minima">
+        <TabsContent value="minima" keepMounted>
           <PersonalMinimaPanel timeDisplay={timeDisplay} />
         </TabsContent>
 
-        <TabsContent value="pilot">
+        <TabsContent value="pilot" keepMounted>
           <PilotProfilePanel timeDisplay={timeDisplay} />
         </TabsContent>
       </Tabs>
