@@ -31,7 +31,8 @@ Both servers forward `/api` (including `/api/auth/*`) to a backend on `http://lo
 To run the full stack locally, start PostgreSQL and Dex in `../flight-briefing-backend`, apply migrations and load a reference seed before starting `serve` on `http://localhost:8080` with `OIDC_REDIRECT_URL="http://localhost:5173/api/auth/callback"` (see `../flight-briefing-backend/docs/development.md`), then start `yarn dev` on `http://localhost:5173`:
 
 ```bash
-# apply embedded SQL migrations in ../flight-briefing-backend
+cd ../flight-briefing-backend
+# apply embedded SQL migrations
 DB_OWNER_URL="postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing?sslmode=disable" \
   go run ./cmd/flight-briefing-backend migrate
 # load the synthetic reference seed fixture before starting serve and signing in (or point --file at a local seed YAML file)

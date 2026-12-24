@@ -16,7 +16,7 @@ This repository is for the web frontend of a briefing assistant for VFR (visual 
 
 ## Status
 
-The app implements the authenticated platform under a strict Content Security Policy: OIDC sessions, settings, pilot and personal minima profiles, aircraft types and registrations with Pilot's Operating Handbook (POH) revision confirmation and YAML/JSON imports, reference aerodrome browsing, single-aerodrome quick checks and briefing views with runway wind, ceiling, daylight, verbatim source inspection and briefing marks, and an activity list of recent weather checks. Route flights, fuel calculations, weight and balance, airspace overlays and NOTAM summaries are planned; see `docs/architecture.md`.
+The app implements the authenticated platform under a strict Content Security Policy: OIDC sessions, settings, pilot and personal minima profiles, aircraft types and registrations with Pilot's Operating Handbook (POH) revision confirmation and YAML/JSON imports, reference aerodrome browsing, single-aerodrome quick checks and briefing views with runway wind, ceiling, daylight, verbatim source inspection and briefing marks, and an activity list of recent weather checks. Route flights, fuel calculations, weight and balance, airspace overlays and NOTAM summaries are planned.
 
 ---
 
@@ -31,7 +31,7 @@ The app implements the authenticated platform under a strict Content Security Po
 
 ## Development
 
-Tool versions (Node.js, Yarn, Python, pre-commit, actionlint, gitleaks, hadolint, rumdl, Trivy) are managed with mise: run `mise trust` and `mise install` once, then use `make install`, `yarn dev` and `make check`. See `docs/development.md`.
+Tool versions (Node.js, Yarn, Python, pre-commit, actionlint, gitleaks, hadolint, rumdl, ShellCheck, Trivy) are managed with mise: run `mise trust` and `mise install` once, then use `make install`, `yarn dev` and `make check`. See `docs/development.md`.
 
 ---
 
