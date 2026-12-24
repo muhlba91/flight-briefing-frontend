@@ -518,7 +518,7 @@ describe("the limit and the aborts while the body is read", () => {
     const saved = await client.put({ url: "/api/profiles/pilot", body: {} });
     expect(mockFetch).not.toHaveBeenCalled();
     expect(isOfflineAbortError(saved.error)).toBe(true);
-    expect((saved.error as Error).message).toBe("The app is offline, so nothing was saved.");
+    expect((saved.error as Error).message).toBe("The app is offline, so nothing was changed.");
 
     await client.get({ url: "/api/profiles/pilot" });
     expect(mockFetch).toHaveBeenCalledTimes(1);

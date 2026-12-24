@@ -2231,5 +2231,7 @@ test("says that an offline delete removed nothing", async () => {
   act(() => setOnline(false));
   await user.click(confirm);
 
-  expect(await screen.findByText("The app is offline, so nothing was saved.")).toBeInTheDocument();
+  expect(
+    await screen.findByText("The app is offline, so nothing was changed."),
+  ).toBeInTheDocument();
 });

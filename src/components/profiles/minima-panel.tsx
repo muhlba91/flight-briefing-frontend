@@ -9,13 +9,13 @@ import {
   type PersonalMinimaUpdate,
   putPersonalMinima,
 } from "@/api";
-import { ReadFailedNotice } from "@/components/aviation/run-state";
 import { formatRevisionTime } from "@/components/profiles/aircraft-status";
 import {
   MessageList,
   PlausibilityWarningsBanner,
 } from "@/components/profiles/plausibility-messages";
 import { computeRevisionDiff, RevisionDiff } from "@/components/profiles/revision-diff";
+import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -340,7 +340,7 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
     });
   };
 
-  // only a revision which was read replaces the edits. Input typed meanwhile keeps them, and with them the conflict
+  // drops the edits only when the read succeeded and nothing was typed meanwhile; otherwise edits and conflict stay
   const handleReloadLatest = () => {
     const edits = editedState;
     void minimaQuery.refetch().then(({ isError }) => {
@@ -359,7 +359,11 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
       {minimaQuery.isError ? (
-        <ReadFailedNotice subject="personal minima" onRetry={() => void minimaQuery.refetch()} />
+        <ReadFailedNotice
+          isRetrying={minimaQuery.isFetching}
+          subject="personal minima"
+          onRetry={() => void minimaQuery.refetch()}
+        />
       ) : null}
 
       <section

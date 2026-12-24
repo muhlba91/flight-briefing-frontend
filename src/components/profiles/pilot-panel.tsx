@@ -8,12 +8,12 @@ import {
   type PilotProfileUpdate,
   putPilotProfile,
 } from "@/api";
-import { ReadFailedNotice } from "@/components/aviation/run-state";
 import { formatRevisionTime } from "@/components/profiles/aircraft-status";
 import {
   MessageList,
   PlausibilityWarningsBanner,
 } from "@/components/profiles/plausibility-messages";
+import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -112,7 +112,7 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
     });
   };
 
-  // only a revision which was read replaces the edits. Input typed meanwhile keeps them, and with them the conflict
+  // drops the edits only when the read succeeded and nothing was typed meanwhile; otherwise edits and conflict stay
   const handleReloadLatest = () => {
     const edits = editedPilot;
     void pilotQuery.refetch().then(({ isError }) => {
@@ -146,7 +146,11 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
 
       {pilotQuery.isError ? (
         <div className="mb-4">
-          <ReadFailedNotice subject="pilot profile" onRetry={() => void pilotQuery.refetch()} />
+          <ReadFailedNotice
+            isRetrying={pilotQuery.isFetching}
+            subject="pilot profile"
+            onRetry={() => void pilotQuery.refetch()}
+          />
         </div>
       ) : null}
 

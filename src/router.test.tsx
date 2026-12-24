@@ -284,6 +284,30 @@ describe("theme saves", () => {
     await user.click(button);
   };
 
+  const NOT_SAVED = "The theme was not saved to your account. It applies on this device only.";
+
+  test.each([
+    [
+      "the server rejects",
+      (state: ReturnType<typeof stubApi>) =>
+        state.respond(jsonResponse({ message: "unavailable" }, 500)),
+    ],
+    [
+      "the network drops",
+      (state: ReturnType<typeof stubApi>) => state.reject(new TypeError("Failed to fetch")),
+    ],
+  ])("says that a theme which %s was not saved", async (_name, fail) => {
+    const state = stubApi();
+    render(<Toaster />);
+    renderAtPath("/");
+    await toggleTheme();
+    await waitFor(() => expect(state.patches).toBe(1));
+
+    fail(state);
+
+    expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument();
+  });
+
   test("says that a theme saved offline was not saved", async () => {
     const state = stubApi();
     render(<Toaster />);
@@ -293,9 +317,7 @@ describe("theme saves", () => {
     Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
     await toggleTheme();
 
-    expect(
-      await screen.findByText("The app is offline, so nothing was saved."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument();
     expect(state.patches).toBe(0);
   });
 
@@ -310,7 +332,7 @@ describe("theme saves", () => {
 
       act(() => resetSessionStores());
       if (outcome === "fails") {
-        const offline = new Error("The app is offline, so nothing was saved.");
+        const offline = new Error("The app is offline, so nothing was changed.");
         offline.name = "OfflineError";
         state.reject(offline);
       } else {

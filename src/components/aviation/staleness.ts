@@ -114,7 +114,7 @@ export function getEffectiveAutoDirection(
   };
 }
 
-// the backend ends such a GREEN here, so that observations are read before departure
+// the backend ends the GREEN of an early briefing 2 h before ETD, so that observations are read before departure
 const OBSERVATIONS_DUE_BEFORE_ETD_MS = 2 * 60 * 60 * 1000;
 
 // whether a GREEN briefing is stale only because departure is within 2 h, and ETD is still ahead
@@ -124,7 +124,7 @@ export function isGreenEndedBeforeDeparture(
   deviceNow: Date,
 ): boolean {
   const dueMs = Date.parse(etdUtc) - OBSERVATIONS_DUE_BEFORE_ETD_MS;
-  // an earlier or unreadable end of another GREEN makes this NaN or smaller
+  // NaN when one end is unreadable, and below dueMs when a GREEN ends earlier: neither equals dueMs
   const firstEndMs = Math.min(
     ...snapshot.findings
       .filter((finding) => finding.kind === "check" && finding.rating === "green")
@@ -134,7 +134,7 @@ export function isGreenEndedBeforeDeparture(
     snapshot.auto_direction.rating === "green" &&
     firstEndMs === dueMs &&
     latestNowMs(deviceNow.getTime()) >= dueMs &&
-    // the clock of the text on the passed departure time, which follows this one
+    // from ETD on, "Before you go" says that the departure time has passed; it uses the same clock
     deviceNow.getTime() < Date.parse(etdUtc)
   );
 }

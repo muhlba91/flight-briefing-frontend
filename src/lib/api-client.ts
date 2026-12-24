@@ -132,6 +132,18 @@ export function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && error.name === "TimeoutError";
 }
 
+// a save which never left the device, unlike one which the network dropped on the way
+export class NotSentError extends Error {
+  constructor() {
+    super("The app is offline, so nothing was changed.");
+    this.name = "OfflineError";
+  }
+}
+
+export function isNotSentError(error: unknown): boolean {
+  return (error instanceof ApiRequestError ? error.payload : error) instanceof NotSentError;
+}
+
 export function isOfflineAbortError(error: unknown): boolean {
   if (error instanceof ApiRequestError) {
     return error.payload instanceof Error && error.payload.name === "OfflineError";
@@ -216,9 +228,7 @@ export function configureApiClient(): void {
         }
         // a save which was never sent is certain to have changed nothing
         if (isMutatingMethod(request.method) && globalThis.navigator?.onLine === false) {
-          const notSentError = new Error("The app is offline, so nothing was saved.");
-          notSentError.name = "OfflineError";
-          throw notSentError;
+          throw new NotSentError();
         }
 
         const fetchPromise = Promise.resolve()
