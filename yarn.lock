@@ -3656,10 +3656,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"earcut@npm:^3.2.4":
-  version: 3.2.5
-  resolution: "earcut@npm:3.2.5"
-  checksum: 10c0/4b05ca129533a2e2e197ac167b07c326f62b7df06d388112aca2c5d073811ef06b332284d0fb382394e5927db0059f2ad13504a84bfb4f021e94c80996aa9295
+"earcut@npm:^3.2.5":
+  version: 3.3.0
+  resolution: "earcut@npm:3.3.0"
+  checksum: 10c0/051e359d78c764881629fe147b06fc559e3f25c598c7b37f3271b243dcbbd8b6a306689e1da6085e3fc8e45f94e154f1a3e062b594f4f19678dc5c013815af52
   languageName: node
   linkType: hard
 
@@ -4076,7 +4076,7 @@ __metadata:
     dexie-react-hooks: "npm:4.4.0"
     jsdom: "npm:31.3.0"
     lucide-react: "npm:1.95.0"
-    maplibre-gl: "npm:6.23.0"
+    maplibre-gl: "npm:6.23.1"
     react: "npm:19.3.1"
     react-dom: "npm:19.3.1"
     react-hook-form: "npm:7.94.0"
@@ -5265,9 +5265,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"maplibre-gl@npm:6.23.0":
-  version: 6.23.0
-  resolution: "maplibre-gl@npm:6.23.0"
+"maplibre-gl@npm:6.23.1":
+  version: 6.23.1
+  resolution: "maplibre-gl@npm:6.23.1"
   dependencies:
     "@mapbox/point-geometry": "npm:^1.1.0"
     "@mapbox/tiny-sdf": "npm:^2.3.0"
@@ -5279,7 +5279,7 @@ __metadata:
     "@maplibre/vt-pbf": "npm:^4.3.5"
     "@types/geojson": "npm:^7946.0.16"
     bidi-js: "npm:^1.1.0"
-    earcut: "npm:^3.2.4"
+    earcut: "npm:^3.2.5"
     gl-matrix: "npm:^3.4.4"
     kdbush: "npm:^4.1.0"
     murmurhash-js: "npm:^1.0.0"
@@ -5287,7 +5287,7 @@ __metadata:
     potpack: "npm:^2.1.0"
     tinyqueue: "npm:^3.0.0"
     zustand: "npm:^5.1.0"
-  checksum: 10c0/c6131e725bb128f175a86bc97a63d906604c94b80fc8f0c5931faf9f55aebabd8caf16ebe68405ef7713c621e1ee0054ba604eb12fdf0fd193600d9482513d92
+  checksum: 10c0/eb71bde31cfd2d6e463a6a13991eda1d23ea24866dae82f9eec93a75d380518e43092090bd45c6937e6d22abf7a92e7e313488c899e21c03d800847a98e579dc
   languageName: node
   linkType: hard
 
