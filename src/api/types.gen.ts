@@ -37,7 +37,7 @@ export type AircraftTypeDeleteConflict = {
 export type DefaultSeedStatus = 'ok' | 'not_yet_effective' | 'expired' | 'missing';
 
 /**
- * default ETD of a new flight; null or absent means `next_hour`, the next full hour
+ * default ETD of a new flight; a setting without a value means `next_hour`, the next full hour
  */
 export type EtdDefaultRule = 'next_hour' | 'plus_30m' | 'plus_1h' | 'plus_2h';
 
@@ -622,7 +622,7 @@ export type Finding = {
         [key: string]: unknown;
     } | null;
     /**
-     * When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the latest.
+     * When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the latest; when this limit applies, the value is exactly that time.
      */
     stale_at?: string | null;
     input_ids: Array<string>;

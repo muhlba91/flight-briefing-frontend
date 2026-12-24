@@ -24,8 +24,8 @@ import {
   type Units,
   type WindUnit,
 } from "@/api";
-import { ReadFailedNotice } from "@/components/aviation/run-state";
 import { isRegistrationEffectiveUnverified } from "@/components/profiles/aircraft-status";
+import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -339,7 +339,11 @@ export function SettingsPage() {
       </header>
 
       {settingsQuery.isError ? (
-        <ReadFailedNotice subject="settings" onRetry={() => void settingsQuery.refetch()} />
+        <ReadFailedNotice
+          isRetrying={settingsQuery.isFetching}
+          subject="settings"
+          onRetry={() => void settingsQuery.refetch()}
+        />
       ) : null}
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
@@ -680,6 +684,7 @@ export function SettingsPage() {
                 <ReadFailedNotice
                   subject="aircraft types"
                   hasData={false}
+                  isRetrying={typesQuery.isFetching}
                   onRetry={() => void typesQuery.refetch()}
                 />
               ) : null}
@@ -687,6 +692,7 @@ export function SettingsPage() {
               (typesQuery.isError && typesQuery.data) ? (
                 <ReadFailedNotice
                   subject="aircraft list"
+                  isRetrying={registrationsQuery.isFetching || typesQuery.isFetching}
                   onRetry={() => {
                     void registrationsQuery.refetch();
                     void typesQuery.refetch();
@@ -776,7 +782,11 @@ export function SettingsPage() {
 
         {pinsQuery.isError && pinsQuery.data ? (
           <div className="mb-4">
-            <ReadFailedNotice subject="station pins" onRetry={() => void pinsQuery.refetch()} />
+            <ReadFailedNotice
+              isRetrying={pinsQuery.isFetching}
+              subject="station pins"
+              onRetry={() => void pinsQuery.refetch()}
+            />
           </div>
         ) : null}
 

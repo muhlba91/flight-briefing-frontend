@@ -49,7 +49,9 @@ test("a save made offline says so and is not sent later", async ({ page, context
 
   await context.setOffline(true);
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("The app is offline, so nothing was saved.");
+  await expect(page.getByRole("alert")).toContainText(
+    "The app is offline, so nothing was changed.",
+  );
 
   const reread = page.waitForResponse("**/api/me");
   await context.setOffline(false);

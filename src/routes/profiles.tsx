@@ -11,7 +11,6 @@ import {
   type RegistrationDetail,
   type RegistrationList,
 } from "@/api";
-import { ReadFailedNotice } from "@/components/aviation/run-state";
 import {
   AircraftTypeEditorDialog,
   RegistrationEditorDialog,
@@ -30,6 +29,7 @@ import { PilotProfilePanel } from "@/components/profiles/pilot-panel";
 import { PlausibilityWarningsBanner } from "@/components/profiles/plausibility-messages";
 import { RegistrationsPanel } from "@/components/profiles/registrations-panel";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
+import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
@@ -188,7 +188,11 @@ export function ProfilesPage() {
           ) : (
             <div className="flex flex-col gap-6">
               {aircraftError ? (
-                <ReadFailedNotice subject="aircraft data" onRetry={retryAircraft} />
+                <ReadFailedNotice
+                  isRetrying={typesQuery.isFetching || registrationsQuery.isFetching}
+                  subject="aircraft data"
+                  onRetry={retryAircraft}
+                />
               ) : null}
               <PlausibilityWarningsBanner
                 title="Aircraft save warnings"

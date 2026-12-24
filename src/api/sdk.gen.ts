@@ -247,9 +247,9 @@ export const deleteFlight = <ThrowOnError extends boolean = false>(options: Opti
 export const getFlight = <ThrowOnError extends boolean = false>(options: Options<GetFlightData, ThrowOnError>): RequestResult<GetFlightResponses, GetFlightErrors, ThrowOnError> => (options.client ?? client).get<GetFlightResponses, GetFlightErrors, ThrowOnError>({ url: '/api/flights/{id}', ...options });
 
 /**
- * Queue a briefing run which re-fetches weather and creates a new snapshot
+ * Queue a briefing run which creates a new snapshot
  *
- * While a run of the flight is queued or running, that run is returned with `already_running: true`, and neither the cooldown nor the queue limits apply.
+ * Weather comes from the same cache as for a new flight, so a report can be the one already shown. While a run of the flight is queued or running, that run is returned with `already_running: true`, and neither the cooldown nor the queue limits apply.
  */
 export const refreshFlight = <ThrowOnError extends boolean = false>(options: Options<RefreshFlightData, ThrowOnError>): RequestResult<RefreshFlightResponses, RefreshFlightErrors, ThrowOnError> => (options.client ?? client).post<RefreshFlightResponses, RefreshFlightErrors, ThrowOnError>({ url: '/api/flights/{id}/refresh', ...options });
 

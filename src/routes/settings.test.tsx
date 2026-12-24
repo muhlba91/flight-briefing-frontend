@@ -556,7 +556,7 @@ describe("SettingsPage requests and reads", () => {
     await save(user);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The app is offline, so nothing was saved.",
+      "The app is offline, so nothing was changed.",
     );
     Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
     await act(async () => {

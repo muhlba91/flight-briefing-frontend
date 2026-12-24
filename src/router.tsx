@@ -19,9 +19,9 @@ import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { QuickCheckSubmitBanner } from "@/components/quick-check/quick-check-submit-banner";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { extractErrorMessage, isOfflineAbortError, unwrapApiResult } from "@/lib/api-client";
+import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
-import { inSession } from "@/lib/briefing-runs";
+import { inSession, SessionEndedError } from "@/lib/briefing-runs";
 import { useIsOffline } from "@/lib/online";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
 import type { ThemePreference } from "@/lib/theme";
@@ -90,9 +90,12 @@ function AuthenticatedLayout() {
           );
         })
         .catch((error) => {
-          // the local theme stays; only a save which was made offline is worth a word
-          if (isOfflineAbortError(error)) {
-            toast.add({ title: extractErrorMessage(error), type: "error" });
+          // the banner of the expired session covers a 401
+          if (!(error instanceof SessionEndedError) && !isApiErrorStatus(error, 401)) {
+            toast.add({
+              title: "The theme was not saved to your account. It applies on this device only.",
+              type: "error",
+            });
           }
         });
     },
