@@ -19,7 +19,8 @@ export interface BeforeYouGoCardProps {
   className?: string;
 }
 
-const STALE_CUE_THRESHOLD_MS = 30 * 60 * 1000;
+// above the default TAF cache time of the backend, 40 min, so that a refresh ends the hint
+const STALE_CUE_THRESHOLD_MS = 45 * 60 * 1000;
 
 function computeStaleCue(
   oldestInputAt: string | null | undefined,

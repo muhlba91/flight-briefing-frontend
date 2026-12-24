@@ -548,6 +548,19 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
+  test("BeforeYouGoCard suggests a refresh 45 min after the oldest input was fetched", () => {
+    const renderAt = (deviceNow: string) => (
+      <BeforeYouGoCard oldestInputAt="2026-12-26T08:00:00Z" deviceNow={new Date(deviceNow)} />
+    );
+    const { rerender } = render(renderAt("2026-12-26T08:44:59Z"));
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    rerender(renderAt("2026-12-26T08:45:00Z"));
+
+    expect(screen.getByRole("status")).toHaveTextContent("Consider refreshing before departure.");
+  });
+
   test("BeforeYouGoCard says from ETD on that it has passed, also for stale data", () => {
     render(
       <BeforeYouGoCard
