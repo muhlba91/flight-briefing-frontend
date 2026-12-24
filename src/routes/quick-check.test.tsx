@@ -31,6 +31,7 @@ import { getQuickCheckSubmitState } from "@/lib/quick-check-submit";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { QuickCheckPage } from "@/routes/quick-check";
+import { accepted } from "@/test/runs";
 
 function makeMe(timeDisplay: "utc" | "local" = "utc"): MeResponse {
   return {
@@ -246,6 +247,10 @@ const SAMPLE_FLIGHTS: FlightList = {
       registration_id: "00000000-0000-4000-8000-000000000010",
       registration: "ZZ-TST1",
       keep: false,
+      briefing_job: null,
+      refreshing: false,
+      refresh_failed: false,
+      briefing_sequence: 1,
       created_at: "2026-12-26T09:00:00Z",
       updated_at: "2026-12-26T09:00:00Z",
       latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
@@ -269,6 +274,10 @@ function makeCreatedFlight(id = "00000000-0000-4000-8000-000000000799"): FlightD
     registration_id: "00000000-0000-4000-8000-000000000010",
     registration: "ZZ-TST1",
     keep: false,
+    briefing_job: null,
+    refreshing: false,
+    refresh_failed: false,
+    briefing_sequence: 1,
     created_at: "2026-12-26T09:15:00Z",
     updated_at: "2026-12-26T09:15:00Z",
     change_since_mark: [],
@@ -473,7 +482,7 @@ describe("QuickCheckPage", () => {
         if (url.pathname === "/api/flights" && req.method === "POST") {
           createCsrfToken = req.headers.get("X-CSRF-Token");
           submittedBody = JSON.parse(await req.text());
-          return jsonResponse(makeCreatedFlight("00000000-0000-4000-8000-000000000799"), 201);
+          return accepted(makeCreatedFlight("00000000-0000-4000-8000-000000000799"));
         }
         if (url.pathname === "/api/settings" && req.method === "PATCH") {
           settingsPatched = true;
@@ -744,7 +753,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           createCalled = true;
-          return jsonResponse(makeCreatedFlight(), 201);
+          return accepted(makeCreatedFlight());
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -787,6 +796,10 @@ describe("QuickCheckPage", () => {
           registration_id: "00000000-0000-4000-8000-000000000010",
           registration: "ZZ-TST1",
           keep: false,
+          briefing_job: null,
+          refreshing: false,
+          refresh_failed: false,
+          briefing_sequence: 1,
           created_at: "2026-12-26T09:00:00Z",
           updated_at: "2026-12-26T09:00:00Z",
           latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
@@ -874,7 +887,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           createCalls += 1;
-          return jsonResponse(makeCreatedFlight(), 201);
+          return accepted(makeCreatedFlight());
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -1043,7 +1056,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           submittedBody = JSON.parse(await req.text());
-          return jsonResponse(makeCreatedFlight(), 201);
+          return accepted(makeCreatedFlight());
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -1102,7 +1115,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           submittedBody = JSON.parse(await req.text());
-          return jsonResponse(makeCreatedFlight(), 201);
+          return accepted(makeCreatedFlight());
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -1158,7 +1171,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           submittedBody = JSON.parse(await req.text());
-          return jsonResponse(makeCreatedFlight(), 201);
+          return accepted(makeCreatedFlight());
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -1263,7 +1276,7 @@ describe("QuickCheckPage", () => {
     expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
   });
 
-  test("shows 3-stage waiting feedback (0s, 10s, 65s timeout) on Quick Check create and refetches Recent quick checks on timeout", async () => {
+  test("reports an unknown result after 30 s on create and refetches Recent quick checks", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     let flightsGetCalls = 0;
@@ -1318,33 +1331,22 @@ describe("QuickCheckPage", () => {
     expect(screen.getByRole("button", { name: "Checking weather..." })).toBeDisabled();
     const status = screen.getByRole("status");
     expect(status).toHaveTextContent("Checking weather...");
-    expect(status).not.toHaveTextContent("Still working, this can take up to a minute.");
 
-    // Stage 2 (10s): status updates to include slow-request notice
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000);
-    });
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Still working, this can take up to a minute.",
-    );
-
-    // Still pending at 60s (5s below the 65s client timeout)
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(50_000);
+      await vi.advanceTimersByTimeAsync(29_000);
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Checking weather..." })).toBeDisabled();
 
-    // Stage 3 (65s): unknown-result alert mentioning Recent quick checks + auto refetch of flights
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(1_000);
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10);
     });
 
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent(/longer than a minute/i);
+    expect(alert).toHaveTextContent(/timed out, so the result is unknown/i);
     expect(alert).toHaveTextContent(/Recent quick checks/i);
     expect(alert.textContent).not.toBe("Request timed out.");
     expect(flightsGetCalls).toBeGreaterThan(flightsBeforeSubmit);
@@ -1395,7 +1397,7 @@ describe("QuickCheckPage", () => {
     expect(errorSpy).toHaveBeenCalled();
   });
 
-  test("preserves pending quick check across navigation away and back, restoring slow notice and blocking duplicate submits", async () => {
+  test("preserves pending quick check across navigation away and back, restoring the pending state and blocking duplicate submits", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     let postCalls = 0;
@@ -1461,9 +1463,7 @@ describe("QuickCheckPage", () => {
     expect(testRouter.state.location.pathname).toBe("/quick-check");
     const pendingBtn = screen.getByRole("button", { name: "Checking weather..." });
     expect(pendingBtn).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Still working, this can take up to a minute.",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("Checking weather...");
 
     fireEvent.click(pendingBtn);
     expect(postCalls).toBe(1);
@@ -1526,7 +1526,7 @@ describe("QuickCheckPage", () => {
 
     // Resolve create while user is on Home
     await act(async () => {
-      resolveCreate?.(jsonResponse(created, 201));
+      resolveCreate?.(accepted(created));
     });
 
     // User stays on Home (no unprompted jump) and sees polite notice naming LZA1 with link and Dismiss
@@ -1539,7 +1539,7 @@ describe("QuickCheckPage", () => {
       expect(flightsGetCalls).toBeGreaterThan(flightsBeforeResolve);
     });
 
-    const openLink = screen.getByRole("link", { name: /open briefing/i });
+    const openLink = screen.getByRole("link", { name: /open flight/i });
     expect(openLink).toHaveAttribute("href", `/flights/${created.id}`);
     expect(screen.getByRole("button", { name: /dismiss/i })).toBeInTheDocument();
 
@@ -1548,7 +1548,7 @@ describe("QuickCheckPage", () => {
     await waitFor(() => {
       expect(testRouter.state.location.pathname).toBe(`/flights/${created.id}`);
     });
-    expect(screen.queryByRole("link", { name: /open briefing/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open flight/i })).not.toBeInTheDocument();
   });
 
   test("navigates to briefing without lingering notice when user stays on Quick Check until create resolves", async () => {
@@ -1594,16 +1594,16 @@ describe("QuickCheckPage", () => {
     await user.click(screen.getByRole("button", { name: "Run quick check" }));
 
     await act(async () => {
-      resolveCreate?.(jsonResponse(created, 201));
+      resolveCreate?.(accepted(created));
     });
 
     await waitFor(() => {
       expect(testRouter.state.location.pathname).toBe(`/flights/${created.id}`);
     });
-    expect(screen.queryByRole("link", { name: /open briefing/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open flight/i })).not.toBeInTheDocument();
   });
 
-  test("does not steal focus from a text input when the 65s timeout alert appears, but moves focus when activeElement was disabled or body", async () => {
+  test("does not steal focus from a text input when the request timeout alert appears, but moves focus when activeElement was disabled or body", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
 
@@ -1645,7 +1645,7 @@ describe("QuickCheckPage", () => {
       await vi.advanceTimersByTimeAsync(10);
     });
 
-    // Attempt 1: user focuses search input while pending -> 65s timeout must NOT steal focus
+    // attempt 1: user focuses search input while pending; request timeout must not steal focus
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Run quick check" }));
       await vi.advanceTimersByTimeAsync(0);
@@ -1655,16 +1655,16 @@ describe("QuickCheckPage", () => {
     expect(document.activeElement).toBe(searchInput);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(29_000);
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(1_000);
     });
-    expect(screen.getByRole("alert")).toHaveTextContent(/longer than a minute/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/timed out, so the result is unknown/i);
     expect(document.activeElement).toBe(searchInput);
 
-    // Attempt 2: focus starts on the submit button (which becomes disabled) -> 65s timeout DOES move focus to the alert
+    // attempt 2: focus starts on the submit button (which becomes disabled); request timeout does move focus to the alert
     const retryBtn = screen.getByRole("button", { name: "Run quick check" });
     retryBtn.focus();
     expect(document.activeElement).toBe(retryBtn);
@@ -1673,14 +1673,14 @@ describe("QuickCheckPage", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(29_000);
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(1_000);
     });
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent(/longer than a minute/i);
+    expect(alert).toHaveTextContent(/timed out, so the result is unknown/i);
     expect(document.activeElement).toBe(alert);
   });
 
@@ -1849,7 +1849,7 @@ describe("QuickCheckPage", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  test("shows unknown-result alert notice with link and Dismiss when quick check times out at 65s while user is on another route", async () => {
+  test("shows unknown-result alert notice with link and Dismiss when quick check times out while user is on another route", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1904,12 +1904,12 @@ describe("QuickCheckPage", () => {
     expect(testRouter.state.location.pathname).toBe("/");
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(29_000);
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(1_000);
     });
 
     const alert = screen.getByRole("alert");
@@ -2005,6 +2005,43 @@ describe("QuickCheckPage", () => {
     });
   });
 
+  test("says when to try again after a create which was answered with 503", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        if (url.pathname === "/api/flights") {
+          return new Response(JSON.stringify({ message: "queue full" }), {
+            status: 503,
+            headers: { "Content-Type": "application/json", "Retry-After": "30" },
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    renderQuickCheck();
+    await userEvent.click(await screen.findByRole("button", { name: "LZA1" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The briefing server is busy, so no flight was created. Try again in 30 s.",
+    );
+  });
+
   test("renders only the single inline alert without a duplicate QuickCheckSubmitBanner alert when create fails or times out on /quick-check", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
@@ -2070,10 +2107,10 @@ describe("QuickCheckPage", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /retry in quick check/i })).not.toBeInTheDocument();
 
-    // Case 2: 65s timeout on /quick-check -> only one alert (inline form alert, no global banner)
+    // case 2: request timeout on /quick-check: only one alert (inline form alert, no global banner)
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Run quick check" }));
-      await vi.advanceTimersByTimeAsync(65_000);
+      await vi.advanceTimersByTimeAsync(30_000);
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10);
@@ -2081,7 +2118,7 @@ describe("QuickCheckPage", () => {
 
     const timeoutAlerts = screen.getAllByRole("alert");
     expect(timeoutAlerts).toHaveLength(1);
-    expect(timeoutAlerts[0]).toHaveTextContent(/longer than a minute/i);
+    expect(timeoutAlerts[0]).toHaveTextContent(/timed out, so the result is unknown/i);
     expect(
       screen.queryByRole("button", { name: /dismiss quick check notice/i }),
     ).not.toBeInTheDocument();
@@ -2151,7 +2188,7 @@ describe("QuickCheckPage", () => {
 
     // Late resolution after abort/logout must not show any notice or navigate
     await act(async () => {
-      resolveCreate?.(jsonResponse(makeCreatedFlight(), 201));
+      resolveCreate?.(accepted(makeCreatedFlight()));
     });
     expect(getQuickCheckSubmitState().status).toBe("idle");
     expect(testRouter.state.location.pathname).toBe("/login");
@@ -2208,10 +2245,10 @@ describe("QuickCheckPage", () => {
       await testRouter.navigate({ to: "/" });
     });
     await act(async () => {
-      resolveCreate?.(jsonResponse(created, 201));
+      resolveCreate?.(accepted(created));
     });
     await waitFor(() => {
-      expect(screen.getByRole("link", { name: /open briefing/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /open flight/i })).toBeInTheDocument();
     });
 
     recordFlightOnlineFailure(created.id, "error", "User A refresh failed");
@@ -2235,7 +2272,7 @@ describe("QuickCheckPage", () => {
       expect(screen.getByText("Pilot B")).toBeInTheDocument();
     });
     expect(getQuickCheckSubmitState().status).toBe("idle");
-    expect(screen.queryByRole("link", { name: /open briefing/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open flight/i })).not.toBeInTheDocument();
     expect(getFlightFailureState(created.id)).toBeNull();
 
     // Now user B starts an in-flight quick check and session switches to user C -> aborts in-flight create

@@ -11,14 +11,12 @@ import { client } from "@/api/client.gen";
 import { CSRF_HEADER_NAME, isMutatingMethod } from "@/lib/csrf";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-// 5 s above the backend's 60 s writeTimeout so server responses arrive before client abort
-export const BRIEFING_ACTION_TIMEOUT_MS = 65_000;
 export const SLOW_REQUEST_NOTICE_MS = 10_000;
 
 let activeCsrfToken: string | null = null;
 let activeRequestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
-let activeBriefingActionTimeoutMs = BRIEFING_ACTION_TIMEOUT_MS;
 let configured = false;
+let serverOffsetMs = 0;
 const unauthorizedListeners = new Set<() => void>();
 
 const VALID_IMPORT_KINDS = new Set<ImportKind>([
@@ -31,12 +29,19 @@ const VALID_IMPORT_KINDS = new Set<ImportKind>([
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly payload: unknown;
+  readonly retryAfterSeconds: number | null;
 
-  constructor(message: string, status: number, payload?: unknown) {
+  constructor(
+    message: string,
+    status: number,
+    payload?: unknown,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = "ApiRequestError";
     this.status = status;
     this.payload = payload;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -91,47 +96,22 @@ export function getRequestTimeoutMs(): number {
   return activeRequestTimeoutMs;
 }
 
-export function setBriefingActionTimeoutMs(timeoutMs: number): void {
-  activeBriefingActionTimeoutMs = timeoutMs;
-}
-
-export function getBriefingActionTimeoutMs(): number {
-  return activeBriefingActionTimeoutMs;
-}
-
 export function resetRequestTimeoutMs(): void {
   activeRequestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
-  activeBriefingActionTimeoutMs = BRIEFING_ACTION_TIMEOUT_MS;
 }
 
-const BRIEFING_REFRESH_PATH_PATTERN = /^\/api\/flights\/[^/]+\/refresh$/;
-
-function isBriefingActionRequest(request: Request): boolean {
-  if (request.method.toUpperCase() !== "POST") {
-    return false;
-  }
-  const resolved = resolveSameOriginApiUrl(request.url);
-  if (!resolved) {
-    return false;
-  }
-  return (
-    resolved.pathname === "/api/flights" || BRIEFING_REFRESH_PATH_PATTERN.test(resolved.pathname)
-  );
+// the server's clock for a time of the device clock, which may be wrong
+export function toServerTimeMs(deviceMs = Date.now()): number {
+  return deviceMs + serverOffsetMs;
 }
 
-function resolveRequestTimeoutMs(request: Request, opts: unknown): number {
-  if (isRecord(opts)) {
-    if (typeof opts.timeoutMs === "number") {
-      return opts.timeoutMs;
-    }
-    if (isRecord(opts.meta) && typeof opts.meta.timeoutMs === "number") {
-      return opts.meta.timeoutMs;
-    }
-  }
-  if (isBriefingActionRequest(request)) {
-    return activeBriefingActionTimeoutMs;
-  }
-  return activeRequestTimeoutMs;
+// for expiry checks: a device clock which is behind must not keep anything valid for longer
+export function latestNowMs(deviceMs: number): number {
+  return Math.max(deviceMs, toServerTimeMs(deviceMs));
+}
+
+export function resetServerTime(): void {
+  serverOffsetMs = 0;
 }
 
 export function isTimeoutError(error: unknown): boolean {
@@ -169,7 +149,7 @@ export function configureApiClient(): void {
       }
     }
 
-    const timeoutMs = resolveRequestTimeoutMs(request, opts);
+    const timeoutMs = activeRequestTimeoutMs;
     const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
 
     const controller = new AbortController();
@@ -260,6 +240,10 @@ export function configureApiClient(): void {
   });
 
   client.interceptors.response.use((response, request) => {
+    const serverDateMs = Date.parse(response.headers.get("Date") ?? "");
+    if (!Number.isNaN(serverDateMs)) {
+      serverOffsetMs = serverDateMs - Date.now();
+    }
     if (response.status === 401) {
       const resolved = resolveSameOriginApiUrl(request.url);
       if (resolved && resolved.pathname !== "/api/auth/logout") {
@@ -406,12 +390,27 @@ export function unwrapApiResult<TData>(result: {
     ) {
       message = result.error.message;
     }
-    throw new ApiRequestError(message, status, result.error);
+    const retryAfter = Number(result.response?.headers.get("Retry-After"));
+    throw new ApiRequestError(message, status, result.error, retryAfter > 0 ? retryAfter : null);
   }
   if (result.data === undefined) {
     throw new ApiRequestError("empty response body", result.response.status);
   }
   return result.data;
+}
+
+// create and refresh queue a run with 202 only; any other success leaves open what happened
+export function unwrapAccepted<TData extends { flight: object }>(result: {
+  data?: TData;
+  error?: unknown;
+  response?: Response;
+}): TData {
+  const data = unwrapApiResult(result);
+  const status = result.response?.status ?? 0;
+  if (status !== 202 || !isRecord(data) || !isRecord(data.flight)) {
+    throw new ApiRequestError("unexpected answer", status);
+  }
+  return data;
 }
 
 configureApiClient();

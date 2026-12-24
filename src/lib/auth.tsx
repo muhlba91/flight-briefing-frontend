@@ -21,6 +21,7 @@ import {
   subscribeUnauthorized,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { pauseSignedOutRuns, resetBriefingRuns, resumeSignedOutRuns } from "@/lib/briefing-runs";
 import { resetBriefingTrustStore } from "@/lib/briefing-trust";
 import { useReconnectRefetch } from "@/lib/query";
 import { ME_QUERY_KEY } from "@/lib/query-keys";
@@ -150,11 +151,17 @@ async function clearLocalCache(): Promise<void> {
   }
 }
 
+// everything a session keeps outside the query cache
+export function resetSessionStores(): void {
+  resetQuickCheckSubmit();
+  resetBriefingRuns();
+  resetBriefingTrustStore();
+}
+
 async function runLogoutCleanup(queryClient: QueryClient): Promise<boolean> {
   const serverRevoked = await revokeServerSession();
   setCsrfToken(null);
-  resetQuickCheckSubmit();
-  resetBriefingTrustStore();
+  resetSessionStores();
   await queryClient.cancelQueries();
   queryClient.clear();
   await clearLocalCache();
@@ -214,8 +221,7 @@ export function AuthProvider({
         lastAuthenticatedUserIdRef.current !== null &&
         lastAuthenticatedUserIdRef.current !== data.user_id
       ) {
-        resetQuickCheckSubmit();
-        resetBriefingTrustStore();
+        resetSessionStores();
         void queryClient.resetQueries({
           predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0],
         });
@@ -225,6 +231,7 @@ export function AuthProvider({
       hadSessionRef.current = true;
       setSessionExpired(false);
       setLogoutFailed(false);
+      resumeSignedOutRuns();
       return data;
     },
     retry: (failureCount, error) => {
@@ -253,6 +260,7 @@ export function AuthProvider({
       }
       if (hadSessionRef.current) {
         setSessionExpired(true);
+        pauseSignedOutRuns();
       } else {
         setCsrfToken(null);
       }
@@ -272,8 +280,7 @@ export function AuthProvider({
     }
     loggingOutRef.current = true;
     setLoggingOut(true);
-    resetQuickCheckSubmit();
-    resetBriefingTrustStore();
+    resetSessionStores();
     const cleanupPromise = runLogoutCleanup(queryClient);
     let serverRevoked = false;
     try {
@@ -328,8 +335,7 @@ export function AuthProvider({
   useEffect(() => {
     if (status === "unauthenticated") {
       lastAuthenticatedUserIdRef.current = null;
-      resetQuickCheckSubmit();
-      resetBriefingTrustStore();
+      resetSessionStores();
     }
   }, [status]);
 

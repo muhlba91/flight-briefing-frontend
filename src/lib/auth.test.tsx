@@ -2,11 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-
+import type { FlightDetail } from "@/api";
 import { getSettings, type MeResponse, patchSettings } from "@/api";
 import { client } from "@/api/client.gen";
 import { getCsrfToken, setCsrfToken } from "@/lib/api-client";
 import { AuthProvider, buildLoginUrl, SessionExpiredBanner, useAuth } from "@/lib/auth";
+import { receiveFlight } from "@/lib/briefing-runs";
+import { getFlightFailureState, recordFlightOnlineFailure } from "@/lib/briefing-trust";
 import { db } from "@/lib/db";
 import { ThemeProvider } from "@/lib/theme";
 
@@ -514,5 +516,85 @@ describe("AuthProvider", () => {
 
     expect(getCsrfToken()).toBeNull();
     expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
+  });
+});
+
+describe("the end of a session", () => {
+  test("forgets what the server reported about the runs", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        return request.url.endsWith("/api/me")
+          ? jsonResponse(TEST_ME)
+          : new Response(null, { status: 204 });
+      }),
+    });
+    const take = (sequence: number) =>
+      receiveFlight(new QueryClient(), {
+        id: "session-flight",
+        briefing_sequence: sequence,
+        briefing_job: null,
+        refresh_failed: false,
+      } as FlightDetail).isCurrent;
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={createTestQueryClient()}>
+          <AuthProvider>
+            <AuthProbe />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated"),
+    );
+    expect(take(5)).toBe(true);
+    expect(take(1)).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Trigger logout" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated"),
+    );
+
+    expect(take(1)).toBe(true);
+  });
+
+  test("forgets runs and trust when another user signs in without a reload", async () => {
+    let me = TEST_ME;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse(me)),
+    });
+    const take = (sequence: number) =>
+      receiveFlight(new QueryClient(), {
+        id: "switch-flight",
+        briefing_sequence: sequence,
+        briefing_job: null,
+        refresh_failed: false,
+      } as FlightDetail).isCurrent;
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={createTestQueryClient()}>
+          <AuthProvider>
+            <AuthProbe />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated"),
+    );
+    take(5);
+    recordFlightOnlineFailure("switch-flight", "error", "failed", { source: "refresh" });
+    me = { ...TEST_ME, user_id: "00000000-0000-4000-8000-000000000002", email: "b@example.test" };
+
+    await userEvent.click(screen.getByRole("button", { name: "Trigger refresh" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-email")).toHaveTextContent("b@example.test"),
+    );
+
+    expect(getFlightFailureState("switch-flight")).toBeNull();
+    expect(take(1)).toBe(true);
   });
 });

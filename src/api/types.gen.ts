@@ -700,6 +700,62 @@ export type SnapshotChangeItem = {
     to: string;
 };
 
+export type BriefingJobState = 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'expired';
+
+export type BriefingJobErrorCode = 'aerodrome_not_found' | 'inputs_changed' | 'internal_error' | 'lease_expired' | 'worker_shutdown';
+
+export type BriefingJobStage = 'queued' | 'preparing' | 'fetching' | 'evaluating';
+
+/**
+ * Fetch state of a station, never a rating: `pending` while its reports are fetched, `done` when every report the station issues (METAR, TAF or both) was fetched, `partial` when only one of two was, `no_report` when the source answered but has none at the moment (or only a NIL or canceled one), for example outside the station's hours, and `failed` when none was fetched for another reason. A report which could not be read counts as not fetched.
+ */
+export type BriefingStationStatus = 'pending' | 'done' | 'partial' | 'no_report' | 'failed';
+
+export type BriefingStationProgress = {
+    icao: string;
+    status: BriefingStationStatus;
+};
+
+export type BriefingJobProgress = {
+    stage: BriefingJobStage;
+    stations: Array<BriefingStationProgress>;
+};
+
+export type BriefingJob = {
+    id: string;
+    trigger: SnapshotTrigger;
+    state: BriefingJobState;
+    error_code: BriefingJobErrorCode | null;
+    enqueued_at: string;
+    started_at: string | null;
+    finished_at: string | null;
+    expires_at: string;
+    progress: BriefingJobProgress;
+};
+
+export type BriefingStatus = {
+    flight_id: string;
+    latest_snapshot_id: string | null;
+    refreshing: boolean;
+    /**
+     * true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+     */
+    refresh_failed: boolean;
+    /**
+     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+     */
+    briefing_sequence: number;
+    briefing_job: BriefingJob | null;
+};
+
+export type BriefingRunAccepted = {
+    flight: FlightDetail;
+    /**
+     * true when the flight already had an active run; always false on create
+     */
+    already_running: boolean;
+};
+
 export type FlightSummary = {
     id: string;
     title?: string | null;
@@ -724,6 +780,22 @@ export type FlightSummary = {
     oldest_input_at?: string | null;
     earliest_green_stale_at?: string | null;
     has_exceeds_red: boolean;
+    /**
+     * newest briefing run of the flight in any state, null when none exists or it was cleaned up
+     */
+    briefing_job: BriefingJob | null;
+    /**
+     * true while a run is queued or running and the flight already has a snapshot
+     */
+    refreshing: boolean;
+    /**
+     * true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+     */
+    refresh_failed: boolean;
+    /**
+     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+     */
+    briefing_sequence: number;
 };
 
 export type FlightList = {
@@ -749,6 +821,22 @@ export type FlightDetail = {
     updated_at: string;
     latest_snapshot?: BriefingSnapshotDetail;
     change_since_mark: Array<SnapshotChangeItem>;
+    /**
+     * newest briefing run of the flight in any state, null when none exists or it was cleaned up
+     */
+    briefing_job: BriefingJob | null;
+    /**
+     * true while a run is queued or running and the flight already has a snapshot
+     */
+    refreshing: boolean;
+    /**
+     * true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+     */
+    refresh_failed: boolean;
+    /**
+     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+     */
+    briefing_sequence: number;
 };
 
 export type QuickCheckDefaults = {
@@ -1923,13 +2011,13 @@ export type CreateFlightErrors = {
      */
     404: Error;
     /**
-     * the request failed
-     */
-    409: Error;
-    /**
      * validation or plausibility rules failed
      */
     422: ValidationError;
+    /**
+     * the queue of briefing runs is full, nothing was created or queued
+     */
+    503: Error;
     /**
      * the request failed
      */
@@ -1940,9 +2028,9 @@ export type CreateFlightError = CreateFlightErrors[keyof CreateFlightErrors];
 
 export type CreateFlightResponses = {
     /**
-     * created flight with initial briefing snapshot
+     * flight created and briefing run queued; the flight has no snapshot until the run succeeds, follow it through `/api/flights/{id}/briefing-status`
      */
-    201: FlightDetail;
+    202: BriefingRunAccepted;
 };
 
 export type CreateFlightResponse = CreateFlightResponses[keyof CreateFlightResponses];
@@ -2044,13 +2132,17 @@ export type RefreshFlightErrors = {
      */
     404: Error;
     /**
-     * the request failed
-     */
-    409: Error;
-    /**
      * validation or plausibility rules failed
      */
     422: ValidationError;
+    /**
+     * the newest briefing run of the flight succeeded too recently, `Retry-After` holds the remaining seconds; a canceled, failed or expired run never causes this
+     */
+    429: Error;
+    /**
+     * the queue of briefing runs is full, nothing was created or queued
+     */
+    503: Error;
     /**
      * the request failed
      */
@@ -2061,12 +2153,97 @@ export type RefreshFlightError = RefreshFlightErrors[keyof RefreshFlightErrors];
 
 export type RefreshFlightResponses = {
     /**
-     * refreshed flight detail with new snapshot
+     * briefing run queued or already active
      */
-    200: FlightDetail;
+    202: BriefingRunAccepted;
 };
 
 export type RefreshFlightResponse = RefreshFlightResponses[keyof RefreshFlightResponses];
+
+export type GetBriefingStatusData = {
+    body?: never;
+    headers?: {
+        /**
+         * Entity tags of earlier answers, comma separated, weak tags and `*` included
+         */
+        'If-None-Match'?: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/flights/{id}/briefing-status';
+};
+
+export type GetBriefingStatusErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetBriefingStatusError = GetBriefingStatusErrors[keyof GetBriefingStatusErrors];
+
+export type GetBriefingStatusResponses = {
+    /**
+     * briefing status
+     */
+    200: BriefingStatus;
+};
+
+export type GetBriefingStatusResponse = GetBriefingStatusResponses[keyof GetBriefingStatusResponses];
+
+export type CancelBriefingJobData = {
+    body?: never;
+    path: {
+        id: string;
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/flights/{id}/briefing-jobs/{job_id}/cancel';
+};
+
+export type CancelBriefingJobErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type CancelBriefingJobError = CancelBriefingJobErrors[keyof CancelBriefingJobErrors];
+
+export type CancelBriefingJobResponses = {
+    /**
+     * current briefing status of the flight
+     */
+    200: BriefingStatus;
+};
+
+export type CancelBriefingJobResponse = CancelBriefingJobResponses[keyof CancelBriefingJobResponses];
 
 export type UnmarkFlightBriefedData = {
     body?: never;
@@ -2125,6 +2302,10 @@ export type MarkFlightBriefedErrors = {
      * the request failed
      */
     404: Error;
+    /**
+     * the flight has no snapshot yet
+     */
+    409: Error;
     /**
      * validation or plausibility rules failed
      */

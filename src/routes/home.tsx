@@ -27,6 +27,7 @@ import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
 import { getApiErrorStatus, isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
+import { receiveFlightList } from "@/lib/briefing-runs";
 import {
   clearListFailure,
   isOfflineNetworkFailure,
@@ -147,7 +148,7 @@ export function HomePage() {
       try {
         const data = unwrapApiResult(await listFlights({ signal }));
         clearListFailure();
-        return data;
+        return receiveFlightList(queryClient, data);
       } catch (error) {
         if (!signal.aborted) {
           console.error("Failed to load flights:", error);
@@ -301,7 +302,7 @@ export function HomePage() {
           <div role="status" className="space-y-2.5 py-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
               <RefreshCw
-                className="size-3.5 shrink-0 animate-spin text-info-icon"
+                className="size-3.5 shrink-0 animate-spin text-info-icon motion-reduce:animate-none"
                 aria-hidden="true"
               />
               <span>

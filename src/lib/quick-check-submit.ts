@@ -3,11 +3,13 @@ import { useSyncExternalStore } from "react";
 
 import { createFlight, listFlights } from "@/api";
 import {
+  ApiRequestError,
   extractValidationMessages,
-  getBriefingActionTimeoutMs,
   isTimeoutError,
+  unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { receiveFlight, receiveFlightList } from "@/lib/briefing-runs";
 import { isOfflineNetworkFailure } from "@/lib/briefing-trust";
 import { formatFlightTitle } from "@/lib/flights";
 import {
@@ -23,7 +25,6 @@ export type QuickCheckSubmitErrorKind = "validation" | "timeout" | "offline" | "
 
 export interface QuickCheckSubmitState {
   status: QuickCheckSubmitStatus;
-  startedAt: number | null;
   icao: string | null;
   etdUtc: string | null;
   createdFlightId: string | null;
@@ -44,7 +45,6 @@ export interface StartQuickCheckSubmitInput {
 
 const IDLE_STATE: QuickCheckSubmitState = {
   status: "idle",
-  startedAt: null,
   icao: null,
   etdUtc: null,
   createdFlightId: null,
@@ -107,14 +107,15 @@ function scheduleOfflineAbortReconnectRefetch(queryClient: QueryClient, requestI
     const hasActiveFlightsQuery =
       queryClient.getQueryCache().findAll({ queryKey: FLIGHTS_QUERY_KEY, type: "active" }).length >
       0;
-    void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     if (hasActiveFlightsQuery) {
-      void queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY });
+      void queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     } else {
       void queryClient
         .fetchQuery({
           queryKey: FLIGHTS_QUERY_KEY,
-          queryFn: async ({ signal }) => unwrapApiResult(await listFlights({ signal })),
+          queryFn: async ({ signal }) =>
+            receiveFlightList(queryClient, unwrapApiResult(await listFlights({ signal }))),
         })
         .catch((error) => {
           console.error("Failed to refresh flights list after reconnect:", error);
@@ -185,11 +186,8 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
   activeController = controller;
 
   const normalizedIcao = input.targetAerodrome.trim().toUpperCase();
-  const startedAt = Date.now();
-
   setState({
     status: "pending",
-    startedAt,
     icao: normalizedIcao,
     etdUtc: input.etdUtc,
     createdFlightId: null,
@@ -201,7 +199,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
 
   void (async () => {
     try {
-      const created = unwrapApiResult(
+      const { flight: created } = unwrapAccepted(
         await createFlight({
           body: {
             target_aerodrome: normalizedIcao,
@@ -211,15 +209,15 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
             registration_id: input.registrationId,
           },
           signal: controller.signal,
-          meta: { timeoutMs: getBriefingActionTimeoutMs() },
         }),
       );
       if (requestId !== activeRequestId) {
         return;
       }
       activeController = null;
-      input.queryClient.setQueryData(flightDetailQueryKey(created.id), created);
-      void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
+      const { flight } = receiveFlight(input.queryClient, created);
+      input.queryClient.setQueryData(flightDetailQueryKey(created.id), flight);
+      void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
       void input.queryClient.invalidateQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });
 
       const activeNavigator = quickCheckNavigators.values().next().value;
@@ -231,7 +229,6 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
 
       setState({
         status: "succeeded",
-        startedAt,
         icao: created.target_aerodrome ?? normalizedIcao,
         etdUtc: created.etd_utc ?? input.etdUtc,
         createdFlightId: created.id,
@@ -251,7 +248,6 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
       if (messages.length > 0) {
         setState({
           status: "failed",
-          startedAt,
           icao: normalizedIcao,
           etdUtc: input.etdUtc,
           createdFlightId: null,
@@ -266,24 +262,22 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
       if (isTimeoutError(error)) {
         setState({
           status: "timed_out",
-          startedAt,
           icao: normalizedIcao,
           etdUtc: input.etdUtc,
           createdFlightId: null,
           createdFlightTitle: null,
           errorKind: "timeout",
           errorMessage:
-            "The quick check took longer than a minute, so the result is unknown. The server may still have finished it. Check Recent quick checks below before retrying.",
+            "The quick check request timed out, so the result is unknown. The server may still have started it. Check Recent quick checks below before retrying.",
           reconnectedAfterOfflineAbort: false,
         });
-        void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
+        void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
         return;
       }
 
       if (isOfflineNetworkFailure(error)) {
         setState({
           status: "offline_aborted",
-          startedAt,
           icao: normalizedIcao,
           etdUtc: input.etdUtc,
           createdFlightId: null,
@@ -297,15 +291,18 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
         return;
       }
 
+      const retryAfter = error instanceof ApiRequestError ? error.retryAfterSeconds : null;
+      const isBusy = error instanceof ApiRequestError && error.status === 503;
       setState({
         status: "failed",
-        startedAt,
         icao: normalizedIcao,
         etdUtc: input.etdUtc,
         createdFlightId: null,
         createdFlightTitle: null,
         errorKind: "error",
-        errorMessage: "Could not start the quick check. Please try again.",
+        errorMessage: isBusy
+          ? `The briefing server is busy, so no flight was created. Try again ${retryAfter ? `in ${retryAfter} s` : "later"}.`
+          : "Could not start the quick check. Please try again.",
         reconnectedAfterOfflineAbort: false,
       });
     }

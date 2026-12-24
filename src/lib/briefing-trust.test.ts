@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 
-import type { BriefingSnapshotDetail, FlightSummary } from "@/api";
+import type { BriefingJobState, BriefingSnapshotDetail, FlightSummary } from "@/api";
 import {
   clearFlightFailure,
   clearListFailure,
@@ -10,6 +10,7 @@ import {
   isOfflineNetworkFailure,
   markFlightRetrying,
   markListRetrying,
+  RESULT_UNKNOWN_AFTER_MS,
   recordFlightOnlineFailure,
   recordListOnlineFailure,
   resetBriefingTrustStore,
@@ -22,6 +23,7 @@ import {
   stopFlightRetrying,
   stopListRetrying,
 } from "@/lib/briefing-trust";
+import { makeRun } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
 
@@ -79,6 +81,10 @@ function makeSummary(overrides?: Partial<FlightSummary>): FlightSummary {
     target_aerodrome: "LZA1",
     etd_utc: "2026-12-26T10:00:00Z",
     keep: false,
+    briefing_job: null,
+    refreshing: false,
+    refresh_failed: false,
+    briefing_sequence: 1,
     created_at: "2026-12-26T09:00:00Z",
     updated_at: "2026-12-26T09:00:00Z",
     latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
@@ -409,4 +415,56 @@ describe("briefing-trust store and resolver", () => {
     handleFlightFetchSuccess(FLIGHT_ID, "snap-1");
     expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
   });
+});
+
+describe("degradation derived from what the server reports", () => {
+  const nowMs = Date.parse("2026-12-26T09:10:00Z");
+
+  function resolve(state: BriefingJobState, ageMs = 0, isOffline = false, refreshFailed = false) {
+    const enqueuedAt = new Date(nowMs - ageMs).toISOString();
+    return resolveEffectiveSummaryDirection(
+      makeSummary({
+        briefing_job: makeRun(state, { enqueued_at: enqueuedAt }),
+        refresh_failed: refreshFailed,
+        briefing_sequence: 1,
+      }),
+      new Date(nowMs),
+      { isOffline },
+    )?.rating;
+  }
+
+  test.each(["queued", "running", "canceled", "failed"] as const)(
+    "degrades GREEN after a failed refresh while the newest run is %s",
+    (state) => {
+      expect(resolve(state, 0, false, true)).toBe("purple");
+    },
+  );
+
+  test.each(["queued", "running"] as const)("degrades GREEN for a %s run past 2 min", (state) => {
+    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS - 1)).toBe("green");
+    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS)).toBe("purple");
+    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS - 1, true)).toBe("green");
+    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS, true)).toBe("purple");
+  });
+
+  test.each(["succeeded", "canceled"] as const)("keeps GREEN for a %s run", (state) => {
+    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS)).toBe("green");
+  });
+});
+
+describe("a refresh failure which only the app knows", () => {
+  test.each(["unauthorized", "not_found", "error"] as const)(
+    "outlasts a %s read and the good read which follows",
+    (kind) => {
+      recordFlightOnlineFailure("flight", "error", "refused", {
+        source: "refresh",
+        snapshotIdAtFailure: "v1",
+      });
+      recordFlightOnlineFailure("flight", kind, "no read", { source: "fetch" });
+
+      handleFlightFetchSuccess("flight", "v1");
+
+      expect(getFlightFailureState("flight")).toMatchObject({ kind: "error", source: "refresh" });
+    },
+  );
 });

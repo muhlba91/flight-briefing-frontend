@@ -14,6 +14,7 @@ export interface BeforeYouGoCardProps {
   isOffline?: boolean;
   isSessionExpired?: boolean;
   isRefreshing?: boolean;
+  isRefreshDisabled?: boolean;
   onRefresh?: () => void;
   className?: string;
 }
@@ -58,11 +59,12 @@ export function BeforeYouGoCard({
   isOffline = false,
   isSessionExpired = false,
   isRefreshing = false,
+  isRefreshDisabled = false,
   onRefresh,
   className,
 }: BeforeYouGoCardProps) {
   const staleCue = computeStaleCue(oldestInputAt, etdUtc, deviceNow, isStale);
-  const refreshDisabled = isOffline || isSessionExpired || isRefreshing;
+  const refreshDisabled = isOffline || isSessionExpired || isRefreshing || isRefreshDisabled;
   const disabledHint = isOffline
     ? "Offline: refreshing weather requires an internet connection."
     : isSessionExpired
@@ -117,7 +119,10 @@ export function BeforeYouGoCard({
             className="min-h-11 gap-1.5 px-3.5 text-sm font-semibold"
           >
             <RefreshCw
-              className={cn("size-4 shrink-0", isRefreshing && "animate-spin")}
+              className={cn(
+                "size-4 shrink-0",
+                isRefreshing && "animate-spin motion-reduce:animate-none",
+              )}
               aria-hidden="true"
             />
             <span>{isRefreshing ? "Refreshing..." : "Refresh weather"}</span>

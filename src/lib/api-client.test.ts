@@ -1,21 +1,26 @@
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { client } from "@/api/client.gen";
 import {
   ApiRequestError,
-  BRIEFING_ACTION_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   isImportResponse,
   isOfflineAbortError,
   isTimeoutError,
   resetRequestTimeoutMs,
   resolveSameOriginApiUrl,
-  setBriefingActionTimeoutMs,
   setCsrfToken,
   setRequestTimeoutMs,
   subscribeUnauthorized,
+  unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
+import {
+  getQuickCheckSubmitState,
+  resetQuickCheckSubmit,
+  startQuickCheckSubmit,
+} from "@/lib/quick-check-submit";
 
 describe("api-client interceptors", () => {
   beforeEach(() => {
@@ -104,7 +109,6 @@ describe("api-client interceptors", () => {
   test("aborts hanging requests after configured timeout and composes cleanly with caller signal", async () => {
     vi.useFakeTimers();
     expect(DEFAULT_REQUEST_TIMEOUT_MS).toBe(30_000);
-    expect(BRIEFING_ACTION_TIMEOUT_MS).toBe(65_000);
     setRequestTimeoutMs(500);
 
     let abortedByTimeout = false;
@@ -156,96 +160,23 @@ describe("api-client interceptors", () => {
     expect(callerResult.error).toBeDefined();
   });
 
-  test("uses 65s briefing action timeout for create and refresh and 30s default for mark, delete and reads", async () => {
+  test("uses the 30 s default timeout also for create and refresh", async () => {
     vi.useFakeTimers();
-    const makeHangingFetch = () =>
-      vi.fn(
-        (input: RequestInfo | URL) =>
-          new Promise<Response>((_, reject) => {
-            const req = input instanceof Request ? input : new Request(input);
-            req.signal.addEventListener("abort", () => {
-              reject(req.signal.reason ?? new DOMException("Aborted", "AbortError"));
-            });
-          }),
-      );
-
-    client.setConfig({ baseUrl: window.location.origin, fetch: makeHangingFetch() });
-
-    let createSettled = false;
-    const createPromise = client.post({ url: "/api/flights", body: {} }).then((res) => {
-      createSettled = true;
-      return res;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(() => new Promise<Response>(() => {})),
     });
-    let refreshSettled = false;
-    const refreshPromise = client.post({ url: "/api/flights/123/refresh" }).then((res) => {
-      refreshSettled = true;
-      return res;
-    });
-    let markSettled = false;
-    const markPromise = client.post({ url: "/api/flights/123/mark", body: {} }).then((res) => {
-      markSettled = true;
-      return res;
-    });
-    let deleteSettled = false;
-    const deletePromise = client.delete({ url: "/api/flights/123" }).then((res) => {
-      deleteSettled = true;
-      return res;
-    });
-
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(markSettled).toBe(true);
-    expect(deleteSettled).toBe(true);
-    expect(createSettled).toBe(false);
-    expect(refreshSettled).toBe(false);
-
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(createSettled).toBe(false);
-    expect(refreshSettled).toBe(false);
-
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(createSettled).toBe(false);
-    expect(refreshSettled).toBe(false);
-
-    await vi.advanceTimersByTimeAsync(1);
-    const [createResult, refreshResult, markResult, deleteResult] = await Promise.all([
-      createPromise,
-      refreshPromise,
-      markPromise,
-      deletePromise,
-    ]);
-    expect(createSettled).toBe(true);
-    expect(refreshSettled).toBe(true);
-    for (const res of [createResult, refreshResult, markResult, deleteResult]) {
-      try {
-        unwrapApiResult(res);
-        expect.unreachable("should throw timeout error");
-      } catch (err) {
-        expect(isTimeoutError(err)).toBe(true);
-      }
+    const settled: unknown[] = [];
+    for (const url of ["/api/flights", "/api/flights/123/refresh"]) {
+      void client.post({ url }).then((result) => settled.push(result.error));
     }
 
-    // setBriefingActionTimeoutMs overrides create/refresh and resetRequestTimeoutMs restores it
-    setBriefingActionTimeoutMs(750);
-    let customSettled = false;
-    const customPromise = client.post({ url: "/api/flights/123/refresh" }).then((res) => {
-      customSettled = true;
-      return res;
-    });
-    await vi.advanceTimersByTimeAsync(750);
-    await customPromise;
-    expect(customSettled).toBe(true);
-
-    resetRequestTimeoutMs();
-    let restoredSettled = false;
-    const restoredPromise = client.post({ url: "/api/flights/123/refresh" }).then((res) => {
-      restoredSettled = true;
-      return res;
-    });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(restoredSettled).toBe(false);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await restoredPromise;
-    expect(restoredSettled).toBe(true);
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS - 1);
+    expect(settled).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveLength(2);
+    expect(settled.every((error) => isTimeoutError(error))).toBe(true);
+    vi.useRealTimers();
   });
 
   test("aborts an in-flight request immediately when browser transitions offline", async () => {
@@ -362,5 +293,47 @@ describe("isImportResponse", () => {
     expect(isImportResponse({ ...validPayload, messages: [{ severity: "info" }] })).toBe(false);
     expect(isImportResponse({ ...validPayload, diff_from_previous: [{}] })).toBe(false);
     expect(isImportResponse({ ...validPayload, revision: { id: "rev-1" } })).toBe(false);
+  });
+});
+
+describe("an accepted create or refresh", () => {
+  const flight = { id: "flight" };
+  const answer = (status: number, data: unknown) => ({
+    data: data as { flight: object },
+    response: new Response(null, { status }),
+  });
+
+  test("needs a 202 and a flight", () => {
+    expect(unwrapAccepted(answer(202, { flight }))).toEqual({ flight });
+    for (const other of [
+      answer(200, { flight }),
+      answer(201, { flight }),
+      answer(202, {}),
+      answer(202, "<html>"),
+    ]) {
+      expect(() => unwrapAccepted(other)).toThrow(ApiRequestError);
+    }
+  });
+
+  test("fails a quick check which was answered with 200", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => Response.json({ flight }, { status: 200 })),
+    });
+
+    startQuickCheckSubmit({
+      targetAerodrome: "LZA1",
+      etdUtc: "2026-12-26T10:00:00Z",
+      etdBeforeMin: 15,
+      etdAfterMin: 60,
+      registrationId: null,
+      queryClient: new QueryClient(),
+    });
+
+    await vi.waitFor(() => expect(getQuickCheckSubmitState().status).toBe("failed"));
+    resetQuickCheckSubmit();
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
   });
 });

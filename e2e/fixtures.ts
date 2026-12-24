@@ -1,5 +1,7 @@
 import { test as base, expect, type Page } from "@playwright/test";
 
+import type { BriefingStationStatus } from "../src/api/types.gen.ts";
+
 export type Findings = {
   violations: string[];
   styles: string[];
@@ -239,6 +241,43 @@ export const STUB_QUICK_CHECK_DEFAULTS = {
   preferred_inactive: false,
 };
 
+let stubRunSeq = 0;
+
+export function makeStubRun(
+  state: "queued" | "running" | "succeeded" | "failed" | "canceled" | "expired",
+  stations: Array<{ icao: string; status: BriefingStationStatus }> = [],
+) {
+  // the clock of the test run, so that the 2 min limit counts from now
+  const now = new Date().toISOString();
+  return {
+    id: `00000000-0000-4000-8000-000000000a${String(stubRunSeq++).padStart(2, "0")}`,
+    trigger: "refresh",
+    state,
+    error_code: null,
+    enqueued_at: now,
+    started_at: null,
+    finished_at: state === "queued" || state === "running" ? null : now,
+    expires_at: now,
+    progress: { stage: stations.length > 0 ? "fetching" : "queued", stations },
+  };
+}
+
+export function makeStubStatus(
+  job: ReturnType<typeof makeStubRun>,
+  latestSnapshotId: string | null,
+  refreshFailed = false,
+  sequence = 1,
+) {
+  return {
+    flight_id: STUB_FLIGHT_ID,
+    latest_snapshot_id: latestSnapshotId,
+    refreshing: false,
+    refresh_failed: refreshFailed,
+    briefing_sequence: sequence,
+    briefing_job: job,
+  };
+}
+
 export function makeStubFlightDetail(options?: {
   id?: string;
   icao?: string;
@@ -276,6 +315,10 @@ export function makeStubFlightDetail(options?: {
     briefed_at: null as string | null,
     created_at: "2026-12-26T09:10:00Z",
     updated_at: "2026-12-26T09:10:00Z",
+    briefing_job: null as ReturnType<typeof makeStubRun> | null,
+    refreshing: false,
+    refresh_failed: false,
+    briefing_sequence: 1,
     change_since_mark: [] as Array<{
       subject: string;
       check_code?: string | null;
@@ -490,6 +533,8 @@ async function installDefaultApiStubs(page: Page) {
     [STUB_FLIGHT_ID, makeStubFlightDetail()],
   ]);
   let nextFlightSeq = 2;
+  // results which the next status poll publishes
+  const pending = new Map<string, ReturnType<typeof makeStubFlightDetail>>();
 
   const toSummary = (detail: ReturnType<typeof makeStubFlightDetail>) => ({
     id: detail.id,
@@ -508,6 +553,10 @@ async function installDefaultApiStubs(page: Page) {
     briefed_at: detail.briefed_at,
     created_at: detail.created_at,
     updated_at: detail.updated_at,
+    briefing_job: detail.briefing_job,
+    refreshing: detail.refreshing,
+    refresh_failed: detail.refresh_failed,
+    briefing_sequence: detail.briefing_sequence,
     latest_snapshot_id: detail.latest_snapshot?.id ?? null,
     latest_snapshot_created_at: detail.latest_snapshot?.created_at ?? null,
     overall: detail.latest_snapshot?.overall,
@@ -608,6 +657,7 @@ async function installDefaultApiStubs(page: Page) {
     const updated = {
       ...existing,
       latest_snapshot: nextSnap,
+      briefing_sequence: existing.briefing_sequence + 2,
       change_since_mark: existing.briefed_snapshot_id
         ? [
             {
@@ -620,8 +670,35 @@ async function installDefaultApiStubs(page: Page) {
           ]
         : [],
     };
-    flightStore.set(id, updated);
-    return route.fulfill({ json: updated });
+    const queued = {
+      ...existing,
+      briefing_sequence: existing.briefing_sequence + 1,
+      briefing_job: makeStubRun("queued"),
+    };
+    flightStore.set(id, queued);
+    pending.set(id, updated);
+    return route.fulfill({ status: 202, json: { flight: queued, already_running: false } });
+  });
+  await page.route("**/api/flights/*/briefing-status", (route) => {
+    const parts = route.request().url().split("/");
+    const id = parts[parts.length - 2] ?? "";
+    const current = flightStore.get(id);
+    const result = pending.get(id) ?? current;
+    if (!current || !result) {
+      return route.fulfill({ status: 404, json: { message: "flight not found" } });
+    }
+    const succeeded = makeStubRun("succeeded");
+    const job = { ...succeeded, id: current.briefing_job?.id ?? succeeded.id };
+    pending.delete(id);
+    flightStore.set(id, { ...result, briefing_job: job });
+    return route.fulfill({
+      headers: { ETag: '"2"' },
+      json: {
+        ...makeStubStatus(job, result.latest_snapshot?.id ?? null),
+        briefing_sequence: result.briefing_sequence,
+        flight_id: id,
+      },
+    });
   });
   await page.route("**/api/flights/*/mark", (route) => {
     const parts = route.request().url().split("/");
@@ -642,7 +719,7 @@ async function installDefaultApiStubs(page: Page) {
     }
     const updated = {
       ...existing,
-      briefed_snapshot_id: existing.latest_snapshot.id,
+      briefed_snapshot_id: existing.latest_snapshot?.id ?? null,
       briefed_at: "2026-12-26T09:15:00Z",
       change_since_mark: [],
     };
@@ -675,8 +752,15 @@ async function installDefaultApiStubs(page: Page) {
         registrationId: body.registration_id ?? null,
         unverified: regItem ? regItem.current_revision.status !== "confirmed" : false,
       });
-      flightStore.set(id, created);
-      await route.fulfill({ status: 201, json: created });
+      const queued = {
+        ...created,
+        latest_snapshot: undefined,
+        briefing_job: { ...makeStubRun("queued"), trigger: "create" },
+      } as unknown as typeof created;
+      flightStore.set(id, queued);
+      // past the sequences of the run, as the backend raises it on every change
+      pending.set(id, { ...created, briefing_sequence: created.briefing_sequence + 2 });
+      await route.fulfill({ status: 202, json: { flight: queued, already_running: false } });
       return;
     }
     await route.fulfill({

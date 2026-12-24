@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 
 import type {
+  BriefingJob,
   BriefingSnapshotDetail,
+  BriefingStatus,
   Finding,
   FlightDetail,
   FlightSummary,
@@ -16,8 +18,14 @@ import {
   getEffectiveFindingRating,
   isSnapshotClockBehind,
 } from "@/components/aviation/staleness";
-import { getApiErrorStatus, isOfflineAbortError } from "@/lib/api-client";
 import {
+  getApiErrorStatus,
+  isOfflineAbortError,
+  latestNowMs,
+  toServerTimeMs,
+} from "@/lib/api-client";
+import {
+  CLOCK_SKEW_TOLERANCE_MS,
   type DateInput,
   formatAviationTime,
   isDeviceClockBehind,
@@ -57,6 +65,31 @@ export interface ResolveFlightTrustInput {
   timeDisplay?: TimeDisplay;
   failureState?: OnlineFailureState | null;
   listFailureState?: OnlineFailureState | null;
+  report?: FlightReport | null;
+  // the run passed the limit, whatever the device clock says now
+  isOverdue?: boolean;
+}
+
+// what one server answer says about a flight's runs; a higher sequence is newer
+export interface FlightReport {
+  sequence: number;
+  snapshotId: string | null;
+  job: BriefingJob | null;
+  refreshFailed: boolean;
+}
+
+export function toFlightReport(
+  answer: FlightSummary | FlightDetail | BriefingStatus,
+): FlightReport {
+  // a detail carries the snapshot, a list entry and a status carry its ID
+  const snapshotId =
+    (answer as FlightDetail).latest_snapshot?.id ?? (answer as BriefingStatus).latest_snapshot_id;
+  return {
+    sequence: answer.briefing_sequence,
+    snapshotId: snapshotId ?? null,
+    job: answer.briefing_job,
+    refreshFailed: answer.refresh_failed,
+  };
 }
 
 export interface ResolvedFlightTrust {
@@ -68,6 +101,10 @@ export interface ResolvedFlightTrust {
   isRetrying: boolean;
   hasPriorOnlineFailure: boolean;
   isTimeoutFailure: boolean;
+  // the server has reported another latest snapshot than the one shown
+  isOutdated: boolean;
+  // the active run is older than the limit, online or offline
+  isRunOverdue: boolean;
   errorMessage: string | null;
   asOfLabel: string;
   failureSource: TrustFailureSource | null;
@@ -97,6 +134,41 @@ export interface EffectiveSummaryDirection {
   hasExceedsRed: boolean;
   isStale: boolean;
   isClockBehind: boolean;
+}
+
+// after this long without a final state the result of a run is unknown
+export const RESULT_UNKNOWN_AFTER_MS = 120_000;
+export const RUN_FAILED_MESSAGE = "Could not refresh the briefing.";
+
+export function isActiveRun(job: BriefingJob | null | undefined): boolean {
+  return job?.state === "queued" || job?.state === "running";
+}
+
+export function isFailedRun(job: BriefingJob | null | undefined): boolean {
+  return job?.state === "failed" || job?.state === "expired";
+}
+
+export function isReportedFailure({ refreshFailed, job }: FlightReport): boolean {
+  return refreshFailed || isFailedRun(job);
+}
+
+// derived from what the server reports, so that a reload or a cached list keeps the degradation
+function resolveServerFailure(
+  report: FlightReport,
+  nowMs: number,
+  isTimeout: boolean,
+): OnlineFailureState | null {
+  if (!isTimeout && !isReportedFailure(report)) {
+    return null;
+  }
+  return {
+    kind: "error",
+    message: RUN_FAILED_MESSAGE,
+    failedAtMs: nowMs,
+    retrying: false,
+    source: "refresh",
+    isTimeout,
+  };
 }
 
 const flightFailures = new Map<string, OnlineFailureState>();
@@ -149,8 +221,8 @@ export function recordFlightOnlineFailure(
     return;
   }
   const previous = flightFailures.get(flightId);
-  const preserveRefreshSource =
-    kind === "error" && previous?.source === "refresh" && previous.kind === "error";
+  // only the app knows a failed refresh, so that a failed read or session must not replace it
+  const preserveRefreshSource = previous?.source === "refresh";
   flightFailures.set(flightId, {
     kind,
     message,
@@ -219,13 +291,11 @@ export function handleFlightFetchSuccess(flightId: string, snapshotId: string | 
     return;
   }
   // a GET returning the exact same snapshot does not resolve a failed manual weather Refresh
-  if (
-    existing.source === "refresh" &&
-    existing.kind === "error" &&
-    snapshotId === (existing.snapshotIdAtFailure ?? null)
-  ) {
-    if (existing.retrying) {
-      flightFailures.set(flightId, { ...existing, retrying: false });
+  if (existing.source === "refresh" && snapshotId === (existing.snapshotIdAtFailure ?? null)) {
+    // the read succeeded, which ends a session or read failure on top of the failed refresh
+    if (existing.retrying || existing.kind !== "error") {
+      const message = existing.kind === "error" ? existing.message : RUN_FAILED_MESSAGE;
+      flightFailures.set(flightId, { ...existing, kind: "error", message, retrying: false });
       notifyListeners();
     }
     return;
@@ -280,9 +350,6 @@ export function clearListFailure(): void {
 }
 
 export function resetBriefingTrustStore(): void {
-  if (flightFailures.size === 0 && listFailure === null) {
-    return;
-  }
   flightFailures.clear();
   listFailure = null;
   notifyListeners();
@@ -349,20 +416,42 @@ export function resolveFlightTrust({
   timeDisplay = "utc",
   failureState = null,
   listFailureState = null,
+  report = summary ? toFlightReport(summary) : null,
+  isOverdue = false,
 }: ResolveFlightTrustInput): ResolvedFlightTrust {
   const deviceNow = new Date(nowMs);
-  const effectiveFailure = failureState ?? listFailureState ?? null;
+  const shownId = snapshot?.id ?? summary?.latest_snapshot_id ?? null;
+  const job = report?.job;
+  const isRunOverdue =
+    job != null &&
+    isActiveRun(job) &&
+    (isOverdue || toServerTimeMs(nowMs) - Date.parse(job.enqueued_at) >= RESULT_UNKNOWN_AFTER_MS);
+  const serverFailure =
+    shownId && report ? resolveServerFailure(report, nowMs, isRunOverdue) : null;
+  // a failed read does not hide the failed refresh which the server reports
+  const effectiveFailure =
+    failureState?.source === "fetch" &&
+    failureState.kind === "error" &&
+    serverFailure &&
+    report &&
+    isReportedFailure(report)
+      ? { ...serverFailure, retrying: failureState.retrying }
+      : (failureState ?? serverFailure ?? listFailureState ?? null);
 
   const summaryClockBehind = summary
     ? isDeviceClockBehind(summary.oldest_input_at, deviceNow) ||
       isDeviceClockBehind(summary.latest_snapshot_created_at, deviceNow)
     : false;
   const snapshotClockBehind = snapshot ? isSnapshotClockBehind(snapshot, deviceNow) : false;
-  const isClockBehind = summaryClockBehind || snapshotClockBehind;
+  const isClockBehind =
+    toServerTimeMs(nowMs) - nowMs > CLOCK_SKEW_TOLERANCE_MS ||
+    summaryClockBehind ||
+    snapshotClockBehind;
 
   const hasSessionFailure = isSessionExpired || effectiveFailure?.kind === "unauthorized";
   const hasOnlineFailure = effectiveFailure !== null;
-  const forceStale = isClockBehind || hasOnlineFailure || hasSessionFailure;
+  const outdated = report !== null && report.snapshotId !== shownId;
+  const forceStale = isClockBehind || hasOnlineFailure || hasSessionFailure || outdated;
 
   let isStale = forceStale;
   let greenBlockedByStaleness = forceStale;
@@ -386,7 +475,7 @@ export function resolveFlightTrust({
   } else if (!forceStale && summary) {
     if (summary.earliest_green_stale_at) {
       const parsed = Date.parse(summary.earliest_green_stale_at);
-      if (Number.isNaN(parsed) || nowMs >= parsed) {
+      if (Number.isNaN(parsed) || latestNowMs(nowMs) >= parsed) {
         isStale = true;
         greenBlockedByStaleness = true;
       }
@@ -421,6 +510,8 @@ export function resolveFlightTrust({
     isRetrying: !isOffline && Boolean(effectiveFailure?.retrying),
     hasPriorOnlineFailure: effectiveFailure?.kind === "error",
     isTimeoutFailure: effectiveFailure?.kind === "error" && Boolean(effectiveFailure.isTimeout),
+    isOutdated: outdated,
+    isRunOverdue,
     errorMessage: effectiveFailure?.kind === "error" ? effectiveFailure.message : null,
     asOfLabel: formatAsOfLabel(asOfSource, timeDisplay),
     failureSource: effectiveFailure?.source ?? null,
@@ -520,22 +611,31 @@ export function resolveEffectiveChangeTo(
   return change.to;
 }
 
+interface SummaryOptions {
+  cachedDetail?: FlightDetail;
+  report?: FlightReport | null;
+  forceStale?: boolean;
+  flightFailure?: OnlineFailureState | null;
+  listFailure?: OnlineFailureState | null;
+  isOffline?: boolean;
+  isSessionExpired?: boolean;
+  isOverdue?: boolean;
+}
+
 export function resolveEffectiveSummaryDirection(
   flight: FlightSummary,
   deviceNow: Date,
-  options?: {
-    cachedDetail?: FlightDetail;
-    forceStale?: boolean;
-    flightFailure?: OnlineFailureState | null;
-    listFailure?: OnlineFailureState | null;
-    isOffline?: boolean;
-    isSessionExpired?: boolean;
-  },
+  options?: SummaryOptions,
 ): EffectiveSummaryDirection | null {
-  if (!flight.latest_snapshot_id || !flight.auto_direction) {
-    return null;
-  }
+  return resolveSummaryTrust(flight, deviceNow, options).effective;
+}
 
+// one resolution for both, so that a list row's label and chip cannot disagree
+export function resolveSummaryTrust(
+  flight: FlightSummary,
+  deviceNow: Date,
+  options?: SummaryOptions,
+): { trust: ResolvedFlightTrust; effective: EffectiveSummaryDirection | null } {
   const cachedDetail = options?.cachedDetail;
   const cachedSnapshot =
     cachedDetail?.latest_snapshot && cachedDetail.latest_snapshot.id === flight.latest_snapshot_id
@@ -551,7 +651,13 @@ export function resolveEffectiveSummaryDirection(
     isSessionExpired: options?.isSessionExpired ?? false,
     failureState: options?.flightFailure ?? null,
     listFailureState: options?.listFailure ?? null,
+    report: options?.report ?? toFlightReport(flight),
+    isOverdue: options?.isOverdue,
   });
+
+  if (!flight.latest_snapshot_id || !flight.auto_direction) {
+    return { trust, effective: null };
+  }
 
   const degradeGreenToStale = trust.forceStale || Boolean(options?.forceStale);
 
@@ -567,32 +673,29 @@ export function resolveEffectiveSummaryDirection(
     );
     const hasExceedsRed = cachedSnapshot.findings.some((finding) => finding.exceeds_red);
     return {
-      rating: effective.rating,
-      subType: effective.subType,
-      hasExceedsRed,
-      isStale: effective.isStale,
-      isClockBehind: trust.isClockBehind,
+      trust,
+      effective: {
+        rating: effective.rating,
+        subType: effective.subType,
+        hasExceedsRed,
+        isStale: effective.isStale,
+        isClockBehind: trust.isClockBehind,
+      },
     };
   }
 
   const hasExceedsRed = Boolean(flight.has_exceeds_red);
   const isStale = degradeGreenToStale || trust.isStale;
 
-  if (flight.auto_direction.rating === "green" && isStale) {
-    return {
-      rating: "purple",
-      subType: "stale",
-      hasExceedsRed,
-      isStale: true,
-      isClockBehind: trust.isClockBehind,
-    };
-  }
-
+  const isDegraded = flight.auto_direction.rating === "green" && isStale;
   return {
-    rating: flight.auto_direction.rating,
-    subType: flight.auto_direction.sub_type ?? null,
-    hasExceedsRed,
-    isStale,
-    isClockBehind: trust.isClockBehind,
+    trust,
+    effective: {
+      rating: isDegraded ? "purple" : flight.auto_direction.rating,
+      subType: isDegraded ? "stale" : (flight.auto_direction.sub_type ?? null),
+      hasExceedsRed,
+      isStale,
+      isClockBehind: trust.isClockBehind,
+    },
   };
 }

@@ -4,10 +4,10 @@ import { AlertCircle, ArrowLeft, Clock, RefreshCw, Trash2, WifiOff } from "lucid
 import { type Ref, useEffect, useRef, useState } from "react";
 
 import {
+  type BriefingJob,
   deleteFlight,
   type FlightDetail,
   getFlight,
-  listFlights,
   markFlightBriefed,
   type NotCheckedItem,
   refreshFlight,
@@ -21,10 +21,13 @@ import {
   DEFAULT_LATER_NOT_CHECKED,
   DeleteFlightDialog,
   DirectionChip,
+  describeProgress,
   FindingDetailDrawer,
   NotCheckedCard,
   RatingCountChips,
+  RunNotice,
   readString,
+  StationProgress,
   sortFindingsForDisplay,
   useDeviceClock,
   YourMarkCard,
@@ -33,19 +36,33 @@ import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
+  ApiRequestError,
   getApiErrorStatus,
-  getBriefingActionTimeoutMs,
   isApiErrorStatus,
   isTimeoutError,
+  unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import {
+  cancelBriefingRun,
+  forgetBriefingRun,
+  isResultUnknown,
+  receiveFlight,
+  reloadFlight,
+  resumeBriefingRun,
+  useBriefingRun,
+} from "@/lib/briefing-runs";
+import {
   clearFlightFailure,
   getFlightFailureState,
   handleFlightFetchSuccess,
+  isActiveRun,
+  isFailedRun,
   isOfflineNetworkFailure,
+  isReportedFailure,
   markFlightRetrying,
+  RUN_FAILED_MESSAGE,
   recordFlightOnlineFailure,
   resolveEffectiveAutoDirection,
   resolveEffectiveChangeTo,
@@ -73,6 +90,13 @@ export interface FlightBriefingPageProps {
 
 const DEFAULT_BEFORE_MIN = 15;
 const DEFAULT_AFTER_MIN = 60;
+// the backend's cooldown, used when the answer carries no Retry-After
+const DEFAULT_COOLDOWN_SECONDS = 15;
+
+// counted on a clock which does not jump with the device clock
+function startCooldown(seconds: number) {
+  return { endsAtMs: performance.now() + seconds * 1_000, secondsLeft: seconds };
+}
 
 function tryFormatAviationTime(iso: string, timeDisplay: TimeDisplay): string {
   try {
@@ -138,38 +162,34 @@ function formatChangeLabel(change: SnapshotChangeItem): string {
 
 function RefetchErrorBanner({
   bannerRef,
-  isTimeout,
   cachedTimestamp,
   deviceNow,
   isRetrying,
   isOffline,
+  isBlocked,
+  refusal,
   onRetry,
 }: {
   bannerRef?: Ref<HTMLDivElement>;
-  isTimeout: boolean;
   cachedTimestamp: string | null | undefined;
   deviceNow: Date;
   isRetrying: boolean;
   isOffline: boolean;
+  // no refresh may be requested at the moment
+  isBlocked: boolean;
+  // why the server refused the refresh
+  refusal: string | null;
   onRetry: () => void;
 }) {
   const cachedAge = tryFormatDataAge(cachedTimestamp, deviceNow);
 
-  const heading = isTimeout
-    ? cachedAge === "device clock behind server"
-      ? "Refreshing the briefing took longer than a minute, so the result is unknown. Showing cached data (device clock behind server)."
+  const ageSuffix =
+    cachedAge === "device clock behind server"
+      ? " (device clock behind server)"
       : cachedAge
-        ? `Refreshing the briefing took longer than a minute, so the result is unknown. Showing cached data from ${cachedAge}.`
-        : "Refreshing the briefing took longer than a minute, so the result is unknown. Showing cached data."
-    : cachedAge === "device clock behind server"
-      ? "Could not refresh the briefing. Showing cached data (device clock behind server)."
-      : cachedAge
-        ? `Could not refresh the briefing. Showing cached data from ${cachedAge}.`
-        : "Could not refresh the briefing. Showing cached data.";
-
-  const detail = isTimeout
-    ? "The server may still have finished updating it. Check Recent quick checks or retry."
-    : "Cached GREEN ratings are shown as stale until a refresh succeeds.";
+        ? ` from ${cachedAge}`
+        : "";
+  const heading = `${RUN_FAILED_MESSAGE} Showing cached data${ageSuffix}.`;
 
   return (
     <div
@@ -182,13 +202,16 @@ function RefetchErrorBanner({
         <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <div className="space-y-0.5">
           <p className="font-semibold">{heading}</p>
-          <p className="text-foreground/80">{detail}</p>
+          {refusal ? <p className="text-foreground/80">{refusal}</p> : null}
+          <p className="text-foreground/80">
+            Cached GREEN ratings are shown as stale until a refresh succeeds.
+          </p>
         </div>
       </div>
       <Button
         type="button"
         variant="outline"
-        disabled={isRetrying || isOffline}
+        disabled={isRetrying || isOffline || isBlocked}
         onClick={onRetry}
         className="min-h-11 shrink-0 bg-background text-foreground"
       >
@@ -198,22 +221,85 @@ function RefetchErrorBanner({
   );
 }
 
+function RefreshButton({
+  buttonRef,
+  busy,
+  disabled,
+  onClick,
+}: {
+  buttonRef: Ref<HTMLButtonElement>;
+  busy: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      ref={buttonRef}
+      type="button"
+      variant="outline"
+      disabled={disabled}
+      onClick={onClick}
+      aria-label={busy ? "Refreshing" : "Refresh"}
+      title={busy ? "Refreshing" : "Refresh"}
+      className="min-h-11 min-w-11 px-2.5"
+    >
+      <RefreshCw
+        className={busy ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"}
+        aria-hidden="true"
+      />
+    </Button>
+  );
+}
+
+function firstRunNotice(job: BriefingJob | null, unknown: boolean) {
+  if (isActiveRun(job)) {
+    return unknown
+      ? {
+          title: "Result unknown",
+          detail: "The check is taking longer than 2 minutes. It may still finish on the server.",
+        }
+      : { title: "Checking weather", detail: job ? describeProgress(job.progress) : null };
+  }
+  if (job?.state === "canceled") {
+    return { title: "Check canceled", detail: "No briefing was created for this flight." };
+  }
+  if (isFailedRun(job)) {
+    return {
+      title: "Could not check",
+      detail: "The check did not finish. No briefing was created for this flight.",
+    };
+  }
+  if (job?.state === "succeeded") {
+    return { title: "Check finished", detail: "Loading the briefing..." };
+  }
+  return { title: "No briefing yet", detail: "Run a weather check to get a briefing." };
+}
+
 function OfflineBriefingBanner({
   bannerRef,
+  hasBriefing,
   asOfLabel,
   hasPriorOnlineFailure,
+  isResultUnknown,
 }: {
   bannerRef?: Ref<HTMLDivElement>;
+  hasBriefing: boolean;
   asOfLabel: string;
   hasPriorOnlineFailure: boolean;
+  // the only trouble is a run past the limit, so that nothing is known to have failed
+  isResultUnknown: boolean;
 }) {
-  const message = hasPriorOnlineFailure
-    ? asOfLabel
-      ? `Offline, as of ${asOfLabel}. Last refresh failed; showing cached briefing as stale until you reconnect and refresh.`
-      : "Offline. Last refresh failed; showing cached briefing as stale until you reconnect and refresh."
-    : asOfLabel
-      ? `Offline, as of ${asOfLabel}. Showing cached briefing with live device clock.`
-      : "Offline. Showing cached briefing with live device clock.";
+  const message = !hasBriefing
+    ? "Offline. Reconnect to check the weather or update the status."
+    : isResultUnknown
+      ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. The result of the last refresh is unknown; showing cached briefing as stale. The app checks it after you reconnect.`
+      : hasPriorOnlineFailure
+        ? asOfLabel
+          ? `Offline, as of ${asOfLabel}. Last refresh failed; showing cached briefing as stale until you reconnect and refresh.`
+          : "Offline. Last refresh failed; showing cached briefing as stale until you reconnect and refresh."
+        : asOfLabel
+          ? `Offline, as of ${asOfLabel}. Showing cached briefing with live device clock.`
+          : "Offline. Showing cached briefing with live device clock.";
 
   return (
     <div
@@ -228,9 +314,50 @@ function OfflineBriefingBanner({
   );
 }
 
+function FlightBreadcrumb({
+  title,
+  headingRef,
+}: {
+  title: string;
+  headingRef: Ref<HTMLHeadingElement>;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 sm:flex-1">
+      <Link
+        to="/"
+        className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <ArrowLeft className="size-4" aria-hidden="true" />
+        <span>Flights</span>
+      </Link>
+      <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">
+        /
+      </span>
+      <Link
+        to="/quick-check"
+        className="hidden min-h-11 shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:inline-flex"
+      >
+        Quick Check
+      </Link>
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="min-w-0 flex-1 truncate pl-1 text-base font-bold tracking-tight text-foreground focus:outline-none"
+      >
+        {title}
+      </h1>
+    </div>
+  );
+}
+
 export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPageProps = {}) {
   const params = useParams({ strict: false });
   const flightId = propFlightId ?? (typeof params.flightId === "string" ? params.flightId : "");
+  // remounted per flight, so that no pending request or notice carries over to another one
+  return <FlightBriefing key={flightId} flightId={flightId} />;
+}
+
+function FlightBriefing({ flightId }: { flightId: string }) {
   const auth = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -238,10 +365,12 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
   const deviceNow = useDeviceClock(30_000);
   const flightFailure = useFlightFailureState(flightId);
 
+  const [cooldown, setCooldown] = useState<{ endsAtMs: number; secondsLeft: number } | null>(null);
+  const [followedJobId, setFollowedJobId] = useState<string | null>(null);
+  const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [markError, setMarkError] = useState<{
-    flightId: string;
     action: "mark" | "unmark";
     message: string;
     isTimeout: boolean;
@@ -251,12 +380,13 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
 
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const refreshButtonRef = useRef<HTMLButtonElement | null>(null);
-  const refreshStatusRef = useRef<HTMLDivElement | null>(null);
   const errorBannerRef = useRef<HTMLDivElement | null>(null);
   const offlineBannerRef = useRef<HTMLDivElement | null>(null);
-  const userActionRef = useRef<"refresh" | "retry" | null>(null);
+  const userActionRef = useRef<"refresh" | "retry" | "cancel" | null>(null);
+  const runNoticeRef = useRef<HTMLDivElement | null>(null);
+  const cooldownNoticeRef = useRef<HTMLDivElement | null>(null);
+  const followedRunRef = useRef<string | null>(null);
   const markToastIdRef = useRef<string | null>(null);
-  const refreshToastIdRef = useRef<string | null>(null);
 
   const dismissMarkToast = () => {
     if (markToastIdRef.current) {
@@ -265,16 +395,15 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
     }
   };
 
-  const dismissRefreshToast = () => {
-    if (refreshToastIdRef.current) {
-      toast.close(refreshToastIdRef.current);
-      refreshToastIdRef.current = null;
-    }
-  };
-
   const timeDisplay: TimeDisplay = auth.settings?.time_display ?? "utc";
   const isSessionExpired = auth.status === "session-expired";
   const mutationsBlocked = isOffline || isSessionExpired;
+
+  const storeFlight = (answer: FlightDetail) => {
+    const received = receiveFlight(queryClient, answer);
+    queryClient.setQueryData(flightDetailQueryKey(answer.id), received.flight);
+    return received;
+  };
 
   const flightQuery = useQuery<FlightDetail>({
     queryKey: flightDetailQueryKey(flightId),
@@ -283,8 +412,12 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
     queryFn: async ({ signal }) => {
       try {
         const data = unwrapApiResult(await getFlight({ path: { id: flightId }, signal }));
-        handleFlightFetchSuccess(flightId, data.latest_snapshot?.id ?? null);
-        return data;
+        const { flight, isCurrent } = receiveFlight(queryClient, data);
+        // an outdated answer must not end a failure
+        if (isCurrent) {
+          handleFlightFetchSuccess(flightId, flight.latest_snapshot?.id ?? null);
+        }
+        return flight;
       } catch (error) {
         if (!signal.aborted) {
           console.error("Failed to load flight briefing:", error);
@@ -326,22 +459,22 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
       if (getFlightFailureState(flightId) !== null) {
         markFlightRetrying(flightId);
       }
-      return unwrapApiResult(
-        await refreshFlight({
-          path: { id: flightId },
-          meta: { timeoutMs: getBriefingActionTimeoutMs() },
-        }),
-      );
+      return unwrapAccepted(await refreshFlight({ path: { id: flightId } }));
     },
     onMutate: () => {
-      dismissRefreshToast();
+      setCooldown(null);
+      setFollowedJobId(null);
     },
-    onSuccess: (updated) => {
-      dismissRefreshToast();
-      clearFlightFailure(flightId);
-      queryClient.setQueryData(flightDetailQueryKey(flightId), updated);
+    onSuccess: ({ flight: accepted, already_running: alreadyRunning }) => {
+      // an accepted run confirms nothing: a degradation stays until a newer snapshot
+      stopFlightRetrying(flightId);
+      // without a snapshot there is no rating that a failure would have to degrade
+      const { flight, isCurrent } = storeFlight(accepted);
+      if (isCurrent && !flight.latest_snapshot) {
+        clearFlightFailure(flightId);
+      }
+      setFollowedJobId(alreadyRunning ? (accepted.briefing_job?.id ?? null) : null);
       void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
-      toast.add({ title: "Weather refreshed", type: "success" });
     },
     onError: (error) => {
       console.error("Failed to refresh flight briefing:", error);
@@ -349,59 +482,55 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
         stopFlightRetrying(flightId);
         return;
       }
+      // these answers queue no run; any other error may leave one, and a 429 follows a successful one
+      if (![401, 404, 503].some((status) => isApiErrorStatus(error, status))) {
+        reloadFlight(flightId, queryClient);
+      }
+      // a cooldown follows a successful run, so it never degrades the briefing
+      if (error instanceof ApiRequestError && error.status === 429) {
+        stopFlightRetrying(flightId);
+        setCooldown(startCooldown(error.retryAfterSeconds ?? DEFAULT_COOLDOWN_SECONDS));
+        return;
+      }
       const timedOut = isTimeoutError(error);
+      const busy = error instanceof ApiRequestError && error.status === 503 ? error : null;
+      const message = busy
+        ? `The briefing server is busy. Try again ${busy.retryAfterSeconds ? `in ${busy.retryAfterSeconds} s` : "later"}.`
+        : RUN_FAILED_MESSAGE;
       const kind = isApiErrorStatus(error, 404)
         ? "not_found"
         : isApiErrorStatus(error, 401)
           ? "unauthorized"
           : "error";
-      const cached = queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(flightId));
-      recordFlightOnlineFailure(
-        flightId,
-        kind,
-        timedOut
-          ? "Refreshing the briefing took longer than a minute, so the result is unknown."
-          : "Could not refresh the briefing.",
-        {
-          source: "refresh",
-          snapshotIdAtFailure: cached?.latest_snapshot?.id ?? null,
-          isTimeout: timedOut,
-        },
-      );
-      if (timedOut) {
-        void queryClient.refetchQueries({ queryKey: flightDetailQueryKey(flightId) });
-        void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
-        void queryClient
-          .fetchQuery({
-            queryKey: FLIGHTS_QUERY_KEY,
-            queryFn: async ({ signal }) => unwrapApiResult(await listFlights({ signal })),
-          })
-          .catch((refetchError) => {
-            console.error("Failed to refresh flights list after timeout:", refetchError);
-          });
-        refreshToastIdRef.current = toast.add({
-          title: "Briefing refresh timed out. Checking for updates.",
-          type: "error",
-        });
-        return;
-      }
+      recordFlightOnlineFailure(flightId, kind, message, {
+        source: "refresh",
+        // the latest reported one, which may be newer than the one shown
+        snapshotIdAtFailure: run.report?.snapshotId ?? null,
+        isTimeout: timedOut,
+      });
       if (kind === "not_found") {
         void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
       }
-      refreshToastIdRef.current = toast.add({
-        title: "Could not refresh the briefing.",
-        type: "error",
-      });
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: async (jobId: string) => cancelBriefingRun(flightId, jobId, queryClient),
+    onError: (error) => {
+      console.error("failed to cancel the weather check:", error);
+      toast.add({ title: "Could not cancel the check.", type: "error" });
+      // nothing is pending anymore which could move the focus later
+      userActionRef.current = null;
+      if (!isApiErrorStatus(error, 401) && !isOfflineNetworkFailure(error)) {
+        void queryClient.invalidateQueries({ queryKey: flightDetailQueryKey(flightId) });
+      }
     },
   });
 
   const markMutation = useMutation({
     mutationFn: async (snapshotId: string) =>
       unwrapApiResult(
-        await markFlightBriefed({
-          path: { id: flightId },
-          body: { snapshot_id: snapshotId },
-        }),
+        await markFlightBriefed({ path: { id: flightId }, body: { snapshot_id: snapshotId } }),
       ),
     onMutate: () => {
       dismissMarkToast();
@@ -410,18 +539,21 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
     onSuccess: (updated) => {
       dismissMarkToast();
       setMarkError(null);
-      queryClient.setQueryData(flightDetailQueryKey(flightId), updated);
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
+      storeFlight(updated);
+      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
     onError: (error) => {
       console.error("Failed to save briefing mark:", error);
       const timedOut = isTimeoutError(error);
       const offlineAborted = isOfflineNetworkFailure(error);
+      const noBriefing = isApiErrorStatus(error, 409);
       const message = timedOut
         ? "Saving your briefing mark took longer than 30 seconds, so the result is unknown. Check whether it was saved or try again."
         : offlineAborted
           ? "Connection dropped while saving your briefing mark, so the result is unknown. Check once back online before trying again."
-          : "Could not save your briefing mark. Please try again.";
+          : noBriefing
+            ? "This flight has no briefing to mark yet."
+            : "Could not save your briefing mark. Please try again.";
       dismissMarkToast();
       const toastId = toast.add({
         title: timedOut
@@ -433,14 +565,13 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
       });
       markToastIdRef.current = toastId;
       setMarkError({
-        flightId,
         action: "mark",
         message,
         isTimeout: timedOut,
         isOfflineAborted: offlineAborted,
         toastId,
       });
-      if (timedOut) {
+      if (timedOut || noBriefing) {
         void queryClient.refetchQueries({ queryKey: flightDetailQueryKey(flightId) });
       }
     },
@@ -455,8 +586,8 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
     onSuccess: (updated) => {
       dismissMarkToast();
       setMarkError(null);
-      queryClient.setQueryData(flightDetailQueryKey(flightId), updated);
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
+      storeFlight(updated);
+      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
     onError: (error) => {
       console.error("Failed to clear briefing mark:", error);
@@ -478,7 +609,6 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
       });
       markToastIdRef.current = toastId;
       setMarkError({
-        flightId,
         action: "unmark",
         message,
         isTimeout: timedOut,
@@ -501,8 +631,9 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
     onSuccess: () => {
       setDeleteDialogOpen(false);
       clearFlightFailure(flightId);
+      forgetBriefingRun(flightId);
       queryClient.removeQueries({ queryKey: flightDetailQueryKey(flightId) });
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
       void navigate({ to: "/quick-check" });
     },
     onError: (error) => {
@@ -510,7 +641,13 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
     },
   });
 
+  const run = useBriefingRun(flightId, flightQuery.data);
+  const job = run.job;
+  const isRunActive = isActiveRun(job);
+
   const baseTrust = resolveFlightTrust({
+    report: run.report,
+    isOverdue: run.overdue,
     flightId,
     snapshot: flightQuery.data?.latest_snapshot ?? null,
     nowMs: deviceNow.getTime(),
@@ -520,7 +657,16 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
     failureState: flightFailure,
   });
 
-  const isRefreshSlow = useSlowPendingNotice(refreshMutation.isPending);
+  const isUnknown = isResultUnknown(run, baseTrust);
+  const isLimitOnly = baseTrust.isTimeoutFailure && !(run.report && isReportedFailure(run.report));
+  const isCoolingDown = cooldown !== null;
+  const pausedNotice =
+    run.paused === "offline"
+      ? "The app checks the status after you reconnect."
+      : run.paused === "signed_out"
+        ? "The app checks the status after you sign in again."
+        : null;
+
   const markPendingAction = markMutation.isPending
     ? "mark"
     : unmarkMutation.isPending
@@ -537,11 +683,20 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
   );
   const markErrorResolved = Boolean(
     markError &&
-      (markError.flightId !== flightId ||
-        ((markError.isTimeout || markError.isOfflineAborted) &&
-          currentSnapshotId !== null &&
-          ((markError.action === "mark" && isCurrentMarkedForLatest) ||
-            (markError.action === "unmark" && !isCurrentMarkedForLatest)))),
+      (markError.isTimeout || markError.isOfflineAborted) &&
+      currentSnapshotId !== null &&
+      ((markError.action === "mark" && isCurrentMarkedForLatest) ||
+        (markError.action === "unmark" && !isCurrentMarkedForLatest)),
+  );
+
+  // closes this flight's toast when the page leaves it
+  useEffect(
+    () => () => {
+      if (markToastIdRef.current) {
+        toast.close(markToastIdRef.current);
+      }
+    },
+    [],
   );
 
   useEffect(() => {
@@ -552,13 +707,6 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
       }
     }
   }, [markError, markErrorResolved]);
-
-  useEffect(() => {
-    if (baseTrust.bannerMode === "none" && refreshToastIdRef.current) {
-      toast.close(refreshToastIdRef.current);
-      refreshToastIdRef.current = null;
-    }
-  }, [baseTrust.bannerMode]);
 
   const handleManualRefresh = () => {
     userActionRef.current = "refresh";
@@ -575,14 +723,31 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
     }
   };
 
+  const handleCancel = () => {
+    if (job) {
+      userActionRef.current = "cancel";
+      cancelMutation.mutate(job.id);
+    }
+  };
+
+  const isRunPending = refreshMutation.isPending || (isRunActive && !isUnknown);
+  const isSpinning = isRunPending && !run.paused;
+  const isRefreshBlocked =
+    mutationsBlocked ||
+    refreshMutation.isPending ||
+    isRunActive ||
+    isCoolingDown ||
+    baseTrust.isOutdated;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the run's end moves focus too
   useEffect(() => {
     const action = userActionRef.current;
     if (!action) {
       return;
     }
 
-    if (refreshMutation.isPending) {
-      focusAlertIfSafe(refreshStatusRef.current);
+    if (isRunPending) {
+      focusAlertIfSafe(runNoticeRef.current);
       return;
     }
 
@@ -591,31 +756,68 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
       return;
     }
 
+    userActionRef.current = null;
+
+    if (cooldownNoticeRef.current) {
+      focusAlertIfSafe(cooldownNoticeRef.current);
+      return;
+    }
+
     if (baseTrust.bannerMode === "refresh_failed") {
-      userActionRef.current = null;
-      focusAlertIfSafe(errorBannerRef.current);
+      focusAlertIfSafe(errorBannerRef.current ?? runNoticeRef.current);
       return;
     }
 
     if (baseTrust.bannerMode === "offline") {
-      userActionRef.current = null;
       focusAlertIfSafe(offlineBannerRef.current);
       return;
     }
 
-    if (baseTrust.bannerMode === "none") {
-      userActionRef.current = null;
-      if (refreshButtonRef.current && !refreshButtonRef.current.disabled) {
-        focusAlertIfSafe(refreshButtonRef.current);
-      } else {
-        focusAlertIfSafe(headingRef.current);
-      }
+    if (runNoticeRef.current) {
+      focusAlertIfSafe(runNoticeRef.current);
       return;
     }
 
-    userActionRef.current = null;
-    focusAlertIfSafe(headingRef.current);
-  }, [refreshMutation.isPending, flightQuery.isRefetching, baseTrust.bannerMode]);
+    if (refreshButtonRef.current && !refreshButtonRef.current.disabled) {
+      focusAlertIfSafe(refreshButtonRef.current);
+    } else {
+      focusAlertIfSafe(headingRef.current);
+    }
+  }, [isRunPending, flightQuery.isRefetching, baseTrust.bannerMode, job?.state, isCoolingDown]);
+
+  // announces the end of a run which this page saw running, once its briefing is shown
+  const isNewBriefingShown = currentSnapshotId !== null && !baseTrust.isOutdated;
+  useEffect(() => {
+    if (job && isActiveRun(job)) {
+      followedRunRef.current = job.id;
+    } else if (
+      job?.state === "succeeded" &&
+      followedRunRef.current === job.id &&
+      isNewBriefingShown
+    ) {
+      followedRunRef.current = null;
+      toast.add({ title: "Weather check finished", type: "success" });
+    }
+  }, [job, isNewBriefingShown]);
+
+  useEffect(() => {
+    if (!cooldown) {
+      return;
+    }
+    // timed by the number shown, because a timer can fire just before its full second
+    const next = cooldown.secondsLeft - 1;
+    const timer = setTimeout(
+      () => {
+        const secondsLeft = Math.min(
+          next,
+          Math.ceil((cooldown.endsAtMs - performance.now()) / 1_000),
+        );
+        setCooldown(secondsLeft > 0 ? { ...cooldown, secondsLeft } : null);
+      },
+      cooldown.endsAtMs - next * 1_000 - performance.now(),
+    );
+    return () => clearTimeout(timer);
+  }, [cooldown]);
 
   if (queryErrorIs404 || baseTrust.bannerMode === "not_found") {
     return (
@@ -730,46 +932,116 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
   const windowLabel = tryFormatWindow(flight.etd_utc, beforeMin, afterMin, timeDisplay);
   const snapshot = flight.latest_snapshot ?? null;
 
+  const canCancel = !mutationsBlocked && !cancelMutation.isPending;
+  const cancelButton = (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={!canCancel}
+      onClick={handleCancel}
+      className="min-h-11 bg-background px-4 font-semibold text-foreground"
+    >
+      {cancelMutation.isPending ? "Canceling..." : "Cancel"}
+    </Button>
+  );
+  const checkStatusButton = (
+    <Button
+      type="button"
+      disabled={mutationsBlocked}
+      onClick={() => {
+        userActionRef.current = "refresh";
+        resumeBriefingRun(flightId);
+      }}
+      className="min-h-11 px-4 font-semibold"
+    >
+      Check status
+    </Button>
+  );
+  const loadButton = (
+    <Button
+      type="button"
+      disabled={flightQuery.isFetching || mutationsBlocked}
+      onClick={() => void flightQuery.refetch()}
+      className="min-h-11 px-4 font-semibold"
+    >
+      Load again
+    </Button>
+  );
+  const followingNotice =
+    isRunActive && job && followedJobId === job.id ? "A check is already running." : null;
+  const refusal =
+    baseTrust.failureSource === "refresh" && baseTrust.errorMessage !== RUN_FAILED_MESSAGE
+      ? baseTrust.errorMessage
+      : null;
+  // the seconds stay outside the live region, so that they are not read out one by one
+  const cooldownNotice = cooldown ? (
+    <RunNotice
+      ref={cooldownNoticeRef}
+      tone="info"
+      title="The weather was just checked."
+      detail={`Refresh is possible again in ${cooldown.secondsLeft} s.`}
+    />
+  ) : null;
+
   if (!snapshot) {
+    const seedStatus = auth.seed.status;
+    const isStarting = refreshMutation.isPending;
+    const notice = isStarting
+      ? { title: "Checking weather", detail: "Starting the check." }
+      : baseTrust.isOutdated
+        ? { title: "Check finished", detail: "Loading the briefing..." }
+        : firstRunNotice(job, isUnknown);
+    const runAction = (
+      <Button
+        type="button"
+        disabled={mutationsBlocked || refreshMutation.isPending || isCoolingDown}
+        onClick={handleManualRefresh}
+        className="min-h-11 px-4 font-semibold"
+      >
+        {job?.state === "canceled" || !job ? "Check weather" : "Try again"}
+      </Button>
+    );
+    const aerodrome = flight.target_aerodrome ?? "the aerodrome";
+    const notCheckedWithoutSnapshot: NotCheckedItem[] = [
+      ...[
+        ["Weather", `Weather at ${aerodrome} against your minima`],
+        ["Wind", `Crosswind, tailwind, surface wind and gust spread at ${aerodrome}`],
+        ["Daylight", `Daylight at ${aerodrome}`],
+      ].map(([scope, item]) => ({
+        scope,
+        item,
+        reason: isRunActive ? ("not_yet_available" as const) : ("missing" as const),
+        detail: "No briefing yet",
+      })),
+      ...(seedStatus === "ok"
+        ? []
+        : [
+            {
+              scope: "Reference",
+              item: "Aerodrome and runway reference data",
+              reason: seedStatus === "expired" ? ("stale" as const) : ("missing" as const),
+              detail: seedStatusBadgeLabel(seedStatus) ?? undefined,
+            },
+          ]),
+      ...DEFAULT_LATER_NOT_CHECKED,
+    ];
+
     return (
       <div className="flex flex-col gap-4">
         <header className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0">
-          <div className="flex min-w-0 items-center gap-2">
-            <Link
-              to="/"
-              className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <ArrowLeft className="size-4" aria-hidden="true" />
-              <span>Flights</span>
-            </Link>
-            <h1
-              ref={headingRef}
-              tabIndex={-1}
-              className="min-w-0 flex-1 truncate text-base font-bold tracking-tight text-foreground focus:outline-none"
-            >
-              {flightTitle}
-            </h1>
-          </div>
+          <FlightBreadcrumb title={flightTitle} headingRef={headingRef} />
 
           <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
             <span className="font-mono text-xs font-semibold text-muted-foreground">
               {`Briefing ${tryFormatAviationTime(flight.etd_utc, "utc")}`}
             </span>
             <div className="flex items-center gap-1.5">
-              <Button
-                ref={refreshButtonRef}
-                type="button"
-                variant="outline"
-                disabled={mutationsBlocked || refreshMutation.isPending}
+              <RefreshButton
+                buttonRef={refreshButtonRef}
+                busy={isSpinning}
+                disabled={isRefreshBlocked}
                 onClick={handleManualRefresh}
-                className="min-h-11 gap-1.5 px-3 text-xs font-semibold"
-              >
-                <RefreshCw
-                  className={refreshMutation.isPending ? "size-4 animate-spin" : "size-4"}
-                  aria-hidden="true"
-                />
-                <span>{refreshMutation.isPending ? "Refreshing..." : "Refresh"}</span>
-              </Button>
+              />
               <Button
                 type="button"
                 variant="ghost"
@@ -785,57 +1057,75 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
           </div>
         </header>
 
-        {refreshMutation.isPending ? (
-          <div
-            ref={refreshStatusRef}
-            tabIndex={-1}
-            role="status"
-            className="flex items-center gap-2 rounded-xl border border-info-border/60 bg-info-bg px-4 py-2.5 text-xs font-semibold text-foreground focus:outline-2 focus:outline-ring"
-          >
-            <RefreshCw className="size-4 shrink-0 animate-spin text-info-icon" aria-hidden="true" />
-            <span>
-              {isRefreshSlow
-                ? "Refreshing... Still working, this can take up to a minute."
-                : "Refreshing..."}
-            </span>
-          </div>
-        ) : null}
-
-        {baseTrust.bannerMode === "refresh_failed" ? (
-          <RefetchErrorBanner
-            bannerRef={errorBannerRef}
-            isTimeout={baseTrust.isTimeoutFailure}
-            cachedTimestamp={flight.updated_at}
-            deviceNow={deviceNow}
-            isRetrying={isRefreshRetrying}
-            isOffline={isOffline}
-            onRetry={handleRetryRefresh}
+        {baseTrust.bannerMode === "refresh_failed" && !isRunActive && !isStarting ? (
+          <RunNotice
+            ref={errorBannerRef}
+            role="alert"
+            tone="error"
+            title={
+              baseTrust.failureSource === "refresh"
+                ? "Could not start the check."
+                : "Could not load the flight."
+            }
+            detail={refusal ?? "Try again in a moment."}
+            actions={
+              baseTrust.failureSource === "refresh" ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isRefreshRetrying || isOffline}
+                  onClick={handleRetryRefresh}
+                  className="min-h-11 bg-background px-4 font-semibold text-foreground"
+                >
+                  Retry
+                </Button>
+              )
+            }
           />
         ) : null}
 
         {baseTrust.bannerMode === "offline" ? (
           <OfflineBriefingBanner
             bannerRef={offlineBannerRef}
+            hasBriefing={false}
             asOfLabel={baseTrust.asOfLabel}
             hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
+            isResultUnknown={isLimitOnly}
           />
         ) : null}
 
-        <section className="rounded-xl border border-border-soft bg-card p-5 shadow-card">
-          <p className="text-sm font-semibold text-foreground">No briefing snapshot yet.</p>
-          <p className="mt-1 font-mono text-xs text-muted-foreground">
+        {cooldownNotice}
+
+        <RunNotice
+          ref={runNoticeRef}
+          title={notice.title}
+          detail={[followingNotice, notice.detail, pausedNotice].filter(Boolean).join(" ")}
+          role={isFailedRun(job) && !isStarting ? "alert" : "status"}
+          busy={isStarting || (isRunActive && !isUnknown && !run.paused)}
+          actions={
+            baseTrust.isOutdated ? (
+              loadButton
+            ) : isRunActive ? (
+              <>
+                {isUnknown ? checkStatusButton : null}
+                {cancelButton}
+              </>
+            ) : job?.state === "succeeded" ? null : (
+              runAction
+            )
+          }
+        >
+          {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
+          <p className="font-mono text-xs text-muted-foreground">
             {`ETD ${etdDateTimeLabel}${windowLabel ? ` · Window ${windowLabel}` : ""}`}
           </p>
-        </section>
+        </RunNotice>
 
-        <NotCheckedCard items={DEFAULT_LATER_NOT_CHECKED} timeDisplay={timeDisplay} />
+        <NotCheckedCard items={notCheckedWithoutSnapshot} timeDisplay={timeDisplay} />
         <BeforeYouGoCard
-          etdUtc={flight.etd_utc}
           deviceNow={deviceNow}
           isOffline={isOffline}
           isSessionExpired={isSessionExpired}
-          isRefreshing={refreshMutation.isPending}
-          onRefresh={handleManualRefresh}
         />
 
         <DeleteFlightDialog
@@ -911,31 +1201,7 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
   return (
     <div className="flex flex-col gap-4">
       <header className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0">
-        <div className="flex min-w-0 items-center gap-1.5 sm:flex-1">
-          <Link
-            to="/"
-            className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            <span>Flights</span>
-          </Link>
-          <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">
-            /
-          </span>
-          <Link
-            to="/quick-check"
-            className="hidden min-h-11 shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:inline-flex"
-          >
-            Quick Check
-          </Link>
-          <h1
-            ref={headingRef}
-            tabIndex={-1}
-            className="min-w-0 flex-1 truncate pl-1 text-base font-bold tracking-tight text-foreground focus:outline-none"
-          >
-            {flightTitle}
-          </h1>
-        </div>
+        <FlightBreadcrumb title={flightTitle} headingRef={headingRef} />
 
         <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
           <DirectionChip
@@ -945,20 +1211,12 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
             variant="compact"
           />
           <div className="flex items-center gap-1.5">
-            <Button
-              ref={refreshButtonRef}
-              type="button"
-              variant="outline"
-              disabled={mutationsBlocked || refreshMutation.isPending}
+            <RefreshButton
+              buttonRef={refreshButtonRef}
+              busy={isSpinning}
+              disabled={isRefreshBlocked}
               onClick={handleManualRefresh}
-              className="min-h-11 gap-1.5 px-3 text-xs font-semibold"
-            >
-              <RefreshCw
-                className={refreshMutation.isPending ? "size-4 animate-spin" : "size-4"}
-                aria-hidden="true"
-              />
-              <span>{refreshMutation.isPending ? "Refreshing..." : "Refresh"}</span>
-            </Button>
+            />
             <Button
               type="button"
               variant="ghost"
@@ -974,33 +1232,110 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
         </div>
       </header>
 
-      {refreshMutation.isPending ? (
-        <div
-          ref={refreshStatusRef}
-          tabIndex={-1}
-          role="status"
-          className="flex items-center gap-2 rounded-xl border border-info-border/60 bg-info-bg px-4 py-2.5 text-xs font-semibold text-foreground focus:outline-2 focus:outline-ring"
-        >
-          <RefreshCw className="size-4 shrink-0 animate-spin text-info-icon" aria-hidden="true" />
-          <span>
-            {isRefreshSlow
-              ? "Refreshing... Still working, this can take up to a minute."
-              : "Refreshing..."}
-          </span>
-        </div>
+      {baseTrust.isOutdated ? (
+        <RunNotice
+          tone="info"
+          title="Loading the new briefing"
+          detail="The one shown is out of date. GREEN ratings are shown as stale until the new one is loaded."
+          actions={loadButton}
+        />
       ) : null}
 
-      {baseTrust.bannerMode === "refresh_failed" ? (
+      {isRunPending ? (
+        <RunNotice
+          ref={runNoticeRef}
+          tone="info"
+          busy={isSpinning}
+          title="Refreshing"
+          detail={[
+            followingNotice,
+            isRunActive && job ? describeProgress(job.progress) : null,
+            "Showing the previous briefing.",
+            baseTrust.hasPriorOnlineFailure
+              ? "GREEN ratings are shown as stale until a refresh succeeds."
+              : null,
+            pausedNotice,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          actions={isRunActive ? cancelButton : null}
+        >
+          {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
+        </RunNotice>
+      ) : null}
+
+      {isRunActive &&
+      isUnknown &&
+      !refreshMutation.isPending &&
+      baseTrust.bannerMode !== "offline" ? (
+        <RunNotice
+          ref={errorBannerRef}
+          role="alert"
+          tone="error"
+          title="Result unknown"
+          detail={[
+            "The refresh is taking longer than 2 minutes. It may still finish on the server.",
+            "GREEN ratings are shown as stale until a refresh succeeds.",
+            pausedNotice,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          actions={
+            <>
+              {checkStatusButton}
+              {cancelButton}
+            </>
+          }
+        >
+          {job ? <StationProgress key={job.id} progress={job.progress} /> : null}
+        </RunNotice>
+      ) : null}
+
+      {baseTrust.bannerMode === "refresh_failed" && !isRunActive ? (
         <RefetchErrorBanner
           bannerRef={errorBannerRef}
-          isTimeout={baseTrust.isTimeoutFailure}
           cachedTimestamp={snapshot.oldest_input_at ?? snapshot.created_at}
           deviceNow={deviceNow}
           isRetrying={isRefreshRetrying}
           isOffline={isOffline}
+          isBlocked={
+            baseTrust.failureSource === "refresh" && (isCoolingDown || baseTrust.isOutdated)
+          }
+          refusal={refusal}
           onRetry={handleRetryRefresh}
         />
       ) : null}
+
+      {job?.state === "canceled" && dismissedJobId !== job.id && !isRunPending ? (
+        <RunNotice
+          ref={runNoticeRef}
+          tone="info"
+          title="Refresh canceled"
+          detail={
+            !baseTrust.hasPriorOnlineFailure
+              ? "Showing the previous briefing."
+              : baseTrust.bannerMode === "refresh_failed"
+                ? // the failure banner already says what happens to GREEN
+                  "The previous briefing is not confirmed."
+                : "The previous briefing is not confirmed. GREEN ratings are shown as stale until a refresh succeeds."
+          }
+          actions={
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDismissedJobId(job.id);
+                focusAlertIfSafe(headingRef.current);
+              }}
+              className="min-h-11 bg-background px-4 font-semibold text-foreground"
+            >
+              Close
+            </Button>
+          }
+        />
+      ) : null}
+
+      {cooldownNotice}
 
       {isClockBehind ? (
         <div
@@ -1018,8 +1353,10 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
       {baseTrust.bannerMode === "offline" ? (
         <OfflineBriefingBanner
           bannerRef={offlineBannerRef}
+          hasBriefing
           asOfLabel={baseTrust.asOfLabel}
           hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
+          isResultUnknown={isLimitOnly}
         />
       ) : null}
 
@@ -1144,7 +1481,8 @@ export function FlightBriefingPage({ flightId: propFlightId }: FlightBriefingPag
         isStale={effectiveDirection.isStale}
         isOffline={isOffline}
         isSessionExpired={isSessionExpired}
-        isRefreshing={refreshMutation.isPending}
+        isRefreshing={isSpinning}
+        isRefreshDisabled={isRefreshBlocked}
         onRefresh={handleManualRefresh}
       />
 

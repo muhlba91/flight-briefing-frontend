@@ -132,7 +132,10 @@ export function YourMarkCard({
                 className="min-h-11 gap-1.5 px-3 text-sm font-semibold text-primary hover:bg-accent hover:text-accent-foreground"
               >
                 {isUnmarking ? (
-                  <RefreshCw className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                  <RefreshCw
+                    className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
                 ) : null}
                 <span>{isUnmarking ? "Removing mark..." : "Unmark"}</span>
               </Button>
@@ -147,7 +150,10 @@ export function YourMarkCard({
             className="min-h-11 w-full gap-1.5 text-sm font-semibold"
           >
             {isMarking ? (
-              <RefreshCw className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+              <RefreshCw
+                className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
             ) : null}
             <span>{isMarking ? "Marking..." : "Briefed, going with this"}</span>
           </Button>
@@ -166,7 +172,7 @@ export function YourMarkCard({
           >
             {isSlowPending ? (
               <RefreshCw
-                className="size-3.5 shrink-0 animate-spin text-info-icon"
+                className="size-3.5 shrink-0 animate-spin text-info-icon motion-reduce:animate-none"
                 aria-hidden="true"
               />
             ) : null}
