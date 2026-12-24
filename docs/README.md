@@ -13,3 +13,4 @@
   - `adr/0007-one-request-timeout-and-server-reported-refresh-failure.md`: changes to 4, 5 and 6 for the timeout, refresh failures and list polling
   - `adr/0008-refresh-request-which-fails-keeps-the-rating.md`: changes to 4, 6 and 7, a failed refresh request keeps the rating
   - `adr/0009-changed-profiles-end-a-green.md`: adds to 4 and 8, changed personal minima or aircraft data end a `GREEN`
+  - `adr/0010-error-codes-explain-a-refused-request.md`: changes to 8, the `code` of an answer tells a full queue from a gateway

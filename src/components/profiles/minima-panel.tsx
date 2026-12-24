@@ -21,9 +21,10 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import {
-  ApiRequestError,
   extractErrorMessage,
   extractValidationMessages,
+  isApiErrorCode,
+  saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { parseFiniteNumber, parseStrictInteger } from "@/lib/numbers";
@@ -266,7 +267,7 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
     },
     onError: (error) => {
       setSavedNotice(false);
-      setFormError(extractErrorMessage(error, "Could not save personal minima."));
+      setFormError(saveFailureMessage(error, "Could not save personal minima."));
     },
   });
 
@@ -308,8 +309,7 @@ export function PersonalMinimaPanel({ timeDisplay }: { timeDisplay: "utc" | "loc
   const nextRecord = parsedDraft ? minimaToRecord(parsedDraft) : diffBaseRecord;
   const pendingDiffEntries = parsedDraft ? computeRevisionDiff(diffBaseRecord, nextRecord) : [];
   const validationMessages = extractValidationMessages(saveMutation.error);
-  const isConflict =
-    saveMutation.error instanceof ApiRequestError && saveMutation.error.status === 409;
+  const isConflict = isApiErrorCode(saveMutation.error, "stale_revision");
   const rawWarnings = minimaQuery.data.messages ?? [];
   const activeWarnings = dismissedWarningsFor === minimaQuery.data ? [] : rawWarnings;
 

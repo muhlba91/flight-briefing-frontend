@@ -21,7 +21,9 @@ import {
   ApiRequestError,
   currentSession,
   endSession,
+  isApiErrorCode,
   isApiErrorStatus,
+  isNotSentError,
   toServerTimeMs,
   unwrapAccepted,
   unwrapApiResult,
@@ -776,12 +778,20 @@ export async function cancelBriefingRun(
 // a refused session, a full queue and an offline abort leave nothing to read
 export function isNothingToRead(error: unknown): boolean {
   return (
-    isOfflineNetworkFailure(error) || [401, 503].some((status) => isApiErrorStatus(error, status))
+    isOfflineNetworkFailure(error) ||
+    isApiErrorStatus(error, 401) ||
+    isApiErrorCode(error, "briefing_queue_full")
   );
 }
 
+export function cancelFailureMessage(error: unknown): string {
+  return isNotSentError(error)
+    ? "The app is offline, so the check was not canceled and is still running."
+    : "Could not cancel the check. It may still be running.";
+}
+
 export function refreshFailureMessage(error: unknown): string {
-  if (!(error instanceof ApiRequestError && error.status === 503)) {
+  if (!(error instanceof ApiRequestError && error.code === "briefing_queue_full")) {
     return RUN_FAILED_MESSAGE;
   }
   const wait = error.retryAfterSeconds ? `in ${error.retryAfterSeconds} s` : "later";

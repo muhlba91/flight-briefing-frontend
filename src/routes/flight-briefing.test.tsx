@@ -929,7 +929,9 @@ describe("FlightBriefingPage", () => {
 
     await waitFor(() => {
       const alert = screen.getByRole("alert");
-      expect(alert).toHaveTextContent(/could not refresh the briefing/i);
+      expect(alert).toHaveTextContent(
+        "Could not load the briefing from the server. Showing cached data",
+      );
       expect(alert).toHaveTextContent("20 min ago");
       expect(alert).toHaveTextContent(/Retry/);
     });
@@ -1392,7 +1394,9 @@ describe("FlightBriefingPage", () => {
       await queryClient.refetchQueries({ queryKey: ["flights", FLIGHT_ID] });
     });
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/could not refresh the briefing/i);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Could not load the briefing from the server. Showing cached data",
+      );
     });
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
 

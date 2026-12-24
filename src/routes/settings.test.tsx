@@ -543,6 +543,18 @@ describe("SettingsPage requests and reads", () => {
     await waitFor(() => expect(title).not.toBeInTheDocument());
   });
 
+  test("says that a save which the network drops may have been made", async () => {
+    const user = userEvent.setup();
+    stubApi(() => Promise.reject(new TypeError("Failed to fetch")));
+    renderSettings();
+
+    await save(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The server did not answer, so the change may have been made. Reload the page to check before you try again.",
+    );
+  });
+
   test("fails a save made offline at once and never sends it later", async () => {
     const user = userEvent.setup();
     const state = stubApi();

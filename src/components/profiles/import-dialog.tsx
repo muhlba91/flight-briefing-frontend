@@ -27,8 +27,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import {
   ApiRequestError,
-  extractErrorMessage,
+  isApiErrorStatus,
   isImportResponse,
+  saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useSessionMutation } from "@/lib/use-session-mutation";
@@ -106,7 +107,11 @@ function ImportProfileDialogBody({
           return;
         }
         setImportOutcome(null);
-        setGenericError(extractErrorMessage(error, "Import failed."));
+        setGenericError(
+          isApiErrorStatus(error, 409)
+            ? "Your profiles changed during the import, so nothing was imported. Try again."
+            : saveFailureMessage(error, "Import failed."),
+        );
       },
     },
   );

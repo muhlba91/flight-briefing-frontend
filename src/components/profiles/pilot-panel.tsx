@@ -19,9 +19,10 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import {
-  ApiRequestError,
   extractErrorMessage,
   extractValidationMessages,
+  isApiErrorCode,
+  saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { PILOT_PROFILE_QUERY_KEY } from "@/lib/query-keys";
@@ -96,8 +97,7 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
   };
   const currentPilot = editedPilot ?? basePilot;
   const validationMessages = extractValidationMessages(saveMutation.error);
-  const isConflict =
-    saveMutation.error instanceof ApiRequestError && saveMutation.error.status === 409;
+  const isConflict = isApiErrorCode(saveMutation.error, "stale_revision");
   const rawWarnings = profile.messages ?? [];
   const activeWarnings = dismissedWarningsFor === profile ? [] : rawWarnings;
 
@@ -214,7 +214,7 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
             <p className="font-semibold">
               {isConflict
                 ? "Pilot profile was updated elsewhere. Reload the latest revision before saving again."
-                : extractErrorMessage(saveMutation.error, "Could not save pilot profile.")}
+                : saveFailureMessage(saveMutation.error, "Could not save pilot profile.")}
             </p>
             <MessageList messages={validationMessages} />
             {isConflict ? (

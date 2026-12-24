@@ -44,7 +44,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { extractErrorMessage, extractValidationMessages, unwrapApiResult } from "@/lib/api-client";
+import {
+  extractErrorMessage,
+  extractValidationMessages,
+  saveFailureMessage,
+  unwrapApiResult,
+} from "@/lib/api-client";
 import { parseStrictInteger } from "@/lib/numbers";
 import {
   AIRCRAFT_TYPES_QUERY_KEY,
@@ -203,7 +208,7 @@ export function SettingsPage() {
     },
     onError: (error) => {
       setSavedNotice(false);
-      setFormError(extractErrorMessage(error, "Could not save settings."));
+      setFormError(saveFailureMessage(error, "Could not save settings."));
     },
   });
 

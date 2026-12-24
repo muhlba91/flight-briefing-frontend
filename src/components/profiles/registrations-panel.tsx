@@ -16,7 +16,7 @@ import {
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { extractErrorMessage, unwrapApiResult } from "@/lib/api-client";
+import { saveFailureMessage, unwrapApiResult } from "@/lib/api-client";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 export interface RegistrationsPanelProps {
@@ -59,7 +59,7 @@ export function RegistrationsPanel({
       });
     },
     onError: (err) => {
-      setActionError(extractErrorMessage(err, "Could not update preferred aircraft."));
+      setActionError(saveFailureMessage(err, "Could not update preferred aircraft."));
     },
   });
 

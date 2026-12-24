@@ -13,7 +13,13 @@ export type Error = {
      * the HTTP status text, without internal details
      */
     message: string;
+    code?: ErrorCode;
 };
+
+/**
+ * Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet.
+ */
+export type ErrorCode = 'refresh_cooldown' | 'rate_limited' | 'briefing_queue_full' | 'stale_revision' | 'duplicate_aircraft_type_code' | 'duplicate_registration' | 'revision_not_confirmable' | 'aircraft_type_in_use' | 'no_snapshot';
 
 export type MessageSeverity = 'error' | 'warning';
 
@@ -31,6 +37,7 @@ export type ValidationError = {
 
 export type AircraftTypeDeleteConflict = {
     message: string;
+    code?: ErrorCode;
     registrations: Array<string>;
 };
 

@@ -2011,7 +2011,14 @@ describe("QuickCheckPage", () => {
     });
   });
 
-  test("says when to try again after a create which was answered with 503", async () => {
+  test.each([
+    [
+      "a full queue",
+      { message: "queue full", code: "briefing_queue_full" },
+      "The briefing server is busy, so no flight was created. Try again in 30 s.",
+    ],
+    ["a gateway", { message: "no" }, "Could not start the quick check. Please try again."],
+  ])("says what a 503 of %s means for a create", async (_name, body, message) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     client.setConfig({
       baseUrl: window.location.origin,
@@ -2030,7 +2037,7 @@ describe("QuickCheckPage", () => {
           return jsonResponse({ items: [] });
         }
         if (url.pathname === "/api/flights") {
-          return new Response(JSON.stringify({ message: "queue full" }), {
+          return new Response(JSON.stringify(body), {
             status: 503,
             headers: { "Content-Type": "application/json", "Retry-After": "30" },
           });
@@ -2043,9 +2050,7 @@ describe("QuickCheckPage", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Run quick check" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The briefing server is busy, so no flight was created. Try again in 30 s.",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
   });
 
   test("renders only the single inline alert without a duplicate QuickCheckSubmitBanner alert when create fails or times out on /quick-check", async () => {

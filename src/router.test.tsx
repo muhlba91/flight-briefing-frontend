@@ -288,15 +288,17 @@ describe("theme saves", () => {
 
   test.each([
     [
-      "the server rejects",
+      "the server rejects was not saved",
+      NOT_SAVED,
       (state: ReturnType<typeof stubApi>) =>
         state.respond(jsonResponse({ message: "unavailable" }, 500)),
     ],
     [
-      "the network drops",
+      "the network drops may not be saved",
+      "The server did not answer, so the theme may not be saved to your account. Reload the page to check.",
       (state: ReturnType<typeof stubApi>) => state.reject(new TypeError("Failed to fetch")),
     ],
-  ])("says that a theme which %s was not saved", async (_name, fail) => {
+  ])("says that a theme which %s", async (_name, title, fail) => {
     const state = stubApi();
     render(<Toaster />);
     renderAtPath("/");
@@ -305,7 +307,7 @@ describe("theme saves", () => {
 
     fail(state);
 
-    expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument();
+    expect(await screen.findByText(title)).toBeInTheDocument();
   });
 
   test("says that a theme saved offline was not saved", async () => {

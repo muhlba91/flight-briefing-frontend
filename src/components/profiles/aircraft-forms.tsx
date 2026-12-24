@@ -36,9 +36,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  ApiRequestError,
-  extractErrorMessage,
   extractValidationMessages,
+  isApiErrorCode,
+  isApiErrorStatus,
+  saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { parseFiniteNumber } from "@/lib/numbers";
@@ -243,8 +244,9 @@ function AircraftTypeEditorForm({
   const [isConflict, setIsConflict] = useState(false);
   const [showReloadLatest, setShowReloadLatest] = useState(false);
 
+  // an older revision stays refused, whatever is edited
   const clearConflict = () => {
-    if (isConflict) {
+    if (isConflict && !showReloadLatest) {
       setIsConflict(false);
     }
   };
@@ -265,13 +267,15 @@ function AircraftTypeEditorForm({
       onClose();
     },
     onError: (error) => {
-      const conflict = Boolean(editing && error instanceof ApiRequestError && error.status === 409);
-      setIsConflict(conflict);
-      setShowReloadLatest(conflict);
+      const isStale = isApiErrorCode(error, "stale_revision");
+      setIsConflict(isApiErrorStatus(error, 409));
+      setShowReloadLatest(isStale);
       setFormError(
-        conflict
-          ? "Could not save: this aircraft type was updated elsewhere, or another aircraft type already uses this code. Edit the code to retry or reload the latest revision."
-          : extractErrorMessage(error, "Could not save aircraft type."),
+        isStale
+          ? "Could not save: this aircraft type was updated elsewhere. Reload the latest revision before saving again."
+          : isApiErrorCode(error, "duplicate_aircraft_type_code")
+            ? "Could not save: another aircraft type already uses this code. Change the code to save."
+            : saveFailureMessage(error, "Could not save aircraft type."),
       );
     },
   });
@@ -679,8 +683,9 @@ function RegistrationEditorForm({
   const [isConflict, setIsConflict] = useState(false);
   const [showReloadLatest, setShowReloadLatest] = useState(false);
 
+  // an older revision stays refused, whatever is edited
   const clearConflict = () => {
-    if (isConflict) {
+    if (isConflict && !showReloadLatest) {
       setIsConflict(false);
     }
   };
@@ -701,13 +706,15 @@ function RegistrationEditorForm({
       onClose();
     },
     onError: (error) => {
-      const conflict = Boolean(editing && error instanceof ApiRequestError && error.status === 409);
-      setIsConflict(conflict);
-      setShowReloadLatest(conflict);
+      const isStale = isApiErrorCode(error, "stale_revision");
+      setIsConflict(isApiErrorStatus(error, 409));
+      setShowReloadLatest(isStale);
       setFormError(
-        conflict
-          ? "Could not save: this registration was updated elsewhere, or another registration already uses this callsign. Edit the registration to retry or reload the latest revision."
-          : extractErrorMessage(error, "Could not save registration."),
+        isStale
+          ? "Could not save: this registration was updated elsewhere. Reload the latest revision before saving again."
+          : isApiErrorCode(error, "duplicate_registration")
+            ? "Could not save: another aircraft already uses this registration. Change it to save."
+            : saveFailureMessage(error, "Could not save registration."),
       );
     },
   });

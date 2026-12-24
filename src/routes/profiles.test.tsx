@@ -344,7 +344,7 @@ describe("ProfilesPage", () => {
           return jsonResponse(makeRegistrationsFixture("confirmed"));
         }
         if (url.pathname === "/api/aircraft/types/type-1/revisions/1/confirm") {
-          return jsonResponse({ message: "stale revision" }, 409);
+          return jsonResponse({ message: "stale revision", code: "revision_not_confirmable" }, 409);
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -364,7 +364,9 @@ describe("ProfilesPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Confirm against POH" }));
 
     await waitFor(() => {
-      expect(within(dialog).getByRole("alert")).toHaveTextContent(/newer revision was saved/i);
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "This revision was already confirmed or replaced. Reload and review the latest revision.",
+      );
     });
     expect(within(dialog).getByRole("button", { name: "Reload latest" })).toBeInTheDocument();
   });
@@ -433,7 +435,8 @@ describe("ProfilesPage", () => {
         if (url.pathname === "/api/aircraft/types/type-1" && req.method === "DELETE") {
           return jsonResponse(
             {
-              message: "Aircraft type still has undeleted registrations.",
+              message: "Conflict",
+              code: "aircraft_type_in_use",
               registrations: ["OE-TST1", "OE-TST2"],
             },
             409,
@@ -464,6 +467,9 @@ describe("ProfilesPage", () => {
       expect(within(typeDialog).getByRole("alert")).toHaveTextContent("OE-TST1");
     });
     expect(within(typeDialog).getByRole("alert")).toHaveTextContent("OE-TST2");
+    expect(within(typeDialog).getByRole("alert")).toHaveTextContent(
+      "Cannot delete this aircraft type while registrations still reference it.",
+    );
     await user.click(within(typeDialog).getByRole("button", { name: "Cancel" }));
 
     await user.click(screen.getByRole("button", { name: "Delete OE-TST1" }));
@@ -618,7 +624,7 @@ describe("ProfilesPage", () => {
         }
         if (url.pathname === "/api/profiles/minima" && req.method === "PUT") {
           if (shouldConflict) {
-            return jsonResponse({ message: "revision conflict" }, 409);
+            return jsonResponse({ message: "revision conflict", code: "stale_revision" }, 409);
           }
           submittedMinima = JSON.parse(await req.text());
           return jsonResponse({
@@ -723,7 +729,7 @@ describe("ProfilesPage", () => {
           const parsed: PilotProfileUpdate = JSON.parse(await req.text());
           pilotPayloads.push(parsed);
           if (shouldConflict) {
-            return jsonResponse({ message: "revision conflict" }, 409);
+            return jsonResponse({ message: "revision conflict", code: "stale_revision" }, 409);
           }
           return jsonResponse({
             ...PILOT_FIXTURE,
@@ -791,7 +797,10 @@ describe("ProfilesPage", () => {
           const body: AircraftTypeUpdate = JSON.parse(await req.text());
           typePutCodes.push(body.code);
           if (typeConflict) {
-            return jsonResponse({ message: "duplicate code" }, 409);
+            return jsonResponse(
+              { message: "duplicate code", code: "duplicate_aircraft_type_code" },
+              409,
+            );
           }
           return jsonResponse({ ...makeTypesFixture("unverified").items[0], code: body.code });
         }
@@ -802,7 +811,10 @@ describe("ProfilesPage", () => {
           const body = JSON.parse(await req.text()) as { registration: string };
           regPutCallsigns.push(body.registration);
           if (regConflict) {
-            return jsonResponse({ message: "duplicate registration" }, 409);
+            return jsonResponse(
+              { message: "duplicate registration", code: "duplicate_registration" },
+              409,
+            );
           }
           return jsonResponse({
             ...makeRegistrationsFixture("unverified").items[0],
@@ -822,17 +834,16 @@ describe("ProfilesPage", () => {
     await user.click(saveTypeBtn);
     await waitFor(() => {
       expect(within(typeDialog).getByRole("alert")).toHaveTextContent(
-        /updated elsewhere, or another aircraft type already uses this code/i,
+        "Could not save: another aircraft type already uses this code. Change the code to save.",
       );
     });
     expect(saveTypeBtn).toBeDisabled();
-    expect(within(typeDialog).getByRole("button", { name: "Reload latest" })).toBeInTheDocument();
+    expect(within(typeDialog).queryByRole("button", { name: "Reload latest" })).toBeNull();
 
     const codeInput = within(typeDialog).getByLabelText("Type code");
     await user.clear(codeInput);
     await user.type(codeInput, "PA-28-ALT");
     expect(saveTypeBtn).toBeEnabled();
-    expect(within(typeDialog).getByRole("button", { name: "Reload latest" })).toBeInTheDocument();
 
     typeConflict = false;
     await user.click(saveTypeBtn);
@@ -847,7 +858,7 @@ describe("ProfilesPage", () => {
     await user.click(saveRegBtn);
     await waitFor(() => {
       expect(within(regDialog).getByRole("alert")).toHaveTextContent(
-        /updated elsewhere, or another registration already uses this callsign/i,
+        "Could not save: another aircraft already uses this registration. Change it to save.",
       );
     });
     expect(saveRegBtn).toBeDisabled();
@@ -862,6 +873,43 @@ describe("ProfilesPage", () => {
     await waitFor(() => {
       expect(regPutCallsigns).toEqual(["OE-TST1", "OE-TST8"]);
     });
+  });
+
+  test("keeps an edit of an older revision disabled until it is reloaded", async () => {
+    const user = userEvent.setup();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (req.method === "PUT") {
+          return jsonResponse({ message: "Conflict", code: "stale_revision" }, 409);
+        }
+        if (pathname === "/api/me") {
+          return jsonResponse({ ...ME_FIXTURE, has_unverified_aircraft: false });
+        }
+        if (pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrationsFixture("confirmed"));
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    renderProfiles();
+    await user.click(await screen.findByRole("button", { name: "Edit PA-28-TST" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit PA-28-TST" });
+    const save = within(dialog).getByRole("button", { name: "Save aircraft type" });
+
+    await user.click(save);
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Could not save: this aircraft type was updated elsewhere. Reload the latest revision before saving again.",
+    );
+    await user.type(within(dialog).getByLabelText("Type code"), "X");
+    expect(save).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Reload latest" })).toBeEnabled();
   });
 
   test("allows unstarring an inactive preferred registration while keeping non-preferred inactive ones disabled", async () => {
@@ -1206,6 +1254,8 @@ describe("ProfilesPage requests and reads", () => {
       );
       await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
 
+      const unknown = /The server did not answer, so the change may have been made/;
+      expect(screen.queryAllByText(unknown)).toHaveLength(status === null ? 1 : 0);
       expect(list).toHaveBeenCalledTimes(changes ? 2 : 1);
       expect(detail).toHaveBeenCalledTimes(changes ? 2 : 1);
     });
@@ -1226,6 +1276,23 @@ describe("ProfilesPage requests and reads", () => {
 
     expect(state.writes).toBe(0);
     expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  test("says that an import which met another change imported nothing", async () => {
+    const user = userEvent.setup();
+    stubApi({
+      onWrite: async () =>
+        jsonResponse({ message: "Conflict", code: "duplicate_registration" }, 409),
+    });
+    renderProfiles();
+
+    await WRITES.find(({ kind }) => kind === "import")?.send(user);
+
+    expect(
+      await screen.findByText(
+        "Your profiles changed during the import, so nothing was imported. Try again.",
+      ),
+    ).toBeInTheDocument();
   });
 
   describe.each(WRITES)("$kind after the session ended", ({ send, answer }) => {
@@ -1342,7 +1409,7 @@ describe("ProfilesPage requests and reads", () => {
   ])("keeps $tab edits when reloading the latest revision fails", async (entry) => {
     const user = userEvent.setup();
     const state = stubApi({
-      onWrite: async () => jsonResponse({ message: "conflict" }, 409),
+      onWrite: async () => jsonResponse({ message: "conflict", code: "stale_revision" }, 409),
     });
     renderProfiles();
     await openTab(user, entry.tab);
@@ -1368,7 +1435,7 @@ describe("ProfilesPage requests and reads", () => {
   ])("keeps $tab input typed while the latest revision is read", async (entry) => {
     const user = userEvent.setup();
     const state = stubApi({
-      onWrite: async () => jsonResponse({ message: "conflict" }, 409),
+      onWrite: async () => jsonResponse({ message: "conflict", code: "stale_revision" }, 409),
     });
     const { queryClient } = renderProfiles();
     await openTab(user, entry.tab);
