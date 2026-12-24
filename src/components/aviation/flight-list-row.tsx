@@ -64,7 +64,8 @@ export function FlightListRow({
     listFailure,
   });
   let runLabel: string | null = null;
-  if (trust.isOutdated) {
+  // a succeeded run without a briefing yet is one which is still being read
+  if (trust.isOutdated || (!effective && run.job?.state === "succeeded")) {
     runLabel = "Loading new briefing";
   } else if (isActiveRun(run.job)) {
     runLabel = isResultUnknown(run, trust)

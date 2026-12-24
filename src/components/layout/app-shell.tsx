@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import {
+  Activity,
   Compass,
   Gauge,
   LogOut,
@@ -20,7 +21,7 @@ import { type ThemePreference, useOptionalTheme } from "@/lib/theme";
 export const ADVISORY_NOTICE =
   "Advisory only. This tool does not replace the official Austro Control briefing (MET, AIS/NOTAM) and never makes a go/no-go decision. Final responsibility rests with the pilot-in-command.";
 
-export type AppNavIconName = "flights" | "quick-check" | "profiles" | "settings";
+export type AppNavIconName = "flights" | "quick-check" | "activity" | "profiles" | "settings";
 
 export interface AppNavItem {
   id: string;
@@ -71,6 +72,7 @@ export const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
     icon: "quick-check",
     group: "flights",
   },
+  { id: "activity", label: "Activity", href: "/activity", icon: "activity", group: "flights" },
   {
     id: "profiles",
     label: "Aircraft & Profiles",
@@ -85,6 +87,7 @@ export const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
 const BUILTIN_ICONS: Record<AppNavIconName, ComponentType<{ className?: string }>> = {
   flights: Plane,
   "quick-check": Compass,
+  activity: Activity,
   profiles: Gauge,
   settings: Settings,
 };

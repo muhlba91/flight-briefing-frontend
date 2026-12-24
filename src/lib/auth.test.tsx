@@ -586,7 +586,7 @@ describe("the end of a session", () => {
       expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated"),
     );
     take(5);
-    recordFlightOnlineFailure("switch-flight", "error", "failed", { source: "refresh" });
+    recordFlightOnlineFailure("switch-flight", "error", "failed");
     me = { ...TEST_ME, user_id: "00000000-0000-4000-8000-000000000002", email: "b@example.test" };
 
     await userEvent.click(screen.getByRole("button", { name: "Trigger refresh" }));

@@ -253,7 +253,7 @@ export function makeStubRun(
     id: `00000000-0000-4000-8000-000000000a${String(stubRunSeq++).padStart(2, "0")}`,
     trigger: "refresh",
     state,
-    error_code: null,
+    error_code: null as string | null,
     enqueued_at: now,
     started_at: null,
     finished_at: state === "queued" || state === "running" ? null : now,
@@ -276,6 +276,50 @@ export function makeStubStatus(
     briefing_sequence: sequence,
     briefing_job: job,
   };
+}
+
+// invented runs, newest first, with a title long enough to be cut
+export function makeStubActivity() {
+  const stations = [
+    { icao: "LZA1", status: "done" as const },
+    { icao: "LZA2", status: "failed" as const },
+  ];
+  const item = (
+    state: Parameters<typeof makeStubRun>[0],
+    title: string,
+    index: number,
+    job?: Partial<ReturnType<typeof makeStubRun>>,
+  ) => ({
+    flight: {
+      id: `00000000-0000-4000-8000-00000000071${index}`,
+      title,
+      target_aerodrome: "LZA1",
+      etd_utc: "2026-12-26T10:00:00Z",
+    },
+    job: { ...makeStubRun(state), ...job },
+    attempt: state === "failed" ? 2 : 1,
+    retain_until: state === "succeeded" ? new Date(Date.now() + 3_600_000).toISOString() : null,
+  });
+  return [
+    item("running", "Quick check: LZA1", 1, {
+      progress: { stage: "fetching", stations: [stations[0], { icao: "LZA2", status: "pending" }] },
+    }),
+    item("queued", "Christmas flight to the synthetic alpha airfield with a long title", 2, {
+      trigger: "create",
+    }),
+    item("failed", "Quick check: LZA2", 3, {
+      error_code: "internal_error",
+      progress: { stage: "fetching", stations },
+    }),
+    item("expired", "Quick check: LZA3", 4, { trigger: "create" }),
+    item("canceled", "Quick check: LZA4", 5),
+    // an earlier day, so that the queued time comes with its date
+    item("succeeded", "Quick check: LZA5", 6, {
+      enqueued_at: "2026-09-27T12:30:00Z",
+      finished_at: "2026-09-27T13:35:00Z",
+      progress: { stage: "evaluating", stations: [stations[0]] },
+    }),
+  ];
 }
 
 export function makeStubFlightDetail(options?: {
@@ -527,6 +571,7 @@ export function makeStubFlightDetail(options?: {
 }
 
 async function installDefaultApiStubs(page: Page) {
+  const activity = makeStubActivity();
   let settings = structuredClone(STUB_SETTINGS);
   let regStatus: "unverified" | "confirmed" = "unverified";
   const flightStore = new Map<string, ReturnType<typeof makeStubFlightDetail>>([
@@ -837,6 +882,9 @@ async function installDefaultApiStubs(page: Page) {
         ],
       },
     }),
+  );
+  await page.route("**/api/briefing-jobs**", (route) =>
+    route.fulfill({ json: { items: activity } }),
   );
   await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 204 }));
 }

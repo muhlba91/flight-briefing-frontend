@@ -32,9 +32,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
-import { forgetBriefingRun, receiveFlightList } from "@/lib/briefing-runs";
+import { forgetFlight, inSession, receiveFlightList, SessionEndedError } from "@/lib/briefing-runs";
 import {
-  clearFlightFailure,
   clearListFailure,
   isOfflineNetworkFailure,
   markListRetrying,
@@ -149,7 +148,7 @@ export function QuickCheckPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (flightId: string) => {
-      const result = await deleteFlight({ path: { id: flightId } });
+      const result = await inSession(deleteFlight({ path: { id: flightId } }));
       if (result.error !== undefined || !result.response?.ok) {
         unwrapApiResult(result);
       }
@@ -157,13 +156,14 @@ export function QuickCheckPage() {
     },
     onSuccess: (deletedId) => {
       setDeleteTarget(null);
-      clearFlightFailure(deletedId);
-      forgetBriefingRun(deletedId);
-      queryClient.removeQueries({ queryKey: flightDetailQueryKey(deletedId) });
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+      forgetFlight(deletedId, queryClient);
       void queryClient.invalidateQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });
     },
     onError: (error) => {
+      if (error instanceof SessionEndedError) {
+        setDeleteTarget(null);
+        return;
+      }
       console.error("Failed to delete flight:", error);
     },
   });
@@ -403,7 +403,9 @@ export function QuickCheckPage() {
         flightLabel={deleteTarget ? formatFlightTitle(deleteTarget) : ""}
         isPending={deleteMutation.isPending}
         errorMessage={
-          deleteMutation.isError ? "Could not delete the flight. Please try again." : null
+          deleteMutation.isError && !(deleteMutation.error instanceof SessionEndedError)
+            ? "Could not delete the flight. Please try again."
+            : null
         }
         onConfirm={() => {
           if (deleteTarget) {

@@ -748,6 +748,30 @@ export type BriefingStatus = {
     briefing_job: BriefingJob | null;
 };
 
+export type BriefingJobList = {
+    items: Array<BriefingJobListItem>;
+};
+
+export type BriefingJobListItem = {
+    flight: BriefingJobFlight;
+    job: BriefingJob;
+    /**
+     * number of the latest attempt, 0 before the first claim
+     */
+    attempt: number;
+    /**
+     * earliest time at which the cleanup deletes the ended run, null while it is queued or running; the last failed or expired run of a flight is kept beyond it until a later run ends with a result
+     */
+    retain_until: string | null;
+};
+
+export type BriefingJobFlight = {
+    id: string;
+    title: string | null;
+    target_aerodrome: string | null;
+    etd_utc: string;
+};
+
 export type BriefingRunAccepted = {
     flight: FlightDetail;
     /**
@@ -2244,6 +2268,44 @@ export type CancelBriefingJobResponses = {
 };
 
 export type CancelBriefingJobResponse = CancelBriefingJobResponses[keyof CancelBriefingJobResponses];
+
+export type ListBriefingJobsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Maximum number of runs to return (1 to 200, default 50)
+         */
+        limit?: number;
+    };
+    url: '/api/briefing-jobs';
+};
+
+export type ListBriefingJobsErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type ListBriefingJobsError = ListBriefingJobsErrors[keyof ListBriefingJobsErrors];
+
+export type ListBriefingJobsResponses = {
+    /**
+     * briefing runs
+     */
+    200: BriefingJobList;
+};
+
+export type ListBriefingJobsResponse = ListBriefingJobsResponses[keyof ListBriefingJobsResponses];
 
 export type UnmarkFlightBriefedData = {
     body?: never;

@@ -41,14 +41,6 @@ export interface OnlineFailureState {
   failedAtMs: number;
   retrying: boolean;
   source?: TrustFailureSource;
-  snapshotIdAtFailure?: string | null;
-  isTimeout?: boolean;
-}
-
-export interface RecordFailureOptions {
-  source?: TrustFailureSource;
-  snapshotIdAtFailure?: string | null;
-  failedAtMs?: number;
   isTimeout?: boolean;
 }
 
@@ -215,31 +207,16 @@ export function recordFlightOnlineFailure(
   flightId: string,
   kind: TrustFailureKind,
   message: string,
-  options?: RecordFailureOptions,
 ): void {
   if (!flightId) {
     return;
   }
-  const previous = flightFailures.get(flightId);
-  // only the app knows a failed refresh, so that a failed read or session must not replace it
-  const preserveRefreshSource = previous?.source === "refresh";
   flightFailures.set(flightId, {
     kind,
     message,
-    failedAtMs: options?.failedAtMs ?? Date.now(),
+    failedAtMs: Date.now(),
     retrying: false,
-    source: preserveRefreshSource ? "refresh" : (options?.source ?? previous?.source ?? "fetch"),
-    snapshotIdAtFailure: preserveRefreshSource
-      ? (previous.snapshotIdAtFailure ?? null)
-      : options?.snapshotIdAtFailure !== undefined
-        ? options.snapshotIdAtFailure
-        : (previous?.snapshotIdAtFailure ?? null),
-    isTimeout:
-      options?.isTimeout !== undefined
-        ? options.isTimeout
-        : preserveRefreshSource
-          ? Boolean(previous.isTimeout)
-          : false,
+    source: "fetch",
   });
   notifyListeners();
 }
@@ -276,28 +253,6 @@ export function stopFlightRetrying(flightId: string): void {
 
 export function clearFlightFailure(flightId: string): void {
   if (!flightId || !flightFailures.has(flightId)) {
-    return;
-  }
-  flightFailures.delete(flightId);
-  notifyListeners();
-}
-
-export function handleFlightFetchSuccess(flightId: string, snapshotId: string | null): void {
-  if (!flightId) {
-    return;
-  }
-  const existing = flightFailures.get(flightId);
-  if (!existing) {
-    return;
-  }
-  // a GET returning the exact same snapshot does not resolve a failed manual weather Refresh
-  if (existing.source === "refresh" && snapshotId === (existing.snapshotIdAtFailure ?? null)) {
-    // the read succeeded, which ends a session or read failure on top of the failed refresh
-    if (existing.retrying || existing.kind !== "error") {
-      const message = existing.kind === "error" ? existing.message : RUN_FAILED_MESSAGE;
-      flightFailures.set(flightId, { ...existing, kind: "error", message, retrying: false });
-      notifyListeners();
-    }
     return;
   }
   flightFailures.delete(flightId);
@@ -430,11 +385,7 @@ export function resolveFlightTrust({
     shownId && report ? resolveServerFailure(report, nowMs, isRunOverdue) : null;
   // a failed read does not hide the failed refresh which the server reports
   const effectiveFailure =
-    failureState?.source === "fetch" &&
-    failureState.kind === "error" &&
-    serverFailure &&
-    report &&
-    isReportedFailure(report)
+    failureState?.kind === "error" && serverFailure && report && isReportedFailure(report)
       ? { ...serverFailure, retrying: failureState.retrying }
       : (failureState ?? serverFailure ?? listFailureState ?? null);
 

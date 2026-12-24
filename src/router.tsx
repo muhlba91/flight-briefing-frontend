@@ -10,7 +10,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { AlertCircle, ExternalLink, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect } from "react";
 
 import { type MeResponse, type NotCheckedItem, patchSettings } from "@/api";
 import { OFFICIAL_BRIEFING_URL } from "@/components/aviation/before-you-go-card";
@@ -19,7 +19,7 @@ import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { QuickCheckSubmitBanner } from "@/components/quick-check/quick-check-submit-banner";
 import { Button } from "@/components/ui/button";
 import { unwrapApiResult } from "@/lib/api-client";
-import { resetSessionStores, SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
+import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
 import { useIsOffline } from "@/lib/online";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
 import type { ThemePreference } from "@/lib/theme";
@@ -57,20 +57,6 @@ function AuthenticatedLayout() {
   const hash = useRouterState({ select: (state) => state.location.hash });
   const safeNext = sanitizeNextPath(`${pathname}${searchStr}${hash}`);
   const isOffline = useIsOffline();
-  const previousUserIdRef = useRef<string | null>(auth.user?.id ?? null);
-
-  useEffect(() => {
-    const currentUserId = auth.user?.id ?? null;
-    if (
-      auth.status === "unauthenticated" ||
-      (previousUserIdRef.current !== null && previousUserIdRef.current !== currentUserId)
-    ) {
-      resetSessionStores();
-    }
-    if (currentUserId !== null || auth.status === "unauthenticated") {
-      previousUserIdRef.current = currentUserId;
-    }
-  }, [auth.status, auth.user?.id]);
 
   useEffect(() => {
     if (auth.status === "unauthenticated" && pathname !== "/login") {
@@ -194,10 +180,7 @@ function AuthenticatedLayout() {
     <AppShell
       activePath={pathname}
       user={auth.user}
-      onLogout={() => {
-        resetSessionStores();
-        void auth.logout();
-      }}
+      onLogout={() => void auth.logout()}
       onThemeChange={handleThemeChange}
       sessionExpiredBanner={
         auth.status === "session-expired" ? (
@@ -265,6 +248,11 @@ const routeTree = rootRoute.addChildren([
       getParentRoute: () => authenticatedRoute,
       path: "/quick-check",
       component: lazyRouteComponent(() => import("@/routes/quick-check"), "QuickCheckPage"),
+    }),
+    createRoute({
+      getParentRoute: () => authenticatedRoute,
+      path: "/activity",
+      component: lazyRouteComponent(() => import("@/routes/activity"), "ActivityPage"),
     }),
     createRoute({
       getParentRoute: () => authenticatedRoute,

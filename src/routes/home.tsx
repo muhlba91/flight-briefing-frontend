@@ -25,7 +25,7 @@ import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation
 import { useDeviceClock } from "@/components/aviation/staleness";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
-import { getApiErrorStatus, isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
+import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import { receiveFlightList } from "@/lib/briefing-runs";
 import {
@@ -40,33 +40,13 @@ import {
 import { groupFlightsByDate } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
+import { LIST_RETRY_DELAY_MS, shouldRetryListQuery } from "@/lib/query";
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { formatSeedDate, resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import { formatDataAge, type TimeDisplay } from "@/lib/time";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 
 const HOME_SLOW_LOADING_MS = 5_000;
-const HOME_TRANSIENT_RETRY_DELAY_MS = 500;
-
-function shouldRetryHomeFlights(failureCount: number, error: unknown): boolean {
-  if (failureCount >= 1) {
-    return false;
-  }
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
-    return false;
-  }
-  if (isOfflineNetworkFailure(error)) {
-    return false;
-  }
-  if (error instanceof Error && error.name === "AbortError") {
-    return false;
-  }
-  const status = getApiErrorStatus(error);
-  if (status !== null && status >= 400 && status < 500) {
-    return false;
-  }
-  return true;
-}
 
 interface FlightGroupSectionProps {
   label: string;
@@ -142,8 +122,8 @@ export function HomePage() {
   const flightsQuery = useQuery<FlightList>({
     queryKey: FLIGHTS_QUERY_KEY,
     networkMode: "always",
-    retry: shouldRetryHomeFlights,
-    retryDelay: HOME_TRANSIENT_RETRY_DELAY_MS,
+    retry: shouldRetryListQuery,
+    retryDelay: LIST_RETRY_DELAY_MS,
     queryFn: async ({ signal }) => {
       try {
         const data = unwrapApiResult(await listFlights({ signal }));
@@ -153,15 +133,12 @@ export function HomePage() {
         if (!signal.aborted) {
           console.error("Failed to load flights:", error);
         }
-        const failureCount = queryClient.getQueryState(FLIGHTS_QUERY_KEY)?.fetchFailureCount ?? 0;
-        const willRetry = !signal.aborted && shouldRetryHomeFlights(failureCount, error);
         if (!signal.aborted && !isOfflineNetworkFailure(error)) {
-          if (!willRetry) {
-            recordListOnlineFailure(
-              "Could not load your flights.",
-              isApiErrorStatus(error, 401) ? "unauthorized" : "error",
-            );
-          }
+          // at once, so that a retry which goes offline leaves the failure
+          recordListOnlineFailure(
+            "Could not load your flights.",
+            isApiErrorStatus(error, 401) ? "unauthorized" : "error",
+          );
         } else {
           stopListRetrying();
         }

@@ -10,7 +10,6 @@ import {
   getFlight,
   markFlightBriefed,
   type NotCheckedItem,
-  refreshFlight,
   type SnapshotChangeItem,
   unmarkFlightBriefed,
 } from "@/api";
@@ -40,23 +39,23 @@ import {
   getApiErrorStatus,
   isApiErrorStatus,
   isTimeoutError,
-  unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import {
   cancelBriefingRun,
-  forgetBriefingRun,
+  forgetFlight,
+  inSession,
   isResultUnknown,
   receiveFlight,
-  reloadFlight,
+  refreshFailureMessage,
+  requestRefresh,
   resumeBriefingRun,
+  SessionEndedError,
   useBriefingRun,
 } from "@/lib/briefing-runs";
 import {
   clearFlightFailure,
-  getFlightFailureState,
-  handleFlightFetchSuccess,
   isActiveRun,
   isFailedRun,
   isOfflineNetworkFailure,
@@ -82,6 +81,7 @@ import {
   formatDataAge,
   type TimeDisplay,
 } from "@/lib/time";
+import { useCooldown } from "@/lib/use-cooldown";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 
 export interface FlightBriefingPageProps {
@@ -90,13 +90,6 @@ export interface FlightBriefingPageProps {
 
 const DEFAULT_BEFORE_MIN = 15;
 const DEFAULT_AFTER_MIN = 60;
-// the backend's cooldown, used when the answer carries no Retry-After
-const DEFAULT_COOLDOWN_SECONDS = 15;
-
-// counted on a clock which does not jump with the device clock
-function startCooldown(seconds: number) {
-  return { endsAtMs: performance.now() + seconds * 1_000, secondsLeft: seconds };
-}
 
 function tryFormatAviationTime(iso: string, timeDisplay: TimeDisplay): string {
   try {
@@ -365,7 +358,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const deviceNow = useDeviceClock(30_000);
   const flightFailure = useFlightFailureState(flightId);
 
-  const [cooldown, setCooldown] = useState<{ endsAtMs: number; secondsLeft: number } | null>(null);
+  const { cooldown, startCooldown, clearCooldown } = useCooldown();
+  // why the last refresh request did not get through, and what was known then
+  const [failedRequest, setFailedRequest] = useState<{ message: string; known: string } | null>(
+    null,
+  );
   const [followedJobId, setFollowedJobId] = useState<string | null>(null);
   const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
@@ -384,6 +381,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const offlineBannerRef = useRef<HTMLDivElement | null>(null);
   const userActionRef = useRef<"refresh" | "retry" | "cancel" | null>(null);
   const runNoticeRef = useRef<HTMLDivElement | null>(null);
+  const requestNoticeRef = useRef<HTMLDivElement | null>(null);
   const cooldownNoticeRef = useRef<HTMLDivElement | null>(null);
   const followedRunRef = useRef<string | null>(null);
   const markToastIdRef = useRef<string | null>(null);
@@ -415,7 +413,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         const { flight, isCurrent } = receiveFlight(queryClient, data);
         // an outdated answer must not end a failure
         if (isCurrent) {
-          handleFlightFetchSuccess(flightId, flight.latest_snapshot?.id ?? null);
+          clearFlightFailure(flightId);
         }
         return flight;
       } catch (error) {
@@ -428,14 +426,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             : isApiErrorStatus(error, 401)
               ? "unauthorized"
               : "error";
-          recordFlightOnlineFailure(
-            flightId,
-            kind,
-            "Could not load the briefing from the server.",
-            {
-              source: "fetch",
-            },
-          );
+          recordFlightOnlineFailure(flightId, kind, "Could not load the briefing from the server.");
         } else {
           stopFlightRetrying(flightId);
         }
@@ -455,61 +446,24 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   });
 
   const refreshMutation = useMutation({
-    mutationFn: async () => {
-      if (getFlightFailureState(flightId) !== null) {
-        markFlightRetrying(flightId);
-      }
-      return unwrapAccepted(await refreshFlight({ path: { id: flightId } }));
-    },
+    mutationFn: async () => requestRefresh(flightId, queryClient),
     onMutate: () => {
-      setCooldown(null);
+      clearCooldown();
       setFollowedJobId(null);
+      setFailedRequest(null);
+      // a run which appears while the request is pending ends its notice too
+      return { known: knownState };
     },
     onSuccess: ({ flight: accepted, already_running: alreadyRunning }) => {
-      // an accepted run confirms nothing: a degradation stays until a newer snapshot
-      stopFlightRetrying(flightId);
-      // without a snapshot there is no rating that a failure would have to degrade
-      const { flight, isCurrent } = storeFlight(accepted);
-      if (isCurrent && !flight.latest_snapshot) {
-        clearFlightFailure(flightId);
-      }
       setFollowedJobId(alreadyRunning ? (accepted.briefing_job?.id ?? null) : null);
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
-    onError: (error) => {
-      console.error("Failed to refresh flight briefing:", error);
-      if (isOfflineNetworkFailure(error)) {
-        stopFlightRetrying(flightId);
-        return;
-      }
-      // these answers queue no run; any other error may leave one, and a 429 follows a successful one
-      if (![401, 404, 503].some((status) => isApiErrorStatus(error, status))) {
-        reloadFlight(flightId, queryClient);
-      }
-      // a cooldown follows a successful run, so it never degrades the briefing
+    onError: (error, _variables, context) => {
       if (error instanceof ApiRequestError && error.status === 429) {
-        stopFlightRetrying(flightId);
-        setCooldown(startCooldown(error.retryAfterSeconds ?? DEFAULT_COOLDOWN_SECONDS));
-        return;
-      }
-      const timedOut = isTimeoutError(error);
-      const busy = error instanceof ApiRequestError && error.status === 503 ? error : null;
-      const message = busy
-        ? `The briefing server is busy. Try again ${busy.retryAfterSeconds ? `in ${busy.retryAfterSeconds} s` : "later"}.`
-        : RUN_FAILED_MESSAGE;
-      const kind = isApiErrorStatus(error, 404)
-        ? "not_found"
-        : isApiErrorStatus(error, 401)
-          ? "unauthorized"
-          : "error";
-      recordFlightOnlineFailure(flightId, kind, message, {
-        source: "refresh",
-        // the latest reported one, which may be newer than the one shown
-        snapshotIdAtFailure: run.report?.snapshotId ?? null,
-        isTimeout: timedOut,
-      });
-      if (kind === "not_found") {
-        void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+        startCooldown(error.retryAfterSeconds);
+      } else if (!isOfflineNetworkFailure(error) && !isApiErrorStatus(error, 401)) {
+        // offline and signed out have their own banners
+        const known = context?.known ?? knownState;
+        setFailedRequest({ message: refreshFailureMessage(error), known });
       }
     },
   });
@@ -518,7 +472,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     mutationFn: async (jobId: string) => cancelBriefingRun(flightId, jobId, queryClient),
     onError: (error) => {
       console.error("failed to cancel the weather check:", error);
-      toast.add({ title: "Could not cancel the check.", type: "error" });
+      // a 401 is said by the session banner
+      if (!isApiErrorStatus(error, 401)) {
+        toast.add({ title: "Could not cancel the check.", type: "error" });
+      }
       // nothing is pending anymore which could move the focus later
       userActionRef.current = null;
       if (!isApiErrorStatus(error, 401) && !isOfflineNetworkFailure(error)) {
@@ -530,7 +487,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const markMutation = useMutation({
     mutationFn: async (snapshotId: string) =>
       unwrapApiResult(
-        await markFlightBriefed({ path: { id: flightId }, body: { snapshot_id: snapshotId } }),
+        await inSession(
+          markFlightBriefed({ path: { id: flightId }, body: { snapshot_id: snapshotId } }),
+        ),
       ),
     onMutate: () => {
       dismissMarkToast();
@@ -543,6 +502,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
     onError: (error) => {
+      if (error instanceof SessionEndedError) {
+        return;
+      }
       console.error("Failed to save briefing mark:", error);
       const timedOut = isTimeoutError(error);
       const offlineAborted = isOfflineNetworkFailure(error);
@@ -578,7 +540,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   });
 
   const unmarkMutation = useMutation({
-    mutationFn: async () => unwrapApiResult(await unmarkFlightBriefed({ path: { id: flightId } })),
+    mutationFn: async () =>
+      unwrapApiResult(await inSession(unmarkFlightBriefed({ path: { id: flightId } }))),
     onMutate: () => {
       dismissMarkToast();
       setMarkError(null);
@@ -590,6 +553,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
     onError: (error) => {
+      if (error instanceof SessionEndedError) {
+        return;
+      }
       console.error("Failed to clear briefing mark:", error);
       const timedOut = isTimeoutError(error);
       const offlineAborted = isOfflineNetworkFailure(error);
@@ -623,26 +589,30 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
-      const result = await deleteFlight({ path: { id: flightId } });
+      const result = await inSession(deleteFlight({ path: { id: flightId } }));
       if (result.error !== undefined || !result.response?.ok) {
         unwrapApiResult(result);
       }
     },
     onSuccess: () => {
       setDeleteDialogOpen(false);
-      clearFlightFailure(flightId);
-      forgetBriefingRun(flightId);
-      queryClient.removeQueries({ queryKey: flightDetailQueryKey(flightId) });
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+      forgetFlight(flightId, queryClient);
       void navigate({ to: "/quick-check" });
     },
     onError: (error) => {
+      if (error instanceof SessionEndedError) {
+        setDeleteDialogOpen(false);
+        return;
+      }
       console.error("Failed to delete flight:", error);
     },
   });
 
   const run = useBriefingRun(flightId, flightQuery.data);
   const job = run.job;
+  // a new run or another briefing ends the notice of a failed request
+  const knownState = `${job?.id}/${run.report?.snapshotId}`;
+  const requestFailure = failedRequest?.known === knownState ? failedRequest.message : null;
   const isRunActive = isActiveRun(job);
 
   const baseTrust = resolveFlightTrust({
@@ -715,10 +685,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
   const handleRetryRefresh = () => {
     userActionRef.current = "retry";
-    markFlightRetrying(flightId);
     if (baseTrust.failureSource === "refresh") {
       refreshMutation.mutate();
     } else {
+      markFlightRetrying(flightId);
       void flightQuery.refetch({ cancelRefetch: true });
     }
   };
@@ -763,8 +733,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       return;
     }
 
-    if (baseTrust.bannerMode === "refresh_failed") {
-      focusAlertIfSafe(errorBannerRef.current ?? runNoticeRef.current);
+    if (baseTrust.bannerMode === "refresh_failed" || requestFailure) {
+      focusAlertIfSafe(requestNoticeRef.current ?? errorBannerRef.current ?? runNoticeRef.current);
       return;
     }
 
@@ -783,7 +753,14 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     } else {
       focusAlertIfSafe(headingRef.current);
     }
-  }, [isRunPending, flightQuery.isRefetching, baseTrust.bannerMode, job?.state, isCoolingDown]);
+  }, [
+    isRunPending,
+    flightQuery.isRefetching,
+    baseTrust.bannerMode,
+    requestFailure,
+    job?.state,
+    isCoolingDown,
+  ]);
 
   // announces the end of a run which this page saw running, once its briefing is shown
   const isNewBriefingShown = currentSnapshotId !== null && !baseTrust.isOutdated;
@@ -799,25 +776,6 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       toast.add({ title: "Weather check finished", type: "success" });
     }
   }, [job, isNewBriefingShown]);
-
-  useEffect(() => {
-    if (!cooldown) {
-      return;
-    }
-    // timed by the number shown, because a timer can fire just before its full second
-    const next = cooldown.secondsLeft - 1;
-    const timer = setTimeout(
-      () => {
-        const secondsLeft = Math.min(
-          next,
-          Math.ceil((cooldown.endsAtMs - performance.now()) / 1_000),
-        );
-        setCooldown(secondsLeft > 0 ? { ...cooldown, secondsLeft } : null);
-      },
-      cooldown.endsAtMs - next * 1_000 - performance.now(),
-    );
-    return () => clearTimeout(timer);
-  }, [cooldown]);
 
   if (queryErrorIs404 || baseTrust.bannerMode === "not_found") {
     return (
@@ -969,10 +927,14 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   );
   const followingNotice =
     isRunActive && job && followedJobId === job.id ? "A check is already running." : null;
-  const refusal =
-    baseTrust.failureSource === "refresh" && baseTrust.errorMessage !== RUN_FAILED_MESSAGE
-      ? baseTrust.errorMessage
-      : null;
+  // a failed read and a refused refresh are two causes, each with its own notice
+  const isReadFailed =
+    baseTrust.bannerMode === "refresh_failed" && baseTrust.failureSource === "fetch";
+  // otherwise a banner which says more takes the place of the request's own notice
+  const isRequestNoticeShown =
+    requestFailure !== null && (baseTrust.bannerMode === "none" || isReadFailed);
+  const refusal = requestFailure !== RUN_FAILED_MESSAGE ? requestFailure : null;
+  const bannerRefusal = isReadFailed ? null : refusal;
   // the seconds stay outside the live region, so that they are not read out one by one
   const cooldownNotice = cooldown ? (
     <RunNotice
@@ -1062,14 +1024,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             ref={errorBannerRef}
             role="alert"
             tone="error"
-            title={
-              baseTrust.failureSource === "refresh"
-                ? "Could not start the check."
-                : "Could not load the flight."
-            }
-            detail={refusal ?? "Try again in a moment."}
+            title={isReadFailed ? "Could not load the flight." : "Could not start the check."}
+            detail={bannerRefusal ?? "Try again in a moment."}
             actions={
-              baseTrust.failureSource === "refresh" ? null : (
+              baseTrust.failureSource !== "fetch" ? null : (
                 <Button
                   type="button"
                   variant="outline"
@@ -1081,6 +1039,16 @@ function FlightBriefing({ flightId }: { flightId: string }) {
                 </Button>
               )
             }
+          />
+        ) : null}
+
+        {isRequestNoticeShown && !isRunActive && !isStarting ? (
+          <RunNotice
+            ref={requestNoticeRef}
+            role="alert"
+            tone="error"
+            title="Could not start the check."
+            detail={refusal ?? "Try again in a moment."}
           />
         ) : null}
 
@@ -1301,8 +1269,32 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           isBlocked={
             baseTrust.failureSource === "refresh" && (isCoolingDown || baseTrust.isOutdated)
           }
-          refusal={refusal}
+          refusal={bannerRefusal}
           onRetry={handleRetryRefresh}
+        />
+      ) : null}
+
+      {isRequestNoticeShown && !isRunPending ? (
+        <RunNotice
+          ref={requestNoticeRef}
+          role="alert"
+          tone="error"
+          title={RUN_FAILED_MESSAGE}
+          detail={refusal}
+          actions={
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isRefreshBlocked}
+              onClick={() => {
+                userActionRef.current = "retry";
+                refreshMutation.mutate();
+              }}
+              className="min-h-11 bg-background px-4 font-semibold text-foreground"
+            >
+              Retry
+            </Button>
+          }
         />
       ) : null}
 
@@ -1325,7 +1317,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               variant="outline"
               onClick={() => {
                 setDismissedJobId(job.id);
-                focusAlertIfSafe(headingRef.current);
+                // the button has the focus and is about to go
+                headingRef.current?.focus();
               }}
               className="min-h-11 bg-background px-4 font-semibold text-foreground"
             >

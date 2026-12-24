@@ -6,7 +6,6 @@ import {
   clearListFailure,
   getFlightFailureState,
   getListFailureState,
-  handleFlightFetchSuccess,
   isOfflineNetworkFailure,
   markFlightRetrying,
   markListRetrying,
@@ -146,10 +145,7 @@ describe("briefing-trust store and resolver", () => {
 
   test("online failure degrades GREEN and stays active while retrying until fetch succeeds", () => {
     const snapshot = makeSnapshot();
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "upstream weather 500", {
-      source: "refresh",
-      snapshotIdAtFailure: snapshot.id,
-    });
+    recordFlightOnlineFailure(FLIGHT_ID, "error", "upstream weather 500");
 
     const failedState = getFlightFailureState(FLIGHT_ID);
     expect(failedState).toMatchObject({
@@ -191,11 +187,7 @@ describe("briefing-trust store and resolver", () => {
     expect(retryingTrust.bannerMode).toBe("refresh_failed");
     expect(retryingTrust.isRetrying).toBe(true);
 
-    // a GET returning the same old snapshot does not clear a manual Refresh failure
-    handleFlightFetchSuccess(FLIGHT_ID, snapshot.id);
-    expect(getFlightFailureState(FLIGHT_ID)).not.toBeNull();
-
-    // explicit clear (after Refresh succeeds) clears failure and restores GREEN
+    // explicit clear (after a read succeeds) clears failure and restores GREEN
     clearFlightFailure(FLIGHT_ID);
     expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
 
@@ -295,44 +287,8 @@ describe("briefing-trust store and resolver", () => {
     expect(isOfflineNetworkFailure({ status: 500 }, true)).toBe(false);
   });
 
-  test("preserves refresh source and snapshotIdAtFailure across an intervening online GET failure", () => {
-    const snapshot = makeSnapshot({ id: "snap-1" });
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "refresh 500", {
-      source: "refresh",
-      snapshotIdAtFailure: "snap-1",
-    });
-
-    // intervening GET failure must not downgrade source from refresh to fetch
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "get 500", {
-      source: "fetch",
-    });
-
-    expect(getFlightFailureState(FLIGHT_ID)).toMatchObject({
-      kind: "error",
-      source: "refresh",
-      snapshotIdAtFailure: "snap-1",
-    });
-
-    // subsequent GET returning the same old snapshot still cannot clear the failed Refresh
-    handleFlightFetchSuccess(FLIGHT_ID, "snap-1");
-    const stillFailed = getFlightFailureState(FLIGHT_ID);
-    expect(stillFailed).not.toBeNull();
-    expect(stillFailed?.source).toBe("refresh");
-
-    const trust = resolveFlightTrust({
-      flightId: FLIGHT_ID,
-      snapshot,
-      nowMs: Date.parse("2026-12-26T09:15:00Z"),
-      isOffline: false,
-      failureState: stillFailed,
-    });
-    expect(trust.canShowGreen).toBe(false);
-    expect(trust.forceStale).toBe(true);
-    expect(trust.bannerMode).toBe("refresh_failed");
-  });
-
   test("stopFlightRetrying and stopListRetrying clear retrying without clearing the active failure", () => {
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "refresh 500", { source: "refresh" });
+    recordFlightOnlineFailure(FLIGHT_ID, "error", "refresh 500");
     markFlightRetrying(FLIGHT_ID);
     expect(getFlightFailureState(FLIGHT_ID)?.retrying).toBe(true);
 
@@ -357,10 +313,7 @@ describe("briefing-trust store and resolver", () => {
 
   test("resolves a single offline banner while preserving degraded staleness when offline after an online failure", () => {
     const snapshot = makeSnapshot();
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "Could not refresh the briefing.", {
-      source: "refresh",
-      snapshotIdAtFailure: snapshot.id,
-    });
+    recordFlightOnlineFailure(FLIGHT_ID, "error", "Could not refresh the briefing.");
     markFlightRetrying(FLIGHT_ID);
 
     const offlineFlightTrust = resolveFlightTrust({
@@ -390,30 +343,6 @@ describe("briefing-trust store and resolver", () => {
     expect(offlineListTrust.hasPriorOnlineFailure).toBe(true);
     expect(offlineListTrust.forceStale).toBe(true);
     expect(offlineListTrust.isRetrying).toBe(false);
-  });
-
-  test("handleFlightFetchSuccess clears failed manual refresh only when snapshot ID advances", () => {
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "refresh failed", {
-      source: "refresh",
-      snapshotIdAtFailure: "snap-1",
-    });
-
-    handleFlightFetchSuccess(FLIGHT_ID, "snap-1");
-    expect(getFlightFailureState(FLIGHT_ID)).not.toBeNull();
-
-    handleFlightFetchSuccess(FLIGHT_ID, "snap-2");
-    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
-
-    // null -> null also stays failed until a real snapshot exists
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "refresh failed", {
-      source: "refresh",
-      snapshotIdAtFailure: null,
-    });
-    handleFlightFetchSuccess(FLIGHT_ID, null);
-    expect(getFlightFailureState(FLIGHT_ID)).not.toBeNull();
-
-    handleFlightFetchSuccess(FLIGHT_ID, "snap-1");
-    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
   });
 });
 
@@ -450,21 +379,4 @@ describe("degradation derived from what the server reports", () => {
   test.each(["succeeded", "canceled"] as const)("keeps GREEN for a %s run", (state) => {
     expect(resolve(state, RESULT_UNKNOWN_AFTER_MS)).toBe("green");
   });
-});
-
-describe("a refresh failure which only the app knows", () => {
-  test.each(["unauthorized", "not_found", "error"] as const)(
-    "outlasts a %s read and the good read which follows",
-    (kind) => {
-      recordFlightOnlineFailure("flight", "error", "refused", {
-        source: "refresh",
-        snapshotIdAtFailure: "v1",
-      });
-      recordFlightOnlineFailure("flight", kind, "no read", { source: "fetch" });
-
-      handleFlightFetchSuccess("flight", "v1");
-
-      expect(getFlightFailureState("flight")).toMatchObject({ kind: "error", source: "refresh" });
-    },
-  );
 });

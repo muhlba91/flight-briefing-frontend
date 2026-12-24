@@ -116,6 +116,20 @@ test("quick check and briefing view stay within the policy", async ({ page, find
   expect(findings).toEqual(clean);
 });
 
+test("the activity view stays within the policy", async ({ page, findings }) => {
+  await page.goto("/activity");
+  await page
+    .getByRole("button", { name: /stations finished/ })
+    .first()
+    .click();
+  await expect(page.getByRole("list", { name: "Weather stations" })).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).first().click();
+  await expect(page.getByRole("dialog", { name: "Check the weather again?" })).toBeVisible();
+  await close(page);
+
+  expect(findings).toEqual(clean);
+});
+
 test("mobile briefing drawer stays within the policy", async ({ page, findings }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/flights/${STUB_FLIGHT_ID}`);

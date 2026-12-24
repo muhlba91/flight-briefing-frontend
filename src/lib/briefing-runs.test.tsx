@@ -8,14 +8,21 @@ import { client } from "@/api/client.gen";
 import { subscribeUnauthorized } from "@/lib/api-client";
 import {
   cancelBriefingRun,
+  forgetFlight,
   pauseSignedOutRuns,
   receiveFlight,
+  requestRefresh,
+  resetBriefingRuns,
   resumeBriefingRun,
   resumeSignedOutRuns,
   useBriefingRun,
 } from "@/lib/briefing-runs";
-import { getFlightFailureState, recordFlightOnlineFailure } from "@/lib/briefing-trust";
-import { flightDetailQueryKey } from "@/lib/query-keys";
+import {
+  getFlightFailureState,
+  getListFailureState,
+  recordFlightOnlineFailure,
+} from "@/lib/briefing-trust";
+import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
@@ -166,7 +173,7 @@ describe("briefing run polling", () => {
   });
 
   test("keeps a session failure when the 2 min limit passes", async () => {
-    recordFlightOnlineFailure(FLIGHT_ID, "unauthorized", "signed out", { source: "fetch" });
+    recordFlightOnlineFailure(FLIGHT_ID, "unauthorized", "signed out");
     follow(makeRun("running"));
 
     await advance(120_000);
@@ -419,19 +426,6 @@ describe("briefing run polling", () => {
     expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
   });
 
-  test("keeps a degradation until a newer snapshot confirms the briefing", async () => {
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "failed", {
-      source: "refresh",
-      snapshotIdAtFailure: SNAPSHOT_ID,
-    });
-
-    take(makeRun("succeeded"), SNAPSHOT_ID);
-    expect(getFlightFailureState(FLIGHT_ID)).not.toBeNull();
-
-    take(makeRun("succeeded"), "00000000-0000-4000-8000-000000000802", 2);
-    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
-  });
-
   test("keeps the passed limit over another answer about the run, but not for a new run", async () => {
     const job = makeRun("running");
     const hook = follow(job);
@@ -539,10 +533,7 @@ describe("the limit of a run", () => {
   });
 
   test("leaves an earlier failure as it is, also when the run is canceled", async () => {
-    recordFlightOnlineFailure(FLIGHT_ID, "error", "busy", {
-      source: "refresh",
-      snapshotIdAtFailure: SNAPSHOT_ID,
-    });
+    recordFlightOnlineFailure(FLIGHT_ID, "error", "busy");
     const failure = getFlightFailureState(FLIGHT_ID);
     await passLimit();
 
@@ -687,5 +678,188 @@ describe("a run after a 401", () => {
 
     expect(hook.result.current).toMatchObject({ unknown: true, signedOut: true });
     expect(asked).toBe(polls);
+  });
+});
+
+describe("a deleted flight", () => {
+  test("leaves neither its cached detail nor its failure", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(flightDetailQueryKey(FLIGHT_ID), answer(makeRun("succeeded")));
+    recordFlightOnlineFailure(FLIGHT_ID, "error", "failed");
+
+    forgetFlight(FLIGHT_ID, queryClient);
+
+    expect(queryClient.getQueryData(flightDetailQueryKey(FLIGHT_ID))).toBeUndefined();
+    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
+  });
+});
+
+describe("a session which ends while a request is pending", () => {
+  // every request waits for the test, and the flight is cached as the user left it
+  function hold() {
+    const answers: ((response: Response) => void)[] = [];
+    const paths: string[] = [];
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input as Request;
+        paths.push(new URL(request.url, window.location.origin).pathname);
+        return new Promise<Response>((resolve) => {
+          answers.push(resolve);
+        });
+      }),
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const reply = async (response: Response) => {
+      await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0));
+      answers.shift()?.(response);
+    };
+    return { queryClient, paths, reply };
+  }
+
+  // the end of a session clears the cache and the stores
+  function endSession(queryClient: QueryClient) {
+    resetBriefingRuns();
+    queryClient.clear();
+  }
+
+  const shownRun = () =>
+    renderHook(() => useBriefingRun(FLIGHT_ID, null), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+      ),
+    }).result.current.report;
+
+  test.each([
+    ["a refresh", () => jsonResponse({ flight: answer(makeRun("queued")) }, 202)],
+    ["a refresh which fails", () => jsonResponse({ message: "boom" }, 500)],
+  ])("drops the answer of %s", async (_name, response) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { queryClient, paths, reply } = hold();
+    const request = requestRefresh(FLIGHT_ID, queryClient);
+
+    endSession(queryClient);
+    await reply(response());
+
+    await expect(request).rejects.toMatchObject({ status: 401 });
+    expect(queryClient.getQueryCache().getAll()).toEqual([]);
+    expect(shownRun()).toBeNull();
+    expect(paths).toHaveLength(1);
+  });
+
+  test("drops the answer of a cancel", async () => {
+    const { queryClient, paths, reply } = hold();
+    const request = cancelBriefingRun(FLIGHT_ID, makeRun("running").id, queryClient);
+
+    endSession(queryClient);
+    await reply(statusResponse(makeRun("canceled"), SNAPSHOT_ID));
+
+    await expect(request).rejects.toMatchObject({ status: 401 });
+    expect(shownRun()).toBeNull();
+    expect(paths).toHaveLength(1);
+  });
+
+  test("records nothing for a read which ends after it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { queryClient, reply } = hold();
+    const queryKey = flightDetailQueryKey(FLIGHT_ID);
+    let fail: (() => void) | undefined;
+    let isHeld = false;
+    const queryFn = () =>
+      isHeld
+        ? new Promise<FlightDetail>((_resolve, reject) => {
+            fail = () => reject(new Error("gone"));
+          })
+        : answer(makeRun("succeeded"));
+    await queryClient.prefetchQuery({ queryKey, queryFn });
+    isHeld = true;
+    const request = requestRefresh(FLIGHT_ID, queryClient);
+    await reply(jsonResponse({ message: "boom" }, 500));
+    await expect(request).rejects.toThrow();
+    await vi.waitFor(() => expect(fail).toBeDefined());
+
+    resetBriefingRuns();
+    fail?.();
+    await vi.waitFor(() => expect(queryClient.getQueryState(queryKey)?.status).toBe("error"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
+    expect(getListFailureState()).toBeNull();
+  });
+});
+
+describe("the read after a failed refresh", () => {
+  test("is not reported as failed while the flight is being read again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({ message: "boom" }, 500)),
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryKey = flightDetailQueryKey(FLIGHT_ID);
+    const pending = () => new Promise<never>(() => {});
+    let reads = 0;
+    const queryFn = () => {
+      reads += 1;
+      return reads < 3 ? answer(makeRun("succeeded")) : pending();
+    };
+    let endList: (() => void) | undefined;
+    let listReads = 0;
+    const listFn = () => {
+      listReads += 1;
+      return listReads === 1
+        ? { items: [] }
+        : new Promise<{ items: never[] }>((resolve) => {
+            endList = () => resolve({ items: [] });
+          });
+    };
+    await queryClient.prefetchQuery({ queryKey, queryFn });
+    await queryClient.prefetchQuery({ queryKey: FLIGHTS_QUERY_KEY, queryFn: listFn });
+    await expect(requestRefresh(FLIGHT_ID, queryClient)).rejects.toThrow();
+    // the flight has been read; the list is still on its way
+    await vi.waitFor(() => expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false));
+    expect(reads).toBe(2);
+
+    void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "all" });
+    await vi.waitFor(() => expect(reads).toBe(3));
+    endList?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
+    await queryClient.cancelQueries();
+  });
+});
+
+describe("a session which changes while a flight is shown", () => {
+  test("polls the new run and lets its limit pass", async () => {
+    vi.useFakeTimers();
+    let polls = 0;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => {
+        polls += 1;
+        return new Response(null, { status: 304 });
+      }),
+    });
+    const queryClient = new QueryClient();
+    const first = answer(makeRun("running"));
+    const hook = renderHook(({ shown }) => useBriefingRun(FLIGHT_ID, shown), {
+      initialProps: { shown: first },
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+    const next = answer(makeRun("running", { id: "00000000-0000-4000-8000-000000000a09" }));
+
+    act(() => {
+      resetBriefingRuns();
+      hook.rerender({ shown: next });
+    });
+    await advance(1_000);
+    expect(polls).toBe(1);
+    await advance(120_000);
+
+    expect(hook.result.current.unknown).toBe(true);
+    vi.useRealTimers();
   });
 });
