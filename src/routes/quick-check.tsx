@@ -23,6 +23,7 @@ import {
 import {
   DeleteFlightDialog,
   deleteFailureMessage,
+  lateDeleteFailureMessage,
 } from "@/components/aviation/delete-flight-dialog";
 import { useDeviceClock } from "@/components/aviation/staleness";
 import {
@@ -33,12 +34,13 @@ import { RecentQuickChecks } from "@/components/quick-check/recent-quick-checks"
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
+import { isApiErrorStatus, isUnanswered, unwrapApiResult } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import {
   forgetFlight,
   inSession,
   nextReadNumber,
+  readFlightLists,
   receiveFlightList,
   SessionEndedError,
 } from "@/lib/briefing-runs";
@@ -62,6 +64,7 @@ import {
 } from "@/lib/query-keys";
 import { formatSeedDate, resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import type { TimeDisplay } from "@/lib/time";
+import { useLateFailure } from "@/lib/use-dialog-request";
 
 const SEARCH_DEBOUNCE_MS = 200;
 
@@ -156,6 +159,7 @@ export function QuickCheckPage() {
     },
   });
 
+  const reportLateFailure = useLateFailure();
   const deleteMutation = useMutation({
     mutationFn: async (flightId: string) => {
       const result = await inSession(deleteFlight({ path: { id: flightId } }));
@@ -169,12 +173,20 @@ export function QuickCheckPage() {
       forgetFlight(deletedId, queryClient);
       void queryClient.invalidateQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });
     },
-    onError: (error) => {
+    onError: (error, flightId) => {
       if (error instanceof SessionEndedError) {
         setDeleteTarget(null);
         return;
       }
       console.error("Failed to delete flight:", error);
+      // the dialog holds its flight apart from the list, so the message stays
+      if (isApiErrorStatus(error, 404)) {
+        forgetFlight(flightId, queryClient);
+      } else if (isUnanswered(error)) {
+        readFlightLists(queryClient);
+      }
+      const name = deleteTarget ? formatFlightTitle(deleteTarget) : "The flight";
+      reportLateFailure(error, () => lateDeleteFailureMessage(error, name));
     },
   });
 
@@ -417,6 +429,7 @@ export function QuickCheckPage() {
             ? deleteFailureMessage(deleteMutation.error)
             : null
         }
+        isAlreadyDeleted={isApiErrorStatus(deleteMutation.error, 404)}
         onConfirm={() => {
           if (deleteTarget) {
             deleteMutation.mutate(deleteTarget.id);

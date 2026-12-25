@@ -1264,6 +1264,123 @@ describe("ProfilesPage requests and reads", () => {
     });
   });
 
+  // the dialogs which send a request, apart from the flight dialogs
+  describe.each([
+    ["type create", "TST-200 may have been saved", "Could not save TST-200. Add it again."],
+    ["registration edit", "OE-TST1 may have been saved", "Could not save OE-TST1. Edit it again."],
+    ["confirm", "may have been confirmed", "Review it again to confirm it."],
+    ["delete", "OE-TST1 may have been deleted", "Could not delete OE-TST1."],
+    [
+      "import",
+      "The import of the pasted document may have been done",
+      "Could not import the pasted",
+    ],
+  ])("the %s dialog", (kind, unanswered, failed) => {
+    async function sendHeld() {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      let answer = (_response: Response) => {};
+      const state = stubApi({
+        onWrite: () => new Promise<Response>((resolve) => (answer = resolve)),
+      });
+      const view = renderProfiles();
+      await WRITES.find((write) => write.kind === kind)?.send(user);
+      await waitFor(() => expect(state.writes).toBe(1));
+      const leave = () =>
+        view.rerender(
+          <QueryClientProvider client={view.queryClient}>
+            <AuthProvider>
+              <Toaster>{null}</Toaster>
+            </AuthProvider>
+          </QueryClientProvider>,
+        );
+      const settle = async (status: number) => {
+        await act(async () => answer(jsonResponse({ message: "refused" }, status)));
+        await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      };
+      return { user, leave, settle };
+    }
+
+    const lateText = () => screen.queryByText((text) => text.includes(failed));
+
+    test("stays open while its request is pending, with the focus in it", async () => {
+      const { user, settle } = await sendHeld();
+      const dialog = screen.getByRole("dialog");
+      const closeButton = () => dialog.querySelector('button[data-slot="dialog-close"]');
+
+      await waitFor(() => expect(closeButton()).toBeNull());
+      await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+      expect(document.activeElement).not.toBeDisabled();
+      for (const button of within(dialog).queryAllByRole("button", { name: /^(Cancel|Close)$/ })) {
+        expect(button).toBeDisabled();
+      }
+      await user.keyboard("{Escape}");
+      await user.click(document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement);
+      expect(screen.getByRole("dialog")).toBe(dialog);
+
+      await settle(500);
+      expect(closeButton()).not.toBeNull();
+      expect(lateText()).toBeNull();
+    });
+
+    test.each([
+      [500, failed],
+      [504, unanswered],
+    ])("reports a %s after the page was left", async (status, message) => {
+      const { leave, settle } = await sendHeld();
+      leave();
+      await settle(status);
+      expect(screen.getByText((text) => text.includes(message))).toBeInTheDocument();
+    });
+
+    test("leaves a 401 after the page was left to the session handling", async () => {
+      const { leave, settle } = await sendHeld();
+      leave();
+      await settle(401);
+      expect(lateText()).toBeNull();
+    });
+  });
+
+  const rejected = {
+    import_id: "imp-1",
+    kind: "aircraft_type",
+    result: "rejected",
+    file_sha256: "abc",
+    messages: [],
+    diff_from_previous: [],
+  };
+  test.each([
+    ["type create", 409, { code: "stale_revision" }, "TST-200 was updated elsewhere"],
+    ["type create", 409, { code: "duplicate_aircraft_type_code" }, "TST-200 was not saved"],
+    ["registration edit", 409, { code: "duplicate_registration" }, "OE-TST1 was not saved"],
+    ["confirm", 409, { code: "revision_not_confirmable" }, "already confirmed or replaced"],
+    ["delete", 409, { code: "aircraft_type_in_use" }, "as registrations of it exist"],
+    ["import", 409, {}, "Your profiles changed during the import of the pasted document"],
+    ["import", 422, rejected, "The import of the pasted document was rejected"],
+    ["import", 200, rejected, "The import of the pasted document was rejected"],
+  ])("says of a late %s answered %i why it failed: %o", async (kind, status, body, message) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    let answer = (_response: Response) => {};
+    const state = stubApi({
+      onWrite: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    const view = renderProfiles();
+    await WRITES.find((write) => write.kind === kind)?.send(user);
+    await waitFor(() => expect(state.writes).toBe(1));
+    view.rerender(
+      <QueryClientProvider client={view.queryClient}>
+        <AuthProvider>
+          <Toaster>{null}</Toaster>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await act(async () => answer(jsonResponse({ message: "no", ...body }, status)));
+
+    expect(await screen.findByText((text) => text.includes(message))).toBeInTheDocument();
+  });
+
   test("reads no flight again after a save which was not sent offline", async () => {
     const user = userEvent.setup();
     const state = stubApi();

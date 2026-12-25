@@ -26,7 +26,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { isApiErrorCode, saveFailureMessage, unwrapApiResult } from "@/lib/api-client";
+import {
+  isApiErrorCode,
+  isUnanswered,
+  saveFailureMessage,
+  unwrapApiResult,
+} from "@/lib/api-client";
+import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 const ROW_BADGE_LABELS: Record<ConfirmationRowKind, string> = {
@@ -204,20 +210,33 @@ function computeIdentityRows(target: ConfirmTarget): {
   };
 }
 
+// for a failure which comes when the page is gone, with its dialog
+function lateFailureMessage(error: unknown, name: string): string {
+  if (isUnanswered(error)) {
+    return `${name} may have been confirmed. Check its status in your aircraft list.`;
+  }
+  return isApiErrorCode(error, "revision_not_confirmable")
+    ? `${name} was not confirmed, as the revision was already confirmed or replaced. Review the latest one.`
+    : `Could not confirm ${name}. Review it again to confirm it.`;
+}
+
 function ConfirmAircraftDialogBody({
   target,
   onClose,
   onConfirmed,
   onReload,
+  onPendingChange,
 }: {
   target: ConfirmTarget;
   onClose: () => void;
   onConfirmed: () => void;
   onReload: () => void;
+  onPendingChange: (pending: boolean) => void;
 }) {
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
 
+  const reportLateFailure = useLateFailure();
   const confirmMutation = useSessionMutation<
     AircraftTypeDetail | RegistrationDetail,
     ConfirmTarget
@@ -244,6 +263,10 @@ function ConfirmAircraftDialogBody({
       onClose();
     },
     onError: (error) => {
+      const name = target.kind === "type" ? target.item.code : target.item.registration;
+      if (reportLateFailure(error, () => lateFailureMessage(error, name))) {
+        return;
+      }
       const conflict = isApiErrorCode(error, "revision_not_confirmable");
       setIsConflict(conflict);
       setConfirmError(
@@ -270,8 +293,13 @@ function ConfirmAircraftDialogBody({
     rows.filter((row) => row.kind !== "unchanged").length;
   const matchesLastConfirmed = Boolean(lastConfirmedRev) && changedCount === 0;
 
+  useReportPending(confirmMutation.isPending, onPendingChange);
+
   return (
-    <DialogContent className="max-h-[85dvh] sm:max-w-2xl">
+    <DialogContent
+      className="max-h-[85dvh] sm:max-w-2xl"
+      showCloseButton={!confirmMutation.isPending}
+    >
       <DialogHeader>
         <DialogTitle>Review & confirm {label}</DialogTitle>
         <DialogDescription>
@@ -524,7 +552,13 @@ function ConfirmAircraftDialogBody({
       </DialogBody>
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={confirmMutation.isPending}
+          onClick={onClose}
+          className="min-h-11"
+        >
           Cancel
         </Button>
         <Button
@@ -552,11 +586,13 @@ export function ConfirmAircraftDialog({
   onConfirmed: () => void;
   onReload: () => void;
 }) {
+  const [isPending, setIsPending] = useState(false);
+
   return (
     <Dialog
       open={Boolean(target)}
       onOpenChange={(open) => {
-        if (!open) {
+        if (!open && !isPending) {
           onClose();
         }
       }}
@@ -568,6 +604,7 @@ export function ConfirmAircraftDialog({
           onClose={onClose}
           onConfirmed={onConfirmed}
           onReload={onReload}
+          onPendingChange={setIsPending}
         />
       ) : null}
     </Dialog>

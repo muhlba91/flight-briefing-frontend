@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
 import type { FlightDetail, FlightPatch } from "@/api";
 import { MessageList } from "@/components/profiles/plausibility-messages";
@@ -16,7 +16,6 @@ import {
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "@/components/ui/toast";
 import {
   extractErrorMessage,
   extractValidationMessages,
@@ -27,6 +26,7 @@ import {
 import { saveFlightTexts } from "@/lib/briefing-runs";
 import { formatFlightTitle } from "@/lib/flights";
 import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY } from "@/lib/query-keys";
+import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 const MAX_TITLE_LENGTH = 80;
@@ -80,14 +80,7 @@ export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditF
   // fields of saves which may have arrived, so they are sent again also when set back
   const [unsure, setUnsure] = useState<FlightPatch>({});
   const savedName = useRef("");
-  // the page can be left while a save is pending
-  const isGone = useRef(false);
-  useEffect(() => {
-    isGone.current = false;
-    return () => {
-      isGone.current = true;
-    };
-  }, []);
+  const reportLateFailure = useLateFailure();
   const mutation = useSessionMutation<void, FlightPatch>({
     mutationFn: (patch) => saveFlightTexts(flight.id, patch, queryClient),
     onSuccess: () => {
@@ -103,9 +96,7 @@ export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditF
         void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
         void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
       }
-      if (isGone.current) {
-        toast.add({ title: lateFailureMessage(error, savedName.current), type: "error" });
-      }
+      reportLateFailure(error, () => lateFailureMessage(error, savedName.current));
     },
   });
 
@@ -125,7 +116,7 @@ export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditF
         }
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" showCloseButton={!mutation.isPending}>
         <DialogHeader>
           <DialogTitle>Edit flight</DialogTitle>
           <DialogDescription>Saving starts no new briefing.</DialogDescription>

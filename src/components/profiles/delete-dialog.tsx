@@ -16,9 +16,11 @@ import {
 import {
   ApiRequestError,
   isAircraftTypeDeleteConflict,
+  isUnanswered,
   saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 function formatTargetName(target: DeleteTarget): string {
@@ -28,20 +30,33 @@ function formatTargetName(target: DeleteTarget): string {
   return `${target.item.code}: ${target.item.name}`;
 }
 
+// for a failure which comes when the page is gone, with its dialog
+function lateFailureMessage(error: unknown, name: string): string {
+  if (isUnanswered(error)) {
+    return `${name} may have been deleted. Check your aircraft before you try again.`;
+  }
+  return error instanceof ApiRequestError && error.code === "aircraft_type_in_use"
+    ? `Could not delete ${name}, as registrations of it exist. Delete them first.`
+    : `Could not delete ${name}. Check your aircraft and try again.`;
+}
+
 function DeleteAircraftDialogBody({
   target,
   onClose,
   onDeleted,
+  onPendingChange,
 }: {
   target: DeleteTarget;
   onClose: () => void;
   onDeleted: (label: string) => void;
+  onPendingChange: (pending: boolean) => void;
 }) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [blockingRegistrations, setBlockingRegistrations] = useState<string[]>([]);
 
   const label = formatTargetName(target);
 
+  const reportLateFailure = useLateFailure();
   const deleteMutation = useSessionMutation<void, DeleteTarget>({
     changesBriefings: true,
     mutationFn: async (current) => {
@@ -60,6 +75,9 @@ function DeleteAircraftDialogBody({
       onClose();
     },
     onError: (error) => {
+      if (reportLateFailure(error, () => lateFailureMessage(error, label))) {
+        return;
+      }
       if (
         target.kind === "type" &&
         error instanceof ApiRequestError &&
@@ -75,8 +93,10 @@ function DeleteAircraftDialogBody({
     },
   });
 
+  useReportPending(deleteMutation.isPending, onPendingChange);
+
   return (
-    <DialogContent className="sm:max-w-md">
+    <DialogContent className="sm:max-w-md" showCloseButton={!deleteMutation.isPending}>
       <DialogHeader>
         <DialogTitle>Delete {label}</DialogTitle>
         <DialogDescription>
@@ -111,7 +131,13 @@ function DeleteAircraftDialogBody({
       ) : null}
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={deleteMutation.isPending}
+          onClick={onClose}
+          className="min-h-11"
+        >
           Cancel
         </Button>
         <Button
@@ -138,11 +164,13 @@ export function DeleteAircraftDialog({
   onClose: () => void;
   onDeleted: (label: string) => void;
 }) {
+  const [isPending, setIsPending] = useState(false);
+
   return (
     <Dialog
       open={Boolean(target)}
       onOpenChange={(open) => {
-        if (!open) {
+        if (!open && !isPending) {
           onClose();
         }
       }}
@@ -153,6 +181,7 @@ export function DeleteAircraftDialog({
           target={target}
           onClose={onClose}
           onDeleted={onDeleted}
+          onPendingChange={setIsPending}
         />
       ) : null}
     </Dialog>

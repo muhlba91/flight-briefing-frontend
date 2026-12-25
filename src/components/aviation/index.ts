@@ -13,6 +13,7 @@ export {
   DeleteFlightDialog,
   type DeleteFlightDialogProps,
   deleteFailureMessage,
+  lateDeleteFailureMessage,
 } from "./delete-flight-dialog";
 export { EditFlightDialog, type EditFlightDialogProps } from "./edit-flight-dialog";
 export {

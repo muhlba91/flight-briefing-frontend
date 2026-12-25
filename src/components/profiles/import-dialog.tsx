@@ -29,9 +29,11 @@ import {
   ApiRequestError,
   isApiErrorStatus,
   isImportResponse,
+  isUnanswered,
   saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 export const MAX_IMPORT_BYTES = 1024 * 1024;
@@ -61,12 +63,31 @@ async function readFileAsBuffer(file: File): Promise<ArrayBuffer> {
   });
 }
 
+// for a failure which comes when the page is gone, with its dialog
+function lateFailureMessage(error: unknown, name: string): string {
+  if (isUnanswered(error)) {
+    return `The import of ${name} may have been done. Check your profiles before you import it again.`;
+  }
+  if (error instanceof ApiRequestError && isImportResponse(error.payload)) {
+    return lateRejectionMessage(name);
+  }
+  return isApiErrorStatus(error, 409)
+    ? `Your profiles changed during the import of ${name}, so nothing was imported. Import it again.`
+    : `Could not import ${name}. Import it again.`;
+}
+
+function lateRejectionMessage(name: string): string {
+  return `The import of ${name} was rejected, so nothing was imported. Correct it and import it again.`;
+}
+
 function ImportProfileDialogBody({
   onClose,
   onImported,
+  onPendingChange,
 }: {
   onClose: () => void;
   onImported: (response: ImportResponse) => void;
+  onPendingChange: (pending: boolean) => void;
 }) {
   const readTokenRef = useRef(0);
   const [kind, setKind] = useState<ImportKind>("aircraft_type");
@@ -83,6 +104,8 @@ function ImportProfileDialogBody({
     setGenericError(null);
   };
 
+  const reportLateFailure = useLateFailure();
+  const documentName = fileName ?? "the pasted document";
   const importMutation = useSessionMutation<ImportResponse, { kind: ImportKind; document: string }>(
     {
       changesBriefings: true,
@@ -98,9 +121,14 @@ function ImportProfileDialogBody({
           onClose();
           return;
         }
-        setImportOutcome(response);
+        if (!reportLateFailure(null, () => lateRejectionMessage(documentName))) {
+          setImportOutcome(response);
+        }
       },
       onError: (error) => {
+        if (reportLateFailure(error, () => lateFailureMessage(error, documentName))) {
+          return;
+        }
         if (error instanceof ApiRequestError && isImportResponse(error.payload)) {
           setImportOutcome(error.payload);
           setGenericError(null);
@@ -182,8 +210,13 @@ function ImportProfileDialogBody({
 
   const diffEntries = importOutcome ? diffEntriesFromItems(importOutcome.diff_from_previous) : [];
 
+  useReportPending(importMutation.isPending, onPendingChange);
+
   return (
-    <DialogContent className="max-h-[90dvh] sm:max-w-2xl">
+    <DialogContent
+      className="max-h-[90dvh] sm:max-w-2xl"
+      showCloseButton={!importMutation.isPending}
+    >
       <DialogHeader>
         <DialogTitle>Import Profile YAML / JSON</DialogTitle>
         <DialogDescription>
@@ -310,7 +343,13 @@ function ImportProfileDialogBody({
         </DialogBody>
 
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={importMutation.isPending}
+            onClick={onClose}
+            className="min-h-11"
+          >
             Close
           </Button>
           <Button
@@ -338,16 +377,24 @@ export function ImportProfileDialog({
   onClose: () => void;
   onImported: (response: ImportResponse) => void;
 }) {
+  const [isPending, setIsPending] = useState(false);
+
   return (
     <Dialog
       open={open}
       onOpenChange={(isOpen) => {
-        if (!isOpen) {
+        if (!isOpen && !isPending) {
           onClose();
         }
       }}
     >
-      {open ? <ImportProfileDialogBody onClose={onClose} onImported={onImported} /> : null}
+      {open ? (
+        <ImportProfileDialogBody
+          onClose={onClose}
+          onImported={onImported}
+          onPendingChange={setIsPending}
+        />
+      ) : null}
     </Dialog>
   );
 }

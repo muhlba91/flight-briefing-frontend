@@ -349,6 +349,29 @@ describe("the edit dialog of a flight", () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
+  test("has no X while a save is pending and leaves a later 401 to the session", async () => {
+    const server = serve();
+    let release: (response: Response) => void = () => {};
+    server.answer = () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    const { testRouter } = open();
+    const user = await openDialog();
+    type(nameField(), "Evening hop");
+    await user.click(saveButton());
+    await waitFor(() => expect(server.patches).toHaveLength(1));
+
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    await waitFor(() => expect(dialog()).toContainElement(document.activeElement as HTMLElement));
+
+    await act(() => testRouter.navigate({ to: "/" }));
+    await act(async () => release(jsonResponse({ message: "unauthorized" }, 401)));
+    await act(() => vi.advanceTimersByTimeAsync(20));
+
+    expect(screen.queryByText(/save the changes/)).toBeNull();
+  });
+
   test("shows no toast for a failure while the dialog is open", async () => {
     const server = serve();
     server.answer = () => jsonResponse({ message: "no" }, 500);
