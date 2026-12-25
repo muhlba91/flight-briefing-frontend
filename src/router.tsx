@@ -15,9 +15,9 @@ import { useCallback, useEffect, useState } from "react";
 import { type MeResponse, type NotCheckedItem, patchSettings } from "@/api";
 import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation/not-checked-card";
 import { ErrorPage } from "@/components/error-page";
+import { FlightSubmitBanner } from "@/components/flight-submit-banner";
 import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { OfficialBriefingLink } from "@/components/official-briefing-link";
-import { QuickCheckSubmitBanner } from "@/components/quick-check/quick-check-submit-banner";
 import { Button } from "@/components/ui/button";
 import {
   explainErrorCode,
@@ -28,6 +28,7 @@ import {
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
 import { inSession, SessionEndedError } from "@/lib/briefing-runs";
 import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
+import { loadFlightPage } from "@/lib/flight-page";
 import { useIsOffline } from "@/lib/online";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
 import type { ThemePreference } from "@/lib/theme";
@@ -230,7 +231,7 @@ function AuthenticatedLayout() {
           <SessionExpiredBanner onSignIn={() => auth.login()} />
         ) : undefined
       }
-      quickCheckBanner={<QuickCheckSubmitBanner activePath={pathname} />}
+      submitBanner={<FlightSubmitBanner activePath={pathname} />}
       offlineIndicator={
         isOffline ? (
           <span className="rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-foreground">
@@ -301,7 +302,7 @@ const routeTree = rootRoute.addChildren([
     createRoute({
       getParentRoute: () => authenticatedRoute,
       path: "/flights/$flightId",
-      component: lazyRouteComponent(() => import("@/routes/flight-briefing"), "FlightBriefingPage"),
+      component: lazyRouteComponent(loadFlightPage, "FlightBriefingPage"),
     }),
     createRoute({
       getParentRoute: () => authenticatedRoute,

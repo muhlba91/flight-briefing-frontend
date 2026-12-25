@@ -4,29 +4,84 @@ import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
-  dismissQuickCheckSubmitNotice,
-  registerGlobalQuickCheckBanner,
+  quickCheckSubmit,
+  registerSubmitBanner,
+  routeSubmit,
   useQuickCheckSubmitState,
-} from "@/lib/quick-check-submit";
+  useRouteSubmitState,
+} from "@/lib/flight-submit";
 
-export interface QuickCheckSubmitBannerProps {
+export interface FlightSubmitBannerProps {
   activePath: string;
 }
 
-export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerProps) {
+function StartedNotice({
+  label,
+  flightId,
+  dismissLabel,
+  onDismiss,
+}: {
+  label: string;
+  flightId: string;
+  dismissLabel: string;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-info-border/60 bg-info-bg px-4 py-2.5 text-xs text-foreground shadow-card"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <CheckCircle2 className="size-4 shrink-0 text-info-icon" aria-hidden="true" />
+        <span className="min-w-0 font-semibold wrap-anywhere">{`Weather check started for ${label}.`}</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <Link
+          to="/flights/$flightId"
+          params={{ flightId }}
+          onClick={() => onDismiss()}
+          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          Open flight
+        </Link>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={dismissLabel}
+          onClick={() => onDismiss()}
+          className="min-h-11 min-w-11 text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function FlightSubmitBanner({ activePath }: FlightSubmitBannerProps) {
+  const routeState = useRouteSubmitState();
+
+  useEffect(() => registerSubmitBanner(), []);
+
+  // of a route only the start is said here: its failure is a toast
+  return (
+    <>
+      {routeState.status === "succeeded" && routeState.createdFlightId ? (
+        <StartedNotice
+          label={routeState.createdFlightTitle ?? "the route"}
+          flightId={routeState.createdFlightId}
+          dismissLabel="Dismiss route notice"
+          onDismiss={routeSubmit.dismiss}
+        />
+      ) : null}
+      <QuickCheckNotice activePath={activePath} />
+    </>
+  );
+}
+
+function QuickCheckNotice({ activePath }: FlightSubmitBannerProps) {
   const submitState = useQuickCheckSubmitState();
-
-  useEffect(() => registerGlobalQuickCheckBanner(), []);
-
-  useEffect(() => {
-    if (
-      submitState.status === "succeeded" &&
-      submitState.createdFlightId &&
-      activePath === `/flights/${submitState.createdFlightId}`
-    ) {
-      dismissQuickCheckSubmitNotice();
-    }
-  }, [activePath, submitState.createdFlightId, submitState.status]);
 
   if (submitState.status === "succeeded" && submitState.createdFlightId) {
     const label =
@@ -34,35 +89,12 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
       (submitState.icao ? `Quick check: ${submitState.icao}` : "Quick check");
 
     return (
-      <div
-        role="status"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-info-border/60 bg-info-bg px-4 py-2.5 text-xs text-foreground shadow-card"
-      >
-        <div className="flex items-center gap-2">
-          <CheckCircle2 className="size-4 shrink-0 text-info-icon" aria-hidden="true" />
-          <span className="font-semibold">{`Weather check started for ${label}.`}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link
-            to="/flights/$flightId"
-            params={{ flightId: submitState.createdFlightId }}
-            onClick={() => dismissQuickCheckSubmitNotice()}
-            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            Open flight
-          </Link>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Dismiss quick check notice"
-            onClick={() => dismissQuickCheckSubmitNotice()}
-            className="min-h-11 min-w-11 text-muted-foreground hover:text-foreground"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
+      <StartedNotice
+        label={label}
+        flightId={submitState.createdFlightId}
+        dismissLabel="Dismiss quick check notice"
+        onDismiss={quickCheckSubmit.dismiss}
+      />
     );
   }
 
@@ -117,7 +149,7 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
       <div className="flex items-center gap-2">
         <Link
           to="/quick-check"
-          onClick={() => dismissQuickCheckSubmitNotice()}
+          onClick={() => quickCheckSubmit.dismiss()}
           className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-ring"
         >
           {actionLabel}
@@ -127,7 +159,7 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
           variant="ghost"
           size="icon"
           aria-label="Dismiss quick check notice"
-          onClick={() => dismissQuickCheckSubmitNotice()}
+          onClick={() => quickCheckSubmit.dismiss()}
           className="min-h-11 min-w-11 text-foreground hover:bg-destructive/15 hover:text-foreground"
         >
           <X className="size-4" aria-hidden="true" />

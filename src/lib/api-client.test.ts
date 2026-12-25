@@ -21,11 +21,7 @@ import {
   unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
-import {
-  getQuickCheckSubmitState,
-  resetQuickCheckSubmit,
-  startQuickCheckSubmit,
-} from "@/lib/quick-check-submit";
+import { quickCheckSubmit, startQuickCheckSubmit } from "@/lib/flight-submit";
 import { setOnline } from "@/test/online";
 
 const isCallerAbort = (listener: unknown) =>
@@ -438,8 +434,8 @@ describe("an accepted create or refresh", () => {
       queryClient: new QueryClient(),
     });
 
-    await vi.waitFor(() => expect(getQuickCheckSubmitState().status).toBe("unanswered"));
-    resetQuickCheckSubmit();
+    await vi.waitFor(() => expect(quickCheckSubmit.getState().status).toBe("unanswered"));
+    quickCheckSubmit.reset();
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
     vi.restoreAllMocks();
   });

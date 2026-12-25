@@ -70,7 +70,7 @@ describe("failure texts", () => {
     const message = refreshFailureMessage(failure(503, "reference_data_missing"));
 
     expect(message).toMatch(/reference data/);
-    expect(message).not.toMatch(/busy|may have started/);
+    expect(message).not.toMatch(/busy|queue is full|may have started/);
   });
 
   test("name the flight whose check was not canceled", () => {

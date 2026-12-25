@@ -28,9 +28,9 @@ import {
 import { pauseSignedOutRuns, resetBriefingRuns, resumeSignedOutRuns } from "@/lib/briefing-runs";
 import { resetBriefingTrustStore } from "@/lib/briefing-trust";
 import { closeErrorToasts } from "@/lib/error-toast";
+import { quickCheckSubmit, routeSubmit } from "@/lib/flight-submit";
 import { useReconnectRefetch } from "@/lib/query";
 import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY } from "@/lib/query-keys";
-import { resetQuickCheckSubmit } from "@/lib/quick-check-submit";
 import { isThemePreference, useOptionalTheme } from "@/lib/theme";
 
 export const LOGIN_URL = "/api/auth/login";
@@ -164,7 +164,8 @@ async function clearLocalCache(): Promise<void> {
 
 // everything a session keeps outside the query cache
 export function resetSessionStores(): void {
-  resetQuickCheckSubmit();
+  quickCheckSubmit.reset();
+  routeSubmit.reset();
   resetBriefingRuns();
   resetBriefingTrustStore();
   closeErrorToasts();
@@ -420,6 +421,9 @@ export function AuthProvider({
   useEffect(() => {
     if (isRefused) {
       closeErrorToasts();
+      // nor does a creation which still waits say there how it went
+      quickCheckSubmit.reset();
+      routeSubmit.reset();
     }
   }, [isRefused]);
 

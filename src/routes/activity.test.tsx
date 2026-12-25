@@ -23,12 +23,7 @@ import {
   getListFailureState,
   recordFlightOnlineFailure,
 } from "@/lib/briefing-trust";
-import {
-  getQuickCheckSubmitState,
-  registerQuickCheckView,
-  resetQuickCheckSubmit,
-  startQuickCheckSubmit,
-} from "@/lib/quick-check-submit";
+import { quickCheckSubmit, startQuickCheckSubmit } from "@/lib/flight-submit";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { setOnline } from "@/test/online";
@@ -1183,7 +1178,11 @@ describe("a refresh request which does not get through", () => {
     await send(view, "the flight page");
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh the briefing.");
-    expect(screen.getByText("The briefing server is busy. Try again in 30 s.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The briefing queue is full, so the refresh was not started. Try again in 30 s.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/shown as stale/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 
@@ -1202,7 +1201,9 @@ describe("a refresh request which does not get through", () => {
     await answered(view);
 
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.getByRole("alert")).toHaveTextContent("The briefing server is busy.");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The briefing queue is full, so the refresh was not started.",
+    );
   });
 
   // after a quick check which went offline, the list is read without being shown, and stays so
@@ -1254,7 +1255,7 @@ describe("a refresh request which does not get through", () => {
     );
     await waitFor(() => expect(view.posts).toContain(listPath));
     act(() => setOnline(false));
-    await waitFor(() => expect(getQuickCheckSubmitState().status).toBe("offline_aborted"));
+    await waitFor(() => expect(quickCheckSubmit.getState().status).toBe("offline_aborted"));
     act(() => setOnline(true));
     await waitFor(() => expect(isListRead).toBe(true));
     await settle(view);
@@ -1267,7 +1268,7 @@ describe("a refresh request which does not get through", () => {
 
     expect(await screen.findByRole("link", { name: /Quick check: LZA1/ })).toBeInTheDocument();
     expect(greens(view.container)).toBe(0);
-    resetQuickCheckSubmit();
+    quickCheckSubmit.reset();
   });
 
   test("is stale after failed reads of a flight whose pages were never opened", async () => {
@@ -1602,7 +1603,7 @@ describe("the list after something happened on this device", () => {
 
   afterEach(() => {
     setRequestTimeoutMs(30_000);
-    resetQuickCheckSubmit();
+    quickCheckSubmit.reset();
   });
 
   test("is read again after a quick check was created, without a query for its page", async () => {
@@ -1637,7 +1638,7 @@ describe("the list after something happened on this device", () => {
     submit(view);
     await waitFor(() => expect(view.posts).toHaveLength(1));
     act(() => setOnline(false));
-    await waitFor(() => expect(getQuickCheckSubmitState().status).toBe("offline_aborted"));
+    await waitFor(() => expect(quickCheckSubmit.getState().status).toBe("offline_aborted"));
     const before = view.reads.length;
 
     act(() => setOnline(true));
@@ -2383,7 +2384,7 @@ describe("the read which follows a failed request", () => {
 
 describe("a quick check which was created", () => {
   afterEach(() => {
-    resetQuickCheckSubmit();
+    quickCheckSubmit.reset();
   });
 
   test("leaves it to the page to read the flight", async () => {
@@ -2394,7 +2395,7 @@ describe("a quick check which was created", () => {
         path === "/api/flights" && request.method === "POST" ? accepted(greenFlight()) : undefined,
     );
     await screen.findByText("No recent checks");
-    const unregister = registerQuickCheckView((flightId) => {
+    const unregister = quickCheckSubmit.registerView((flightId) => {
       opened = flightId;
     });
 
@@ -2443,7 +2444,7 @@ describe("a quick check which was created", () => {
     );
     await waitFor(() => expect(view.posts).toHaveLength(1));
     act(() => setOnline(false));
-    await waitFor(() => expect(getQuickCheckSubmitState().status).toBe("offline_aborted"));
+    await waitFor(() => expect(quickCheckSubmit.getState().status).toBe("offline_aborted"));
 
     isExpired = true;
     act(() => setOnline(true));
@@ -2547,7 +2548,8 @@ describe("a failed read and a refused refresh", () => {
     const [read, request] = screen
       .getAllByRole("alert")
       .map((alert) => alert.closest('[data-slot="run-notice"]') ?? alert);
-    const refusal = "The briefing server is busy. Try again in 30 s.";
+    const refusal =
+      "The briefing queue is full, so the refresh was not started. Try again in 30 s.";
     expect(read).not.toHaveTextContent(refusal);
     expect(request).toHaveTextContent(refusal);
   });
@@ -2687,7 +2689,7 @@ describe("what a retry and the list tell", () => {
       "a full queue",
       503,
       { code: "briefing_queue_full" },
-      "Could not refresh Quick check: LZA1. The briefing server is busy. Try again in 40 s.",
+      "Could not refresh Quick check: LZA1. The briefing queue is full, so the refresh was not started. Try again in 40 s.",
     ],
   ])(
     "says of a late retry answered with %s what became of it",

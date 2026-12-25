@@ -34,7 +34,7 @@ function toDate(value: DateInput): Date {
   return date;
 }
 
-function pad2(value: number): string {
+export function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
@@ -100,6 +100,32 @@ export function formatUtcDate(value: DateInput): string {
   return `${year}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
 }
 
+export function splitIsoToUtcDateAndTime(iso: string): { date: string; time: string } | null {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return {
+    date: formatUtcDate(parsed),
+    time: `${pad2(parsed.getUTCHours())}:${pad2(parsed.getUTCMinutes())}`,
+  };
+}
+
+export function combineUtcDateAndTime(date: string, time: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+    return null;
+  }
+  const parsed = new Date(`${date}T${time}:00Z`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function addUtcDays(base: Date, days: number): string {
+  const next = new Date(
+    Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + days),
+  );
+  return formatUtcDate(next);
+}
+
 export function isDeviceClockBehind(
   referenceIso: string | null | undefined,
   now: DateInput,
@@ -138,7 +164,7 @@ export function formatDataAge(from: DateInput, now: DateInput): string {
   return hours === 0 ? `${days} d ago` : `${days} d ${hours} h ago`;
 }
 
-function formatDurationMinutes(totalMinutes: number): string {
+export function formatDurationMinutes(totalMinutes: number): string {
   const hours = Math.floor(totalMinutes / 60);
   const mins = totalMinutes % 60;
   if (hours === 0) {

@@ -27,6 +27,7 @@ import {
   type RegistrationDetail,
   type RegistrationList,
 } from "@/api";
+import { DepartureFields } from "@/components/departure-fields";
 import {
   isRegistrationEffectiveUnverified,
   isRevisionUnverified,
@@ -38,18 +39,23 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { NumberField } from "@/components/ui/number-field";
 import { unwrapApiResult } from "@/lib/api-client";
+import {
+  hasSubmitBanner,
+  quickCheckSubmit,
+  startQuickCheckSubmit,
+  useQuickCheckSubmitState,
+} from "@/lib/flight-submit";
 import { formatCheckedWindow } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { aerodromeDetailQueryKey } from "@/lib/query-keys";
 import {
-  clearQuickCheckSubmitError,
-  dismissQuickCheckSubmitNotice,
-  hasGlobalQuickCheckBanner,
-  registerQuickCheckView,
-  startQuickCheckSubmit,
-  useQuickCheckSubmitState,
-} from "@/lib/quick-check-submit";
-import { ceilToWholeMinute, formatAviationTime, formatUtcDate, type TimeDisplay } from "@/lib/time";
+  ceilToWholeMinute,
+  combineUtcDateAndTime,
+  formatUtcDate,
+  pad2,
+  splitIsoToUtcDateAndTime,
+  type TimeDisplay,
+} from "@/lib/time";
 
 const ICAO_PATTERN = /^[A-Z0-9]{4}$/;
 
@@ -106,36 +112,6 @@ const EMPTY_INITIAL_VALUES: QuickCheckFormValues = {
   etdAfterMin: null,
   registrationId: null,
 };
-
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-function splitIsoToUtcDateAndTime(iso: string): { date: string; time: string } | null {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) {
-    return null;
-  }
-  return {
-    date: formatUtcDate(parsed),
-    time: `${pad2(parsed.getUTCHours())}:${pad2(parsed.getUTCMinutes())}`,
-  };
-}
-
-function combineUtcDateAndTime(date: string, time: string): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
-    return null;
-  }
-  const parsed = new Date(`${date}T${time}:00Z`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-function addUtcDays(base: Date, days: number): string {
-  const next = new Date(
-    Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + days),
-  );
-  return formatUtcDate(next);
-}
 
 export interface QuickCheckFormHandle {
   selectAerodrome: (icao: string) => void;
@@ -205,8 +181,8 @@ export function QuickCheckForm({
 
   useEffect(
     () =>
-      registerQuickCheckView((flightId) => {
-        void navigate({
+      quickCheckSubmit.registerView((flightId) => {
+        return navigate({
           to: "/flights/$flightId",
           params: { flightId },
         });
@@ -300,7 +276,7 @@ export function QuickCheckForm({
     setValue("targetAerodrome", upper, { shouldDirty: true, shouldValidate: true });
     clearErrors("targetAerodrome");
     setLocalSubmitError(null);
-    clearQuickCheckSubmitError();
+    quickCheckSubmit.clearError();
     onSelectedIcaoChange?.(upper);
   };
 
@@ -360,8 +336,6 @@ export function QuickCheckForm({
   const blockedByRegistrationsError = Boolean(registrationsErrorText) && !hasExplicitNoAircraft;
   const defaultsLoading = defaultsOnlyLoading || blockedByRegistrationsPending;
 
-  const todayUtc = formatUtcDate(deviceNow);
-  const tomorrowUtc = addUtcDays(deviceNow, 1);
   const previewEtd = combineUtcDateAndTime(watchedDate ?? "", watchedTime ?? "");
   const previewWindow =
     previewEtd &&
@@ -386,7 +360,7 @@ export function QuickCheckForm({
     setValue("departureDate", nextDate, { shouldDirty: true, shouldValidate: true });
     setValue("etdTimeUtc", nextTime, { shouldDirty: true, shouldValidate: true });
     setLocalSubmitError(null);
-    clearQuickCheckSubmitError();
+    quickCheckSubmit.clearError();
   };
 
   useEffect(() => {
@@ -408,7 +382,7 @@ export function QuickCheckForm({
       return;
     }
     setLocalSubmitError(null);
-    clearQuickCheckSubmitError();
+    quickCheckSubmit.clearError();
     if (isWindowEnded) {
       setLocalSubmitError("Departure window has already ended. Update the ETD or reset to now.");
       return;
@@ -599,94 +573,29 @@ export function QuickCheckForm({
           ) : null}
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field data-invalid={!!errors.departureDate}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <FieldLabel htmlFor="departure-date">Departure date (UTC)</FieldLabel>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-pressed={watchedDate === todayUtc}
-                  onClick={() =>
-                    setValue("departureDate", todayUtc, {
-                      shouldDirty: true,
-                      shouldValidate: true,
-                    })
-                  }
-                  className={cn(
-                    "min-h-11 cursor-pointer rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                    watchedDate === todayUtc
-                      ? "border-primary bg-accent text-accent-foreground"
-                      : "border-border bg-surface-subtle text-foreground hover:border-primary/50",
-                  )}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={watchedDate === tomorrowUtc}
-                  onClick={() =>
-                    setValue("departureDate", tomorrowUtc, {
-                      shouldDirty: true,
-                      shouldValidate: true,
-                    })
-                  }
-                  className={cn(
-                    "min-h-11 cursor-pointer rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                    watchedDate === tomorrowUtc
-                      ? "border-primary bg-accent text-accent-foreground"
-                      : "border-border bg-surface-subtle text-foreground hover:border-primary/50",
-                  )}
-                >
-                  Tomorrow
-                </button>
-              </div>
-            </div>
-            <Controller
-              control={control}
-              name="departureDate"
-              render={({ field }) => (
-                <Input
-                  id="departure-date"
-                  type="date"
-                  value={field.value}
-                  onChange={field.onChange}
-                  onBlur={field.onBlur}
-                  ref={field.ref}
-                  aria-invalid={!!errors.departureDate}
-                  className="min-h-11 font-mono"
-                />
-              )}
-            />
-            <FieldError errors={[errors.departureDate]} />
-          </Field>
-
-          <Field data-invalid={!!errors.etdTimeUtc}>
-            <FieldLabel htmlFor="etd-utc">ETD (UTC)</FieldLabel>
+        <Controller
+          control={control}
+          name="departureDate"
+          render={({ field: date }) => (
             <Controller
               control={control}
               name="etdTimeUtc"
-              render={({ field }) => (
-                <Input
-                  id="etd-utc"
-                  type="time"
-                  value={field.value}
-                  onChange={field.onChange}
-                  onBlur={field.onBlur}
-                  ref={field.ref}
-                  aria-invalid={!!errors.etdTimeUtc}
-                  className="min-h-11 font-mono"
+              render={({ field: time }) => (
+                <DepartureFields
+                  date={date}
+                  time={time}
+                  onPickDate={(picked) =>
+                    setValue("departureDate", picked, { shouldDirty: true, shouldValidate: true })
+                  }
+                  deviceNow={deviceNow}
+                  timeDisplay={timeDisplay}
+                  dateError={errors.departureDate}
+                  timeError={errors.etdTimeUtc}
                 />
               )}
             />
-            {previewEtd && timeDisplay === "local" ? (
-              <FieldDescription className="font-mono">
-                {`Local preview: ${formatAviationTime(previewEtd, "local")}`}
-              </FieldDescription>
-            ) : null}
-            <FieldError errors={[errors.etdTimeUtc]} />
-          </Field>
-        </div>
+          )}
+        />
 
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -850,7 +759,7 @@ export function QuickCheckForm({
                 setLatchedRegistrationId(null);
                 setValue("registrationId", null, { shouldDirty: true });
                 setLocalSubmitError(null);
-                clearQuickCheckSubmitError();
+                quickCheckSubmit.clearError();
               }}
               className={cn(
                 "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
@@ -873,9 +782,7 @@ export function QuickCheckForm({
           ) : null}
         </fieldset>
 
-        {submitState.status === "succeeded" &&
-        submitState.createdFlightId &&
-        !hasGlobalQuickCheckBanner() ? (
+        {submitState.status === "succeeded" && submitState.createdFlightId && !hasSubmitBanner() ? (
           <div
             role="status"
             className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-info-border/60 bg-info-bg px-3.5 py-2.5 text-xs text-foreground"
@@ -890,7 +797,7 @@ export function QuickCheckForm({
               <Link
                 to="/flights/$flightId"
                 params={{ flightId: submitState.createdFlightId }}
-                onClick={() => dismissQuickCheckSubmitNotice()}
+                onClick={() => quickCheckSubmit.dismiss()}
                 className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
               >
                 Open flight
@@ -900,7 +807,7 @@ export function QuickCheckForm({
                 variant="ghost"
                 size="icon"
                 aria-label="Dismiss quick check notice"
-                onClick={() => dismissQuickCheckSubmitNotice()}
+                onClick={() => quickCheckSubmit.dismiss()}
                 className="min-h-11 min-w-11 text-muted-foreground hover:text-foreground"
               >
                 <X className="size-4" aria-hidden="true" />
