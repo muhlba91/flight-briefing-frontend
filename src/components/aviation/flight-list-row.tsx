@@ -4,7 +4,7 @@ import { ChevronRight, Clock, RefreshCw, Trash2 } from "lucide-react";
 
 import type { ChangedProfile, FlightDetail, FlightSummary } from "@/api";
 import { Button } from "@/components/ui/button";
-import { isResultUnknown, useBriefingRun } from "@/lib/briefing-runs";
+import { resultUnknownReason, useBriefingRun } from "@/lib/briefing-runs";
 import {
   isActiveRun,
   isFailedRun,
@@ -91,7 +91,8 @@ export function FlightListRow({
   const run = useBriefingRun(flight.id, flight);
   const { trust, effective } = resolveSummaryTrust(flight, deviceNow, {
     report: run.report,
-    isOverdue: run.overdue,
+    isInDoubt: run.doubt !== null,
+    isOffline: run.isOffline,
     cachedDetail,
     forceStale,
     isSessionExpired,
@@ -103,7 +104,7 @@ export function FlightListRow({
   if (trust.isOutdated || (!effective && run.job?.state === "succeeded")) {
     runLabel = "Loading new briefing";
   } else if (isActiveRun(run.job)) {
-    runLabel = isResultUnknown(run, trust)
+    runLabel = resultUnknownReason(run, trust)
       ? "Result unknown"
       : effective
         ? "Refreshing"

@@ -18,4 +18,5 @@
   - [`docs/adr/0008-refresh-request-which-fails-keeps-the-rating.md`](docs/adr/0008-refresh-request-which-fails-keeps-the-rating.md): changes to 4, 6 and 7, a failed refresh request keeps the rating
   - [`docs/adr/0009-changed-profiles-end-a-green.md`](docs/adr/0009-changed-profiles-end-a-green.md): adds to 4 and 8, changed personal minima or aircraft data end a `GREEN`
   - [`docs/adr/0010-error-codes-explain-a-refused-request.md`](docs/adr/0010-error-codes-explain-a-refused-request.md): changes to 8, the `code` of an answer explains a refused request
+  - [`docs/adr/0011-a-slow-run-is-not-a-failed-run.md`](docs/adr/0011-a-slow-run-is-not-a-failed-run.md): changes to 5, 7 and 8, a run is doubted when it is not confirmed or past its end
 - [`docs/development.md`](docs/development.md): run, test, release

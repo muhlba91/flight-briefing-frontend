@@ -247,7 +247,7 @@ export function makeStubRun(
   state: "queued" | "running" | "succeeded" | "failed" | "canceled" | "expired",
   stations: Array<{ icao: string; status: BriefingStationStatus }> = [],
 ) {
-  // the clock of the test run, so that the 2 min limit counts from now
+  // the clock of the test run, so that the run is new and ends in 6 min
   const now = new Date().toISOString();
   return {
     id: `00000000-0000-4000-8000-000000000a${String(stubRunSeq++).padStart(2, "0")}`,
@@ -257,7 +257,7 @@ export function makeStubRun(
     enqueued_at: now,
     started_at: null,
     finished_at: state === "queued" || state === "running" ? null : now,
-    expires_at: now,
+    expires_at: new Date(Date.parse(now) + 360_000).toISOString(),
     progress: { stage: stations.length > 0 ? "fetching" : "queued", stations },
   };
 }

@@ -14,3 +14,4 @@
   - `adr/0008-refresh-request-which-fails-keeps-the-rating.md`: changes to 4, 6 and 7, a failed refresh request keeps the rating
   - `adr/0009-changed-profiles-end-a-green.md`: adds to 4 and 8, changed personal minima or aircraft data end a `GREEN`
   - `adr/0010-error-codes-explain-a-refused-request.md`: changes to 8, the `code` of an answer tells a full queue from a gateway
+  - `adr/0011-a-slow-run-is-not-a-failed-run.md`: changes to 5, 7 and 8, a run is doubted when it is not confirmed or past its end

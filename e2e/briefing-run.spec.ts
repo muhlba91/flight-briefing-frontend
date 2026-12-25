@@ -144,3 +144,113 @@ test("shows the run of a listed flight and its failure", async ({ page, findings
   await expect(page.locator("[data-rating]")).toHaveCount(0);
   expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
+
+// a run which was queued this long ago and ends 6 min after that
+function queuedRun(secondsAgo: number) {
+  const enqueued = Date.now() - secondsAgo * 1000;
+  return {
+    ...makeStubRun("running"),
+    enqueued_at: new Date(enqueued).toISOString(),
+    expires_at: new Date(enqueued + 360_000).toISOString(),
+  };
+}
+
+async function stubRun(page: Page, job: ReturnType<typeof makeStubRun>) {
+  await page.route("**/api/flights/*", (route) =>
+    route.fulfill({ json: { ...greenFlight(), briefing_job: job } }),
+  );
+  await page.route("**/api/flights/*/briefing-status", (route) =>
+    route.fulfill({ json: makeStubStatus(job, SNAPSHOT_ID) }),
+  );
+}
+
+test("says that a run takes longer and links to the activity", async ({ page, findings }) => {
+  await stubRun(page, queuedRun(70));
+
+  await page.goto(FLIGHT_URL);
+
+  await expect(page.getByRole("status").getByText("Taking longer than expected")).toBeVisible();
+  await expect(page.getByText("You can leave this page; the check continues.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  await expect(page.getByText("● GREEN").first()).toBeVisible();
+  await page.getByRole("link", { name: "Open Activity" }).click();
+  await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
+  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
+});
+
+test("says that a first check takes longer", async ({ page, findings }) => {
+  const job = queuedRun(70);
+  await stubFirstCheck(page, job);
+  await page.route("**/api/flights/*/briefing-status", (route) =>
+    route.fulfill({ json: makeStubStatus(job, null) }),
+  );
+
+  await page.goto(FLIGHT_URL);
+
+  await expect(page.getByRole("status").getByText("Taking longer than expected")).toBeVisible();
+  await expect(page.getByText(/You can leave this page; the check continues\./)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Activity" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  await expect(page.locator("[data-rating]")).toHaveCount(0);
+  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
+});
+
+test("says that the result of a silent run is unknown", async ({ page, findings }) => {
+  await page.clock.install();
+  await stubRun(page, queuedRun(0));
+  // the status never answers
+  await page.route("**/api/flights/*/briefing-status", () => {});
+  await page.goto(FLIGHT_URL);
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+
+  // each request ends at its 30 s limit, so the app has been asking all along
+  await page.clock.runFor(121_000);
+
+  await expect(page.getByRole("status").getByText("Result unknown")).toBeVisible();
+  await expect(page.getByText(/has not confirmed the refresh for 2 minutes\./)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check status" })).toBeEnabled();
+  await expect(page.getByRole("link", { name: "Open Activity" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Briefing summary" })).toContainText(
+    "PURPLE · stale",
+  );
+  await expect(page.getByText("● GREEN")).toHaveCount(0);
+  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
+});
+
+test("says that the result of a run past its end is unknown", async ({ page, findings }) => {
+  const job = queuedRun(420);
+  await stubRun(page, job);
+
+  await page.goto(FLIGHT_URL);
+
+  await expect(page.getByRole("status").getByText("Result unknown")).toBeVisible();
+  await expect(
+    page.getByText(
+      "The refresh should have ended by now, but the server has not reported a result.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Activity" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Briefing summary" })).toContainText(
+    "PURPLE · stale",
+  );
+  await expect(page.getByText("● GREEN")).toHaveCount(0);
+
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/flights/*/briefing-status", async (route) => {
+    await held;
+    await route.fulfill({ json: makeStubStatus(job, SNAPSHOT_ID) });
+  });
+  await page.getByRole("button", { name: "Check status" }).click();
+  await expect(page.getByRole("button", { name: "Checking..." })).toBeVisible();
+  answer();
+  await expect(
+    page.getByText(
+      "The server still reports the refresh as running. You can cancel it and refresh again.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check status" })).toBeEnabled();
+  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
+});

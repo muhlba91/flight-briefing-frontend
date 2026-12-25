@@ -167,7 +167,7 @@ export function ActivityPage() {
   const isSignedOut = auth.status === "session-expired";
   const isPaused = isOffline || isSignedOut;
 
-  // a log of the runs: it feeds no rating
+  // a log of the runs: it rates nothing, but it confirms a followed run which it lists as active
   const activityQuery = useQuery<BriefingJobList>({
     queryKey: ACTIVITY_QUERY_KEY,
     queryFn: async ({ signal }) => {

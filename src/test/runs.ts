@@ -10,7 +10,7 @@ export function makeRun(state: BriefingJobState, overrides?: Partial<BriefingJob
     enqueued_at: now,
     started_at: null,
     finished_at: state === "queued" || state === "running" ? null : now,
-    expires_at: new Date(Date.parse(now) + 360_000).toISOString(),
+    expires_at: new Date(Date.parse(overrides?.enqueued_at ?? now) + 360_000).toISOString(),
     progress: { stage: "queued", stations: [] },
     ...overrides,
   };

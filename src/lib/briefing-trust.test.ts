@@ -14,7 +14,7 @@ import {
   isOfflineNetworkFailure,
   markFlightRetrying,
   markListRetrying,
-  RESULT_UNKNOWN_AFTER_MS,
+  RUN_END_GRACE_MS,
   recordFlightOnlineFailure,
   recordListOnlineFailure,
   resetBriefingTrustStore,
@@ -371,6 +371,8 @@ describe("briefing-trust store and resolver", () => {
 
 describe("degradation derived from what the server reports", () => {
   const nowMs = Date.parse("2026-12-26T09:10:00Z");
+  // from `enqueued_at` to `expires_at` of makeRun
+  const RUN_MS = 360_000;
 
   function resolve(state: BriefingJobState, ageMs = 0, isOffline = false, refreshFailed = false) {
     const enqueuedAt = new Date(nowMs - ageMs).toISOString();
@@ -393,15 +395,16 @@ describe("degradation derived from what the server reports", () => {
     },
   );
 
-  test.each(["queued", "running"] as const)("degrades GREEN for a %s run past 2 min", (state) => {
-    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS - 1)).toBe("green");
-    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS)).toBe("purple");
-    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS - 1, true)).toBe("green");
-    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS, true)).toBe("purple");
+  // the grace applies only online
+  test.each(["queued", "running"] as const)("degrades GREEN for a %s run past its end", (state) => {
+    expect(resolve(state, RUN_MS + RUN_END_GRACE_MS - 1)).toBe("green");
+    expect(resolve(state, RUN_MS + RUN_END_GRACE_MS)).toBe("purple");
+    expect(resolve(state, RUN_MS - 1, true)).toBe("green");
+    expect(resolve(state, RUN_MS, true)).toBe("purple");
   });
 
   test.each(["succeeded", "canceled"] as const)("keeps GREEN for a %s run", (state) => {
-    expect(resolve(state, RESULT_UNKNOWN_AFTER_MS)).toBe("green");
+    expect(resolve(state, RUN_MS + RUN_END_GRACE_MS)).toBe("green");
   });
 });
 

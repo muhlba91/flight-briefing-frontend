@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { BriefingJob, FlightDetail } from "@/api";
+import type { BriefingJob, BriefingJobListItem, FlightDetail, FlightList } from "@/api";
 import { client } from "@/api/client.gen";
 import { subscribeUnauthorized } from "@/lib/api-client";
 import {
@@ -12,6 +12,9 @@ import {
   nextReadNumber,
   pauseSignedOutRuns,
   receiveFlight,
+  receiveFlightList,
+  receiveSavedFlight,
+  reloadEndedRuns,
   requestRefresh,
   resetBriefingRuns,
   resumeBriefingRun,
@@ -29,6 +32,9 @@ import { jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
 const SNAPSHOT_ID = "00000000-0000-4000-8000-000000000801";
+
+// 6 min until expires_at and 30 s of grace
+const PAST_END_MS = 390_000;
 
 type Reply = () => Response;
 
@@ -170,11 +176,11 @@ describe("briefing run polling", () => {
     expect(requests.map((request) => request.ifNoneMatch)).toEqual([null, null]);
   });
 
-  test("keeps a session failure when the 2 min limit passes", async () => {
+  test("keeps a session failure when the run passes its end", async () => {
     recordFlightOnlineFailure(FLIGHT_ID, "unauthorized", "signed out");
     follow(makeRun("running"));
 
-    await advance(120_000);
+    await advance(PAST_END_MS);
 
     expect(getFlightFailureState(FLIGHT_ID)?.kind).toBe("unauthorized");
   });
@@ -211,7 +217,7 @@ describe("briefing run polling", () => {
     }
   });
 
-  test("polls again after a 401 on a new sign-in, with the same limit", async () => {
+  test("polls again after a 401 on a new sign-in, with the same end", async () => {
     const answerRunning = reply;
     reply = () => jsonResponse({ message: "session expired" }, 401);
     const hook = follow(makeRun("running"));
@@ -225,8 +231,8 @@ describe("briefing run polling", () => {
 
     expect(hook.result.current.paused).toBeNull();
     expect(requests).toHaveLength(2);
-    await advance(60_000);
-    expect(hook.result.current.unknown).toBe(true);
+    await advance(PAST_END_MS - 60_000);
+    expect(hook.result.current.unknown).toBe("overdue");
   });
 
   test("stops on 401 and reports the expired session", async () => {
@@ -251,16 +257,15 @@ describe("briefing run polling", () => {
     expect(requests).toHaveLength(3);
   });
 
-  test("reports an unknown result after 2 min, marks the run overdue and stops polling", async () => {
+  test("is unknown 30 s past expires_at, marks the run as doubted and stops polling", async () => {
     const hook = follow(makeRun("running"));
 
-    await advance(119_999);
-    expect(hook.result.current.unknown).toBe(false);
-    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
+    await advance(PAST_END_MS - 1);
+    expect(hook.result.current.unknown).toBeNull();
+    expect(hook.result.current.doubt).toBeNull();
 
     await advance(1);
-    expect(hook.result.current.unknown).toBe(true);
-    expect(hook.result.current.overdue).toBe(true);
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", doubt: "overdue" });
     expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
 
     const polls = requests.length;
@@ -270,36 +275,47 @@ describe("briefing run polling", () => {
 
   test.each([
     ["focus", () => window.dispatchEvent(new Event("focus"))],
-    ["a manual check", () => resumeBriefingRun(FLIGHT_ID)],
-  ])("resumes the same run on %s", async (_name, resume) => {
+    ["a manual check", () => void resumeBriefingRun(FLIGHT_ID)],
+    [
+      "a reconnect",
+      () => {
+        setOnline(false);
+        setOnline(true);
+      },
+    ],
+    [
+      "a new sign-in",
+      () => {
+        pauseSignedOutRuns();
+        resumeSignedOutRuns();
+      },
+    ],
+  ])("asks once on %s after the end", async (_name, resume) => {
     const hook = follow(makeRun("running"));
-    await advance(120_000);
+    await advance(PAST_END_MS);
     const polls = requests.length;
 
     await act(async () => {
       resume();
     });
-    await advance(0);
+    await advance(60_000);
 
-    expect(hook.result.current.unknown).toBe(false);
     expect(requests).toHaveLength(polls + 1);
-    await advance(2_000);
-    expect(requests.length).toBeGreaterThan(polls + 1);
-    expect(hook.result.current.overdue).toBe(true);
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", doubt: "overdue" });
   });
 
   const queuedLongAgo = () =>
-    makeRun("running", { enqueued_at: new Date(Date.now() - 121_000).toISOString() });
+    makeRun("running", { enqueued_at: new Date(Date.now() - 420_000).toISOString() });
 
-  test("measures the limit from the time the run was queued", async () => {
+  test("takes the end from expires_at, so that a reload does not start it anew", async () => {
     const job = queuedLongAgo();
     reply = () => statusResponse(job, SNAPSHOT_ID);
     const hook = follow(job);
 
     await advance(60_000);
 
-    expect(hook.result.current.unknown).toBe(true);
-    expect(hook.result.current.overdue).toBe(true);
+    expect(hook.result.current.unknown).toBe("overdue");
+    expect(hook.result.current.doubt).not.toBeNull();
     expect(requests).toHaveLength(1);
   });
 
@@ -309,7 +325,7 @@ describe("briefing run polling", () => {
 
     await advance(60_000);
 
-    expect(hook.result.current.unknown).toBe(true);
+    expect(hook.result.current.unknown).toBe("overdue");
     expect(requests).toHaveLength(1);
   });
 
@@ -319,7 +335,7 @@ describe("briefing run polling", () => {
       (job: BriefingJob) => {
         const first = follow(job);
         first.unmount();
-        vi.setSystemTime(Date.now() + 180_000);
+        vi.setSystemTime(Date.now() + 600_000);
         return follow(job);
       },
     ],
@@ -328,7 +344,7 @@ describe("briefing run polling", () => {
       (job: BriefingJob) => {
         const hook = follow(job);
         act(() => setOnline(false));
-        vi.setSystemTime(Date.now() + 180_000);
+        vi.setSystemTime(Date.now() + 600_000);
         act(() => setOnline(true));
         return hook;
       },
@@ -341,22 +357,22 @@ describe("briefing run polling", () => {
     await advance(60_000);
 
     expect(hook.result.current.job?.state).toBe("canceled");
-    expect(hook.result.current.unknown).toBe(false);
+    expect(hook.result.current.unknown).toBeNull();
     expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
     expect(requests).toHaveLength(1);
   });
 
-  test("resumes on a visible page, not on a hidden one", async () => {
+  test("asks on a visible page, not on a hidden one", async () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const hook = follow(makeRun("running"));
-    await advance(120_000);
+    await advance(PAST_END_MS);
     const polls = requests.length;
 
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await advance(0);
-    expect(hook.result.current.unknown).toBe(true);
+    expect(hook.result.current.unknown).toBe("overdue");
     expect(requests).toHaveLength(polls);
 
     visibility.mockReturnValue("visible");
@@ -364,7 +380,7 @@ describe("briefing run polling", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await advance(0);
-    expect(hook.result.current.unknown).toBe(false);
+    expect(hook.result.current.unknown).toBe("overdue");
     expect(requests).toHaveLength(polls + 1);
     visibility.mockRestore();
   });
@@ -428,19 +444,19 @@ describe("briefing run polling", () => {
     const job = makeRun("running");
     const hook = follow(job);
     act(() => setOnline(false));
-    await advance(120_000);
-    expect(hook.result.current.overdue).toBe(true);
+    await advance(360_000);
+    expect(hook.result.current.unknown).toBe("overdue");
 
     act(() => take(job, SNAPSHOT_ID, 2));
-    expect(hook.result.current.overdue).toBe(true);
+    expect(hook.result.current.doubt).not.toBeNull();
 
     act(() =>
       take(makeRun("running", { id: "00000000-0000-4000-8000-000000000a09" }), SNAPSHOT_ID, 3),
     );
-    expect(hook.result.current.overdue).toBe(false);
+    expect(hook.result.current.doubt).toBeNull();
   });
 
-  test("asks at once when online again, and the limit timer stays", async () => {
+  test("asks at once when online again, and the end stays", async () => {
     const hook = follow(makeRun("running"));
     act(() => setOnline(false));
     await advance(30_000);
@@ -450,8 +466,8 @@ describe("briefing run polling", () => {
 
     expect(requests).toHaveLength(1);
     expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
-    await advance(90_000);
-    expect(hook.result.current.overdue).toBe(true);
+    await advance(PAST_END_MS - 30_000);
+    expect(hook.result.current.unknown).toBe("overdue");
   });
 });
 
@@ -487,13 +503,13 @@ describe("the limit of a run", () => {
 
   async function passLimit() {
     const hook = follow(job);
-    await advance(120_000);
-    expect(hook.result.current.overdue).toBe(true);
+    await advance(PAST_END_MS);
+    expect(hook.result.current.unknown).toBe("overdue");
     return hook;
   }
 
   test.each([
-    ["a status check", async () => resumeBriefingRun(FLIGHT_ID)],
+    ["a status check", async () => void resumeBriefingRun(FLIGHT_ID)],
     ["focus", async () => void window.dispatchEvent(new Event("focus"))],
     [
       "a new sign-in",
@@ -509,23 +525,23 @@ describe("the limit of a run", () => {
     await act(after);
     await advance(3_000);
 
-    expect(hook.result.current.overdue).toBe(true);
+    expect(hook.result.current.doubt).not.toBeNull();
   });
 
   test("stays passed over unmount and remount", async () => {
     (await passLimit()).unmount();
 
-    expect(follow(job).result.current.overdue).toBe(true);
+    expect(follow(job).result.current.doubt).not.toBeNull();
   });
 
   test("passes while the run is not watched", async () => {
     follow(job).unmount();
-    await advance(120_000);
+    await advance(PAST_END_MS);
     const polls = asked;
 
     const hook = follow(job);
 
-    expect(hook.result.current.overdue).toBe(true);
+    expect(hook.result.current.doubt).not.toBeNull();
     await advance(0);
     expect(asked).toBe(polls + 1);
   });
@@ -541,13 +557,20 @@ describe("the limit of a run", () => {
   });
 
   test("is not moved by a device clock which steps forward", async () => {
+    // the Date header of each answer tells the server's clock
+    const serverAt = Date.now() - performance.now();
+    answerWith(() =>
+      statusResponse(job, SNAPSHOT_ID, '"1"', false, 1, {
+        Date: new Date(serverAt + performance.now()).toUTCString(),
+      }),
+    );
     const hook = follow(job);
     vi.setSystemTime(Date.now() + 3_600_000);
 
     await advance(3_000);
 
     expect(asked).toBe(2);
-    expect(hook.result.current.unknown).toBe(false);
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: null });
   });
 
   test.each([401, 404])("is unknown without a request after a %i", async (code) => {
@@ -560,7 +583,7 @@ describe("the limit of a run", () => {
     const hook = follow(job);
     await advance(0);
 
-    expect(hook.result.current.unknown).toBe(true);
+    expect(hook.result.current.unknown).toBe("silent");
     expect(asked).toBe(1);
   });
 
@@ -635,11 +658,11 @@ describe("a run after a 401", () => {
 
   test("is marked signed out although its result is unknown", async () => {
     const hook = follow(job);
-    await advance(120_000);
+    await advance(PAST_END_MS);
 
     act(() => pauseSignedOutRuns());
 
-    expect(hook.result.current).toMatchObject({ unknown: true, signedOut: true });
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", signedOut: true });
   });
 
   test("is not resumed offline", async () => {
@@ -654,7 +677,7 @@ describe("a run after a 401", () => {
 
   test("asks once again after a new sign-in when the result is unknown", async () => {
     const hook = follow(job);
-    await advance(120_000);
+    await advance(PAST_END_MS);
     act(() => pauseSignedOutRuns());
     const polls = asked;
 
@@ -662,20 +685,483 @@ describe("a run after a 401", () => {
     await advance(0);
 
     expect(asked).toBe(polls + 1);
-    expect(hook.result.current).toMatchObject({ unknown: false, overdue: true });
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", doubt: "overdue" });
   });
 
   test("is not polled and keeps its limit on focus", async () => {
     const hook = follow(job);
-    await advance(120_000);
+    await advance(PAST_END_MS);
     act(() => pauseSignedOutRuns());
     const polls = asked;
 
     await act(async () => void window.dispatchEvent(new Event("focus")));
     await advance(3_000);
 
-    expect(hook.result.current).toMatchObject({ unknown: true, signedOut: true });
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", signedOut: true });
     expect(asked).toBe(polls);
+  });
+});
+
+describe("the doubt about a run", () => {
+  let job: BriefingJob;
+  let asked: number;
+  let status: () => Response | Promise<Response>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    job = makeRun("running");
+    asked = 0;
+    status = () => statusResponse(job, SNAPSHOT_ID);
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => {
+        asked += 1;
+        return status();
+      }),
+    });
+  });
+
+  afterEach(() => {
+    setOnline(true);
+    vi.useRealTimers();
+  });
+
+  const fail = () => jsonResponse({ message: "boom" }, 500);
+  const hang = () => new Promise<Response>(() => {});
+  const inDoubt = { unknown: "silent", doubt: "silent" };
+  const confirmed = { unknown: null, doubt: null };
+
+  test("stays confirmed while the server answers 304 for 5 min", async () => {
+    const hook = follow(job);
+    await advance(1_000);
+    status = () => new Response(null, { status: 304 });
+
+    await advance(299_000);
+
+    expect(hook.result.current).toMatchObject(confirmed);
+    expect(asked).toBeGreaterThan(55);
+  });
+
+  test("is silent after 2 min without an answer, keeps polling, and the next answer ends it", async () => {
+    status = fail;
+    const hook = follow(job);
+
+    await advance(119_999);
+    expect(hook.result.current).toMatchObject(confirmed);
+    await advance(1);
+    expect(hook.result.current).toMatchObject(inDoubt);
+
+    const polls = asked;
+    status = () => statusResponse(job, SNAPSHOT_ID);
+    await advance(5_000);
+
+    expect(asked).toBeGreaterThan(polls);
+    expect(hook.result.current).toMatchObject(confirmed);
+  });
+
+  test("is stale at 2 min while the last request is still pending", async () => {
+    status = hang;
+    const hook = follow(job);
+
+    await advance(120_000);
+
+    expect(hook.result.current.doubt).not.toBeNull();
+  });
+
+  test("says silent at 2 min when a server which failed before now hangs", async () => {
+    status = fail;
+    const hook = follow(job);
+    await advance(100_000);
+    status = hang;
+
+    await advance(20_000);
+
+    expect(hook.result.current).toMatchObject(inDoubt);
+  });
+
+  // the device slept and performance.now() went on, while no request was made
+  test("asks before it says that a run is silent after a sleep", async () => {
+    const hook = follow(job);
+    await advance(1_000);
+    status = hang;
+    const now = performance.now.bind(performance);
+    const slept = vi.spyOn(performance, "now").mockImplementation(() => now() + 150_000);
+
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: expect.any(String) });
+    await advance(0);
+    expect(asked).toBe(2);
+    slept.mockRestore();
+  });
+
+  test.each([
+    ["the flight", () => take(job)],
+    [
+      "the flight list",
+      () => {
+        const flight = answer(job) as unknown as FlightList["items"][number];
+        receiveFlightList(
+          new QueryClient(),
+          { has_more: false, items: [flight] },
+          nextReadNumber(),
+        );
+      },
+    ],
+    [
+      "the activity list",
+      () => {
+        const item = { flight: { id: FLIGHT_ID }, job } as BriefingJobListItem;
+        reloadEndedRuns([item], new QueryClient());
+      },
+    ],
+  ])("counts an answer of %s", async (_name, receive) => {
+    status = fail;
+    const hook = follow(job);
+    await advance(119_000);
+
+    act(receive);
+    await advance(119_000);
+    expect(hook.result.current).toMatchObject(confirmed);
+    await advance(1_000);
+    expect(hook.result.current).toMatchObject(inDoubt);
+
+    act(receive);
+    expect(hook.result.current).toMatchObject(confirmed);
+  });
+
+  test.each([
+    ["data which is only shown again", (hook: ReturnType<typeof follow>) => hook.rerender()],
+    [
+      "the activity list with another run",
+      () => {
+        const other = { ...job, id: "00000000-0000-4000-8000-000000000a09" };
+        const item = { flight: { id: FLIGHT_ID }, job: other } as BriefingJobListItem;
+        reloadEndedRuns([item], new QueryClient());
+      },
+    ],
+    ["an outdated answer", () => take(job, SNAPSHOT_ID, 0)],
+    [
+      "the answer to a save",
+      () => void receiveSavedFlight(new QueryClient(), answer(job), nextReadNumber()),
+    ],
+  ])("does not count %s", async (_name, receive) => {
+    status = fail;
+    const queryClient = new QueryClient();
+    const hook = renderHook(() => useBriefingRun(FLIGHT_ID, answer(job)), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    }) as unknown as ReturnType<typeof follow>;
+    await advance(119_000);
+
+    act(() => receive(hook));
+    await advance(1_000);
+
+    expect(hook.result.current).toMatchObject(inDoubt);
+  });
+
+  test("does not count an outdated status answer", async () => {
+    take(job, SNAPSHOT_ID, 5);
+    const hook = follow(job);
+
+    await advance(120_000);
+
+    expect(hook.result.current).toMatchObject(inDoubt);
+  });
+
+  test.each([
+    ["back", -3_600_000],
+    ["forward", 100_000],
+  ])("measures the silence over a device clock which steps %s", async (_name, stepMs) => {
+    status = fail;
+    const hook = follow(job);
+    vi.setSystemTime(Date.now() + stepMs);
+
+    await advance(119_999);
+    expect(hook.result.current).toMatchObject(confirmed);
+    await advance(1);
+    expect(hook.result.current).toMatchObject(inDoubt);
+  });
+
+  test("keeps the end over an answer which shows the run as active", async () => {
+    const hook = follow(job);
+    await advance(PAST_END_MS);
+
+    act(() => take(job, SNAPSHOT_ID, 2));
+
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", doubt: "overdue" });
+  });
+
+  test("asks once for focus and visibility of one return", async () => {
+    follow(job);
+    await advance(PAST_END_MS);
+    const polls = asked;
+    status = hang;
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await advance(60_000);
+
+    expect(asked).toBe(polls + 1);
+  });
+
+  // the device slept: the server's clock went on, the timers and performance.now() did not
+  test("asks before it says that a run ended while the device slept", async () => {
+    const hook = follow(job);
+    let respond: ((response: Response) => void) | undefined;
+    status = () =>
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      });
+    vi.setSystemTime(Date.now() + 600_000);
+
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+
+    expect(asked).toBe(1);
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: expect.any(String) });
+    await act(async () => respond?.(statusResponse(job, SNAPSHOT_ID)));
+    await advance(0);
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", doubt: "overdue" });
+  });
+
+  test("asks again when a request from before the doubt fails", async () => {
+    const rejects: (() => void)[] = [];
+    status = () =>
+      new Promise<Response>((resolve) => {
+        rejects.push(() => resolve(fail()));
+      });
+    const hook = follow(job);
+    await advance(1_000);
+    vi.setSystemTime(Date.now() + 600_000);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+
+    await act(async () => rejects[0]?.());
+    await advance(0);
+    expect(asked).toBe(2);
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: expect.any(String) });
+
+    await act(async () => rejects[1]?.());
+    await advance(0);
+    expect(hook.result.current.unknown).toBe("overdue");
+  });
+
+  test("is stale at once when a reload finds it past its end", async () => {
+    status = hang;
+    job = makeRun("running", { enqueued_at: new Date(Date.now() - 420_000).toISOString() });
+
+    const hook = follow(job);
+
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: expect.any(String) });
+    await advance(0);
+    expect(asked).toBe(1);
+  });
+
+  test("ends at expires_at while offline", async () => {
+    const hook = follow(job);
+    act(() => setOnline(false));
+    await advance(120_000);
+    expect(hook.result.current).toMatchObject(inDoubt);
+
+    await advance(239_999);
+    expect(hook.result.current.unknown).toBe("silent");
+    await advance(1);
+    expect(hook.result.current.unknown).toBe("overdue");
+  });
+
+  // the answers of the server wait until the test sends them
+  function holdStatus() {
+    const answers: ((response: Response) => void)[] = [];
+    status = () =>
+      new Promise<Response>((resolve) => {
+        answers.push(resolve);
+      });
+    return answers;
+  }
+
+  test("asks again when a request from before the end is answered after it", async () => {
+    const hook = follow(job);
+    await advance(386_000);
+    const answers = holdStatus();
+    await advance(5_000);
+    const polls = asked;
+
+    await act(async () => answers[0]?.(statusResponse(job, SNAPSHOT_ID)));
+    await advance(0);
+
+    expect(asked).toBe(polls + 1);
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: expect.any(String) });
+    await act(async () => answers[1]?.(statusResponse(job, SNAPSHOT_ID)));
+    await advance(0);
+    expect(hook.result.current.unknown).toBe("overdue");
+  });
+
+  test("does not take an answer from before a sleep for the server's clock", async () => {
+    const hook = follow(job);
+    const answers = holdStatus();
+    await advance(1_000);
+    const date = new Date().toUTCString();
+    vi.setSystemTime(Date.now() + 600_000);
+
+    await act(async () =>
+      answers[0]?.(statusResponse(job, SNAPSHOT_ID, '"1"', false, 1, { Date: date })),
+    );
+    await advance(0);
+
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: expect.any(String) });
+    expect(asked).toBe(2);
+  });
+
+  // the device slept, and the timer of the next poll fires before the one of the limit
+  test("asks once when the next poll fires first after a sleep", async () => {
+    const hook = follow(job);
+    await advance(1_000);
+    const answers = holdStatus();
+    const now = performance.now.bind(performance);
+    const slept = vi.spyOn(performance, "now").mockImplementation(() => now() + 150_000);
+
+    await advance(2_000);
+
+    expect(asked).toBe(2);
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: "silent" });
+    await act(async () => answers[0]?.(fail()));
+    await advance(0);
+    expect(asked).toBe(2);
+    expect(hook.result.current).toMatchObject(inDoubt);
+    slept.mockRestore();
+  });
+
+  test("does not repeat the question while offline", async () => {
+    const hook = follow(job);
+    const answers = holdStatus();
+    await advance(1_000);
+    vi.setSystemTime(Date.now() + 600_000);
+    // the browser knows it before its event arrives
+    setOnline(false, { notify: false });
+
+    await act(async () => answers[0]?.(fail()));
+    await advance(0);
+
+    expect(asked).toBe(1);
+    expect(hook.result.current.unknown).toBe("overdue");
+  });
+
+  test("keeps the doubt over an answer after expires_at, and polls on", async () => {
+    status = fail;
+    const hook = follow(job);
+    await advance(359_000);
+    status = () => statusResponse(job, SNAPSHOT_ID);
+
+    await advance(5_000);
+
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", doubt: "overdue" });
+    const polls = asked;
+    await advance(20_000);
+    expect(asked).toBe(polls + 4);
+    await advance(60_000);
+    expect(asked).toBeLessThan(polls + 8);
+  });
+
+  test("stays confirmed until 30 s after expires_at when it was never in doubt", async () => {
+    const hook = follow(job);
+
+    await advance(389_999);
+    expect(hook.result.current).toMatchObject(confirmed);
+    await advance(1);
+
+    expect(hook.result.current.doubt).toBe("overdue");
+  });
+
+  // the timer of the limit is late, as in a hidden page
+  test("calls a run silent at once when its last failure is a few seconds older", async () => {
+    status = fail;
+    const hook = follow(job);
+    await advance(119_000);
+    status = hang;
+    const now = performance.now.bind(performance);
+    const late = vi.spyOn(performance, "now").mockImplementation(() => now() + 37_000);
+
+    await advance(1_000);
+
+    expect(hook.result.current).toMatchObject(inDoubt);
+    late.mockRestore();
+  });
+
+  // a fresh module, as the tests above have added the window listeners already
+  test("latches an offline end for a run which no view has watched", async () => {
+    vi.resetModules();
+    const fresh = await import("@/lib/briefing-runs");
+    const flight = answer(job) as unknown as FlightList["items"][number];
+    fresh.receiveFlightList(
+      new QueryClient(),
+      { has_more: false, items: [flight] },
+      fresh.nextReadNumber(),
+    );
+    act(() => setOnline(false));
+    await advance(370_000);
+    await act(async () => setOnline(true));
+
+    const hook = renderHook(() => fresh.useBriefingRun(FLIGHT_ID, null), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+      ),
+    });
+
+    expect(hook.result.current.doubt).toBe("overdue");
+    hook.unmount();
+    fresh.resetBriefingRuns();
+  });
+
+  async function reconnectAfterOfflineEnd() {
+    act(() => setOnline(false));
+    await advance(370_000);
+    await act(async () => setOnline(true));
+    await advance(0);
+  }
+
+  test("polls on until the grace has passed when back online, and stays in doubt", async () => {
+    const hook = follow(job);
+    await reconnectAfterOfflineEnd();
+    const polls = asked;
+
+    await advance(10_000);
+    expect(asked).toBeGreaterThan(polls);
+    expect(hook.result.current).toMatchObject({ unknown: "overdue", doubt: "overdue" });
+    status = () => statusResponse(makeRun("expired"), SNAPSHOT_ID, '"2"', true, 2);
+    await advance(5_000);
+
+    expect(hook.result.current).toMatchObject({ unknown: null, doubt: null });
+    expect(hook.result.current.job?.state).toBe("expired");
+  });
+
+  test("stops polling after the grace when the run never ends", async () => {
+    follow(job);
+    await reconnectAfterOfflineEnd();
+    await advance(30_000);
+    const polls = asked;
+
+    await advance(60_000);
+
+    expect(asked).toBe(polls);
+  });
+
+  test("keeps the doubt of an offline end for a run which nobody watched", async () => {
+    follow(job).unmount();
+    await reconnectAfterOfflineEnd();
+
+    act(() => take(job, SNAPSHOT_ID, 2));
+
+    expect(follow(job).result.current.doubt).not.toBeNull();
+  });
+
+  test("is stale when nobody watched it while it went silent", async () => {
+    status = hang;
+    follow(job).unmount();
+    await advance(120_000);
+
+    expect(follow(job).result.current.doubt).not.toBeNull();
   });
 });
 
@@ -857,7 +1343,7 @@ describe("a session which changes while a flight is shown", () => {
     expect(polls).toBe(1);
     await advance(120_000);
 
-    expect(hook.result.current.unknown).toBe(true);
+    expect(hook.result.current.unknown).toBe("silent");
     vi.useRealTimers();
   });
 });

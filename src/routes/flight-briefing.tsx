@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { AlertCircle, ArrowLeft, Clock, Pencil, RefreshCw, Trash2, WifiOff } from "lucide-react";
-import { Fragment, type Ref, useEffect, useId, useRef, useState } from "react";
+import { Fragment, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
   type BriefingJob,
@@ -62,16 +62,18 @@ import {
   goneAerodromeMessage,
   inSession,
   isAerodromeGone,
-  isResultUnknown,
   lateRefreshFailureMessage,
   nextReadNumber,
   readFlightLists,
   receiveFlight,
+  receiveSavedFlight,
   refreshFailureMessage,
   removeFromLists,
   requestRefresh,
+  resultUnknownReason,
   resumeBriefingRun,
   SessionEndedError,
+  type UnknownReason,
   useBriefingRun,
 } from "@/lib/briefing-runs";
 import {
@@ -87,6 +89,7 @@ import {
   resolveEffectiveChangeTo,
   resolveEffectiveFindingRating,
   resolveFlightTrust,
+  SLOW_RUN_AFTER_MS,
   stopFlightRetrying,
   useFlightFailureState,
 } from "@/lib/briefing-trust";
@@ -310,18 +313,84 @@ function describeChangedProfiles(changed: readonly ChangedProfile[]): string {
   return `${subject} changed after this briefing.`;
 }
 
+// a longer timer fires at once
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+const SLOW_RUN_TITLE = "Taking longer than expected";
+const SLOW_RUN_DETAIL = "You can leave this page; the check continues.";
+
+// becomes true by itself, also when no answer changes meanwhile; it changes no rating
+function useIsSlowRun(job: BriefingJob | null): boolean {
+  const [, setDueCount] = useState(0);
+  const dueInMs =
+    job && isActiveRun(job)
+      ? Date.parse(job.enqueued_at) + SLOW_RUN_AFTER_MS - toServerTimeMs()
+      : Number.NaN;
+  // after every render, as the server's clock is measured anew with each answer
+  useEffect(() => {
+    if (dueInMs > 0) {
+      const timer = setTimeout(
+        () => setDueCount((count) => count + 1),
+        Math.min(dueInMs, MAX_TIMER_DELAY_MS),
+      );
+      return () => clearTimeout(timer);
+    }
+  });
+  return dueInMs <= 0;
+}
+
+function ActivityLink({ ref }: { ref: Ref<HTMLAnchorElement> }) {
+  return (
+    <Link
+      ref={ref}
+      to="/activity"
+      className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 text-sm font-semibold text-primary transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      Open Activity
+    </Link>
+  );
+}
+
+const UNKNOWN_CHECK = {
+  silent: "The server has not confirmed the check for 2 minutes. It may still finish.",
+  overdue: "The check should have ended by now, but the server has not reported a result.",
+} as const satisfies Record<UnknownReason, string>;
+
+const UNKNOWN_REFRESH = {
+  silent: "The server has not confirmed the refresh for 2 minutes. It may still finish.",
+  overdue: "The refresh should have ended by now, but the server has not reported a result.",
+} as const satisfies Record<UnknownReason, string>;
+
+// what ends the stale GREEN of a doubted run; after a failed refresh only a successful one does
+const STALE_UNTIL = {
+  silent: "GREEN ratings are shown as stale until the server answers.",
+  overdue: "GREEN ratings are shown as stale until the check ends.",
+} as const satisfies Record<UnknownReason, string>;
+
+// what `Check status` brought, where the result stays unknown
+function describeStatusCheck(outcome: "running" | "no_answer", hasBriefing: boolean): string {
+  if (outcome === "no_answer") {
+    return "The server did not answer. Try again.";
+  }
+  return hasBriefing
+    ? "The server still reports the refresh as running. You can cancel it and refresh again."
+    : "The server still reports the check as running. You can cancel it and check again.";
+}
+
 function firstRunNotice(
   job: BriefingJob | null,
-  unknown: boolean,
+  unknown: UnknownReason | null,
+  isSlow: boolean,
   aerodrome: string | null | undefined,
 ) {
   if (isActiveRun(job)) {
-    return unknown
-      ? {
-          title: "Result unknown",
-          detail: "The check is taking longer than 2 minutes. It may still finish on the server.",
-        }
-      : { title: "Checking weather", detail: job ? describeProgress(job.progress) : null };
+    const progress = job ? describeProgress(job.progress) : null;
+    if (unknown) {
+      return { title: "Result unknown", detail: UNKNOWN_CHECK[unknown] };
+    }
+    return isSlow
+      ? { title: SLOW_RUN_TITLE, detail: `${progress} ${SLOW_RUN_DETAIL}` }
+      : { title: "Checking weather", detail: progress };
   }
   if (job?.state === "canceled") {
     return { title: "Check canceled", detail: "No briefing was created for this flight." };
@@ -355,13 +424,13 @@ function OfflineBriefingBanner({
   asOfLabel: string;
   hasPriorOnlineFailure: boolean;
   isFetchFailure: boolean;
-  // the only trouble is a run past the limit, so that nothing is known to have failed
+  // nothing is known to have failed; the notice of the run says what is unknown
   isResultUnknown: boolean;
 }) {
   const message = !hasBriefing
     ? "Offline. Reconnect to check the weather or update the status."
     : isResultUnknown
-      ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. The result of the last refresh is unknown; showing cached briefing as stale. The app checks it after you reconnect.`
+      ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. Showing cached briefing as stale.`
       : hasPriorOnlineFailure
         ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. ${
             isFetchFailure
@@ -503,6 +572,14 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const offlineBannerRef = useRef<HTMLDivElement | null>(null);
   const userActionRef = useRef<"refresh" | "retry" | "cancel" | null>(null);
   const runNoticeRef = useRef<HTMLDivElement | null>(null);
+  // a button of the run notice which goes while it has the focus leaves it to the notice
+  const keepFocusInNotice = useCallback((element: HTMLElement | null) => {
+    return () => {
+      if (element && document.activeElement === element) {
+        runNoticeRef.current?.focus();
+      }
+    };
+  }, []);
   const requestNoticeRef = useRef<HTMLDivElement | null>(null);
   const cooldownNoticeRef = useRef<HTMLDivElement | null>(null);
   const followedRunRef = useRef<string | null>(null);
@@ -515,7 +592,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const mutationsBlocked = isOffline || isSessionExpired;
 
   const storeFlight = (answer: FlightDetail, readNumber: number) => {
-    const received = receiveFlight(queryClient, answer, readNumber);
+    const received = receiveSavedFlight(queryClient, answer, readNumber);
     queryClient.setQueryData(flightDetailQueryKey(answer.id), received.flight);
     return received;
   };
@@ -729,10 +806,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const knownState = `${job?.id}/${run.report?.snapshotId}`;
   const requestFailure = failedRequest?.known === knownState ? failedRequest.message : null;
   const isRunActive = isActiveRun(job);
+  const isSlowRun = useIsSlowRun(job);
 
   const baseTrust = resolveFlightTrust({
     report: run.report,
-    isOverdue: run.overdue,
+    isInDoubt: run.doubt !== null,
     flightId,
     snapshot: flightQuery.data?.latest_snapshot ?? null,
     nowMs: deviceNow.getTime(),
@@ -752,7 +830,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       !refreshMutation.isPending,
     PROFILE_CHECK_NOTICE_MS,
   );
-  const isUnknown = isResultUnknown(run, baseTrust);
+  const unknownReason = resultUnknownReason(run, baseTrust);
+  const isUnknown = unknownReason !== null;
   const isLimitOnly = baseTrust.isTimeoutFailure && !(run.report && isReportedFailure(run.report));
   const isCoolingDown = cooldown !== null;
   const pausedNotice =
@@ -1010,19 +1089,36 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       {cancelMutation.isPending ? "Canceling..." : "Cancel"}
     </Button>
   );
+  const isCheckingStatus = run.statusCheck === "pending";
+  const checkStatus = async () => {
+    // a final result takes the button away, so the focus moves on as after a refresh
+    userActionRef.current = "refresh";
+    const isAnswered = await resumeBriefingRun(flightId);
+    if (isAnswered !== null && userActionRef.current === "refresh") {
+      userActionRef.current = null;
+    }
+  };
   const checkStatusButton = (
     <Button
+      ref={keepFocusInNotice}
       type="button"
-      disabled={mutationsBlocked}
-      onClick={() => {
-        userActionRef.current = "refresh";
-        resumeBriefingRun(flightId);
-      }}
-      className="min-h-11 px-4 font-semibold"
+      disabled={mutationsBlocked || isCheckingStatus}
+      // disabled by its own request, it keeps the focus
+      focusableWhenDisabled={isCheckingStatus}
+      onClick={() => void checkStatus()}
+      className="min-h-11 px-4 font-semibold aria-disabled:opacity-50"
     >
-      Check status
+      {isCheckingStatus ? "Checking..." : "Check status"}
     </Button>
   );
+  // present before it has something to say, so that screen readers announce it
+  const statusCheckResult = isUnknown ? (
+    <p role="status" className="text-xs font-semibold text-foreground empty:-mt-3">
+      {run.statusCheck && run.statusCheck !== "pending"
+        ? describeStatusCheck(run.statusCheck, Boolean(flightQuery.data?.latest_snapshot))
+        : null}
+    </p>
+  ) : null;
   const loadButton = (
     <Button
       type="button"
@@ -1149,7 +1245,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       ? { title: "Checking weather", detail: "Starting the check." }
       : baseTrust.isOutdated
         ? { title: "Check finished", detail: "Loading the briefing..." }
-        : firstRunNotice(job, isUnknown, flight.target_aerodrome);
+        : firstRunNotice(job, unknownReason, isSlowRun, flight.target_aerodrome);
     const runAction = (
       <Button
         type="button"
@@ -1248,6 +1344,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           ref={runNoticeRef}
           title={notice.title}
           detail={[followingNotice, notice.detail, pausedNotice].filter(Boolean).join(" ")}
+          tone={isRunActive && isUnknown && !isStarting ? "error" : "plain"}
           role={isFailedRun(job) && !isStarting ? "alert" : "status"}
           busy={isStarting || (isRunActive && !isUnknown && !run.paused)}
           actions={
@@ -1256,6 +1353,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             ) : isRunActive ? (
               <>
                 {isUnknown ? checkStatusButton : null}
+                {isSlowRun && !isUnknown && !isStarting ? (
+                  <ActivityLink ref={keepFocusInNotice} />
+                ) : null}
                 {cancelButton}
               </>
             ) : job?.state === "succeeded" || !canRetryRequest ? null : (
@@ -1264,6 +1364,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           }
         >
           {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
+          {statusCheckResult}
           <p className="font-mono text-xs text-muted-foreground">
             {`ETD ${etdDateTimeLabel}${windowLabel ? ` · Window ${windowLabel}` : ""}`}
           </p>
@@ -1282,6 +1383,19 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       </div>
     );
   }
+
+  // after a failed refresh or read neither an answer nor the end of the run brings GREEN back
+  const untilRecovery = `GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`;
+  const unknownNotice =
+    isRunActive && !refreshMutation.isPending && unknownReason
+      ? `${UNKNOWN_REFRESH[unknownReason]} ${isLimitOnly ? STALE_UNTIL[unknownReason] : untilRecovery}`
+      : null;
+  const staleSentence = !baseTrust.hasPriorOnlineFailure
+    ? null
+    : isLimitOnly
+      ? // while the app still asks; without a doubt of the poller the trust found the end passed
+        STALE_UNTIL[run.doubt ?? "overdue"]
+      : untilRecovery;
 
   const isClockBehind = baseTrust.isClockBehind;
   const forceStale = baseTrust.forceStale;
@@ -1398,53 +1512,42 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         />
       ) : null}
 
-      {isRunPending ? (
+      {/* one element from the start of a refresh to an unknown result, so that the focus stays and
+          a screen reader hears the new title */}
+      {refreshMutation.isPending || isRunActive ? (
         <RunNotice
           ref={runNoticeRef}
-          tone="info"
+          tone={unknownNotice ? "error" : "info"}
           busy={isSpinning}
-          title="Refreshing"
-          detail={[
-            followingNotice,
-            isRunActive && job ? describeProgress(job.progress) : null,
-            "Showing the previous briefing.",
-            baseTrust.hasPriorOnlineFailure
-              ? `GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`
-              : null,
-            pausedNotice,
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          actions={isRunActive ? cancelButton : null}
-        >
-          {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
-        </RunNotice>
-      ) : null}
-
-      {isRunActive &&
-      isUnknown &&
-      !refreshMutation.isPending &&
-      baseTrust.bannerMode !== "offline" ? (
-        <RunNotice
-          ref={errorBannerRef}
-          role="alert"
-          tone="error"
-          title="Result unknown"
-          detail={[
-            "The refresh is taking longer than 2 minutes. It may still finish on the server.",
-            "GREEN ratings are shown as stale until a refresh succeeds.",
-            pausedNotice,
-          ]
+          title={unknownNotice ? "Result unknown" : isSlowRun ? SLOW_RUN_TITLE : "Refreshing"}
+          detail={(unknownNotice
+            ? [unknownNotice, pausedNotice]
+            : [
+                followingNotice,
+                isRunActive && job ? describeProgress(job.progress) : null,
+                isSlowRun ? SLOW_RUN_DETAIL : null,
+                "Showing the previous briefing.",
+                staleSentence,
+                pausedNotice,
+              ]
+          )
             .filter(Boolean)
             .join(" ")}
           actions={
-            <>
-              {checkStatusButton}
-              {cancelButton}
-            </>
+            isRunActive ? (
+              <>
+                {unknownNotice ? (
+                  checkStatusButton
+                ) : isSlowRun ? (
+                  <ActivityLink ref={keepFocusInNotice} />
+                ) : null}
+                {cancelButton}
+              </>
+            ) : null
           }
         >
-          {job ? <StationProgress key={job.id} progress={job.progress} /> : null}
+          {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
+          {statusCheckResult}
         </RunNotice>
       ) : null}
 
