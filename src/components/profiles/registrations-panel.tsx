@@ -113,7 +113,7 @@ export function RegistrationsPanel({
         <div>
           <h2 className="text-base font-bold tracking-tight">Registrations</h2>
           <p className="text-sm text-muted-foreground">
-            Star an active aircraft to pre-fill Quick Check and New Flight.
+            Star an active aircraft to pre-fill Quick Check and New Route.
           </p>
         </div>
         <Button

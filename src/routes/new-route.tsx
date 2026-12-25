@@ -1,0 +1,896 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { cn } from "cn";
+import { AlertCircle, FileUp, RefreshCw, WifiOff } from "lucide-react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
+
+import {
+  type AerodromeList,
+  type ErrorCode,
+  listAerodromes,
+  listRegistrations,
+  type RegistrationList,
+  type RouteAlternate,
+  type RoutePreview,
+  type RoutePreviewRequest,
+} from "@/api";
+import { useDeviceClock } from "@/components/aviation/staleness";
+import { DepartureFields } from "@/components/departure-fields";
+import { LockedFields } from "@/components/locked-fields";
+import { ReadFailedNotice } from "@/components/read-failed-notice";
+import { RouteLegs } from "@/components/route/route-legs";
+import { RoutePreviewNotes } from "@/components/route/route-preview-notes";
+import { RouteSelect } from "@/components/route/route-select";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  extractValidationMessages,
+  isApiErrorCode,
+  isApiErrorStatus,
+  toServerTimeMs,
+  unwrapApiResult,
+} from "@/lib/api-client";
+import { useAuth } from "@/lib/auth";
+import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
+import { routeSubmit, SESSION_ENDED_REFUSAL, useRouteSubmitState } from "@/lib/flight-submit";
+import { placeLabel } from "@/lib/flights";
+import { focusAlertIfSafe } from "@/lib/focus";
+import { useIsOffline } from "@/lib/online";
+import {
+  AERODROMES_QUERY_KEY,
+  aerodromesQueryKey,
+  REGISTRATIONS_QUERY_KEY,
+} from "@/lib/query-keys";
+import {
+  canRetryHelp,
+  describePreviewFailure,
+  describeRefusedRoute,
+  type RouteFiles,
+  type RouteProblem,
+  readRouteFiles,
+} from "@/lib/route-import";
+import { describeLimit, MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH } from "@/lib/text-limit";
+import {
+  combineUtcDateAndTime,
+  splitIsoToUtcDateAndTime,
+  type TimeDisplay,
+  tryFormatAviationDateTime,
+} from "@/lib/time";
+import { useRoutePreview } from "@/lib/use-route-preview";
+
+const ROUTE_TOAST_ID = "route-import";
+
+interface Entries {
+  // null while the pilot has typed none, so that the preview can name the route
+  name: string | null;
+  description: string;
+  date: string;
+  time: string;
+  isEtdEntered: boolean;
+  // null for the aircraft the preview picks
+  registrationId: string | null;
+  // null for the alternate of the file, "none" for no alternate
+  alternate: string | null;
+}
+
+const NO_ENTRIES: Entries = {
+  name: null,
+  description: "",
+  date: "",
+  time: "",
+  isEtdEntered: false,
+  registrationId: null,
+  alternate: null,
+};
+
+function buildPreviewBody(files: RouteFiles, entries: Entries): RoutePreviewRequest {
+  const etd = entries.isEtdEntered ? combineUtcDateAndTime(entries.date, entries.time) : null;
+  return {
+    flightplan_xml: files.flightplanXml,
+    ...(files.gpxXml === undefined ? {} : { gpx_xml: files.gpxXml }),
+    ...(entries.registrationId ? { registration_id: entries.registrationId } : {}),
+    ...(etd ? { etd_utc: etd.toISOString() } : {}),
+    // left out while unchanged, as then the one of the file counts
+    ...(entries.alternate === null
+      ? {}
+      : { alternate_icao: entries.alternate === "none" ? null : entries.alternate }),
+  };
+}
+
+function describeAlternateOption(alternate: RouteAlternate): string {
+  const { icao, name } = alternate;
+  const label = icao
+    ? [icao, name].filter(Boolean).join(" ")
+    : (placeLabel(alternate) ?? "Alternate of the file");
+  return alternate.reference_data ? label : `${label} (no aerodrome data)`;
+}
+
+// what other files are read with again; the alternate is the one of the new files
+type KeptEntry = "registration_id" | "etd_utc";
+
+const ENTRY_NAMES: Record<KeptEntry, string> = {
+  registration_id: "aircraft",
+  etd_utc: "ETD",
+};
+
+const ENTRY_DEFAULTS: Record<KeptEntry, Partial<Entries>> = {
+  registration_id: { registrationId: null },
+  etd_utc: { isEtdEntered: false, date: "", time: "" },
+};
+
+function findRefusedEntry(error: unknown, body: RoutePreviewRequest): KeptEntry | undefined {
+  const fields: unknown[] = extractValidationMessages(error).map(({ field }) => field);
+  if (isApiErrorCode(error, "registration_not_found")) {
+    fields.push("registration_id");
+  }
+  return (Object.keys(ENTRY_NAMES) as KeptEntry[]).find(
+    (entry) => body[entry] !== undefined && fields.includes(entry),
+  );
+}
+
+function hasCode(error: unknown, code: string): boolean {
+  return (
+    isApiErrorCode(error, code as ErrorCode) ||
+    extractValidationMessages(error).some((message) => message.code === code)
+  );
+}
+
+function describeEtdNote({
+  preview,
+  isEtdEntered,
+  isEtdOver,
+  isCurrent,
+}: {
+  preview: RoutePreview | null;
+  isEtdEntered: boolean;
+  // by the clock
+  isEtdOver: boolean;
+  // whether the preview is the one of the entries
+  isCurrent: boolean;
+}): string | null {
+  if (!preview) {
+    return null;
+  }
+  if (!isEtdEntered) {
+    return preview.file_etd_utc ? null : "The file has no ETD.";
+  }
+  const isPastByPreview = isCurrent && preview.warnings.some(({ code }) => code === "etd_in_past");
+  if (!isEtdOver && !isPastByPreview) {
+    return null;
+  }
+  const consequence = isPastByPreview ? ", so the preview has no arrival times" : "";
+  return `This ETD is in the past${consequence}. A briefing can be created until its departure window has ended.`;
+}
+
+function describeBlocked({
+  isOffline,
+  isSessionExpired,
+  isReading,
+  isUpdating,
+  failure,
+  missing,
+  passedFileEtd,
+  hasNoTimes,
+  isTextTooLong,
+}: {
+  isOffline: boolean;
+  isSessionExpired: boolean;
+  isReading: boolean;
+  isUpdating: boolean;
+  failure: string | null;
+  missing: string[];
+  passedFileEtd: string | null;
+  hasNoTimes: boolean;
+  isTextTooLong: boolean;
+}): string | null {
+  if (isOffline) {
+    return "Offline: a briefing can be created once you are online again.";
+  }
+  if (isSessionExpired) {
+    return "Sign in again to create the briefing.";
+  }
+  if (isReading) {
+    return "The files are being read.";
+  }
+  if (isUpdating) {
+    return "The times are being updated.";
+  }
+  if (failure) {
+    return failure;
+  }
+  if (missing.length > 0) {
+    return `Still missing: ${missing.join(", ")}.`;
+  }
+  if (passedFileEtd) {
+    return passedFileEtd;
+  }
+  if (hasNoTimes) {
+    return "The aircraft has no usable cruise speed. Set one in Aircraft & Profiles or choose another aircraft.";
+  }
+  return isTextTooLong ? "Shorten the name or the description." : null;
+}
+
+// the arrival times of an ETD which is being entered are not those of the entry
+function withoutArrivals(preview: RoutePreview): RoutePreview {
+  return { ...preview, totals: { ...preview.totals, eta_utc: null, alternate_eta_utc: null } };
+}
+
+function describeCreateRefusal(error: unknown): string | null {
+  if (isApiErrorStatus(error, 401)) {
+    return SESSION_ENDED_REFUSAL;
+  }
+  const problem = describeRefusedRoute(error);
+  return problem && `No flight was created. ${problem.title}. ${problem.text}`;
+}
+
+function ProblemCard({ problem, onRetry }: { problem: RouteProblem; onRetry?: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="font-bold">{problem.title}</p>
+          <p className="text-foreground">{problem.text}</p>
+        </div>
+      </div>
+      {onRetry ? (
+        <Button type="button" variant="outline" onClick={onRetry} className="min-h-11">
+          Try again
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function NewRoutePage() {
+  const auth = useAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const isOffline = useIsOffline();
+  const deviceNow = useDeviceClock(30_000);
+  const timeDisplay: TimeDisplay = auth.settings?.time_display ?? "utc";
+  const isSessionExpired = auth.status === "session-expired";
+
+  const [files, setFiles] = useState<RouteFiles | null>(null);
+  const [fileProblem, setFileProblem] = useState<RouteProblem | null>(null);
+  const [isReading, setIsReading] = useState(false);
+  const [entries, setEntries] = useState(NO_ENTRIES);
+  const [fileAlternate, setFileAlternate] = useState<RouteAlternate | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const selectionRef = useRef(0);
+  const statusRef = useRef<HTMLDivElement | null>(null);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const wasPendingRef = useRef(false);
+
+  const submit = useRouteSubmitState();
+  const isPending = submit.status === "pending";
+  // the entries which were left out because the route could not be read with them
+  const [dropped, setDropped] = useState<string[]>([]);
+
+  // whether the list of aircraft may be read again: once for each preview, or a list which stays the
+  // same would be read without end
+  const isListReadDueRef = useRef(false);
+  // nothing is sent again for an aircraft which is gone or inactive
+  const [refusedAircraft, setRefusedAircraft] = useState<{ id: string; listedAt: number }[]>([]);
+  const readListedAt = () => queryClient.getQueryState(REGISTRATIONS_QUERY_KEY)?.dataUpdatedAt ?? 0;
+  const dropRefusedAircraft = (failure: unknown, id: string | null | undefined): boolean => {
+    const isRefused =
+      hasCode(failure, "registration_not_found") || hasCode(failure, "inactive_registration");
+    if (isRefused) {
+      // the refusal has the list read already
+      isListReadDueRef.current = false;
+      setEntries((current) => ({ ...current, registrationId: null }));
+      if (id) {
+        setRefusedAircraft((current) => [...current, { id, listedAt: readListedAt() }]);
+      }
+    }
+    return isRefused;
+  };
+  // the failure after which another try helps, as it goes without the pick
+  const [droppedPickBy, setDroppedPickBy] = useState<unknown>(null);
+  const onPreviewError = (failure: unknown, body: RoutePreviewRequest, hadPreview: boolean) => {
+    // the next request leaves the choice to the server
+    if (dropRefusedAircraft(failure, body.registration_id)) {
+      setDroppedPickBy(body.registration_id ? failure : null);
+      void queryClient.invalidateQueries({ queryKey: REGISTRATIONS_QUERY_KEY });
+    }
+    if (hasCode(failure, "aerodrome_not_found")) {
+      void queryClient.invalidateQueries({ queryKey: AERODROMES_QUERY_KEY });
+    }
+    // without a preview there is no form which could change the entry
+    const entry = hadPreview ? undefined : findRefusedEntry(failure, body);
+    if (!entry) {
+      return undefined;
+    }
+    const next = { ...body };
+    delete next[entry];
+    const problem = describePreviewFailure(failure);
+    setEntries((current) => ({ ...current, ...ENTRY_DEFAULTS[entry] }));
+    setDropped((current) => [...current, `${ENTRY_NAMES[entry]} (${problem.title})`]);
+    return next;
+  };
+  const onPreview = (answer: RoutePreview, body: RoutePreviewRequest) => {
+    isListReadDueRef.current = true;
+    if (body.alternate_icao === undefined) {
+      setFileAlternate(answer.alternate ?? null);
+    }
+    // without an entry of the pilot the fields are those of the answer, also when it has none
+    const split = (answer.etd_utc && splitIsoToUtcDateAndTime(answer.etd_utc)) || {
+      date: "",
+      time: "",
+    };
+    setEntries((current) => (current.isEtdEntered ? current : { ...current, ...split }));
+  };
+  const { preview, isUpdating, error, request, reset, hasAnswer } = useRoutePreview(
+    onPreview,
+    onPreviewError,
+  );
+
+  const registrationsQuery = useQuery<RegistrationList>({
+    queryKey: REGISTRATIONS_QUERY_KEY,
+    networkMode: "always",
+    queryFn: async ({ signal }) => unwrapApiResult(await listRegistrations({ signal })),
+  });
+  const aerodromesQuery = useQuery<AerodromeList>({
+    queryKey: aerodromesQueryKey(""),
+    networkMode: "always",
+    queryFn: async ({ signal }) => unwrapApiResult(await listAerodromes({ signal })),
+  });
+
+  // the list does not offer what the preview names, so it may have changed since it was read
+  const listed = registrationsQuery.data?.items;
+  useEffect(() => {
+    const named = preview?.aircraft?.registration_id;
+    const isOffered = listed?.some(({ id, active }) => id === named && active);
+    if (named && listed && !isOffered && isListReadDueRef.current) {
+      isListReadDueRef.current = false;
+      void queryClient.invalidateQueries({ queryKey: REGISTRATIONS_QUERY_KEY });
+    }
+  }, [preview, listed, queryClient]);
+
+  // the button which had the focus is gone with the first preview
+  const hasPreview = preview !== null;
+  useEffect(() => {
+    if (hasPreview) {
+      focusAlertIfSafe(headingRef.current);
+    }
+  }, [hasPreview]);
+
+  // files which are still being read when the page is left are not sent
+  useEffect(
+    () => () => {
+      selectionRef.current += 1;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    // a failure said as a toast belongs to files which are gone
+    routeSubmit.clearError();
+    return routeSubmit.registerView((flightId) =>
+      navigate({ to: "/flights/$flightId", params: { flightId } }),
+    );
+  }, [navigate]);
+
+  useEffect(() => {
+    if (isPending) {
+      wasPendingRef.current = true;
+      focusAlertIfSafe(statusRef.current);
+    } else if (wasPendingRef.current) {
+      wasPendingRef.current = false;
+      focusAlertIfSafe(errorRef.current);
+    }
+  }, [isPending]);
+
+  const change = (patch: Partial<Entries>) => {
+    // the name and the description change nothing of the route
+    const isForPreview = !("name" in patch) && !("description" in patch);
+    // that a flight may have been created stays true while it is only named anew
+    const isResultUnknown = ["timed_out", "unanswered", "offline_aborted"].includes(submit.status);
+    if (isForPreview || !isResultUnknown) {
+      routeSubmit.clearError();
+    }
+    setFileProblem(null);
+    const next = { ...entries, ...patch };
+    setEntries(next);
+    if (isForPreview) {
+      setDropped([]);
+    }
+    const isEtdIncomplete =
+      ("date" in patch || "time" in patch) && !combineUtcDateAndTime(next.date, next.time);
+    if (files && isForPreview && !isEtdIncomplete) {
+      void request(buildPreviewBody(files, next));
+    }
+  };
+
+  const chooseFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files ?? []);
+    // the same file can be chosen again
+    event.target.value = "";
+    if (chosen.length === 0) {
+      return;
+    }
+    selectionRef.current += 1;
+    const selection = selectionRef.current;
+    setFileProblem(null);
+    setIsReading(true);
+    const result = await readRouteFiles(chosen);
+    if (selectionRef.current !== selection) {
+      return;
+    }
+    setIsReading(false);
+    if ("title" in result) {
+      setFileProblem(result);
+      // a loaded route stays, also one which came while these were read; without one nothing of
+      // earlier files is worth keeping
+      if (!hasAnswer()) {
+        reset();
+        setFiles(null);
+      }
+      return;
+    }
+    routeSubmit.clearError();
+    closeErrorToast(ROUTE_TOAST_ID);
+    reset();
+    setFileAlternate(null);
+    setDropped([]);
+    const next: Entries = {
+      ...entries,
+      alternate: null,
+      ...(entries.isEtdEntered ? {} : { date: "", time: "" }),
+    };
+    setEntries(next);
+    setFiles(result);
+    void request(buildPreviewBody(result, next));
+  };
+
+  const activeRegistrations = (registrationsQuery.data?.items ?? []).filter((reg) => reg.active);
+  const aircraftOptions = activeRegistrations.map((reg) => ({
+    value: reg.id,
+    label: `${reg.registration} · ${reg.type_code}`,
+  }));
+  const previewed = preview?.aircraft;
+  // the preview names its aircraft before the list is there, or when the list failed
+  if (previewed && !registrationsQuery.data) {
+    aircraftOptions.push({
+      value: previewed.registration_id,
+      label: `${previewed.registration} · ${previewed.type_code}`,
+    });
+  }
+  // after a refused pick the preview still names the aircraft of before; none is selected, so that
+  // every one can be picked, that one too
+  const isPickDropped = error !== null && droppedPickBy === error;
+  const wantedRegistrationId =
+    entries.registrationId ?? (isPickDropped ? null : previewed?.registration_id) ?? null;
+  // the list which offered a refused aircraft still does until it is read again
+  const isRefusedAircraft = (id: string) =>
+    refusedAircraft.some((refused) => refused.id === id && refused.listedAt === readListedAt());
+  const offeredAircraft = aircraftOptions.filter(({ value }) => !isRefusedAircraft(value));
+  const registrationId = offeredAircraft.some(({ value }) => value === wantedRegistrationId)
+    ? wantedRegistrationId
+    : null;
+  const aircraftHint =
+    entries.registrationId || !previewed || registrationId !== previewed.registration_id
+      ? undefined
+      : {
+          flightplan: "From the file.",
+          preferred: "Your preferred aircraft.",
+          last_used: "Your last used aircraft.",
+          requested: undefined,
+        }[previewed.source];
+
+  const alternateOptions = [
+    { value: "none", label: "None" },
+    ...(fileAlternate ? [{ value: "file", label: describeAlternateOption(fileAlternate) }] : []),
+    ...(aerodromesQuery.data?.items ?? [])
+      .filter(({ icao }) => icao !== fileAlternate?.icao)
+      .map(({ icao, name }) => ({ value: icao, label: `${icao} ${name}` })),
+  ];
+  const alternateValue =
+    entries.alternate === null ? (fileAlternate ? "file" : "none") : entries.alternate;
+
+  const name = entries.name ?? preview?.name ?? "";
+  const nameLimit = describeLimit(name.trim(), MAX_TITLE_LENGTH);
+  const descriptionLimit = describeLimit(entries.description.trim(), MAX_DESCRIPTION_LENGTH);
+  const etd = combineUtcDateAndTime(entries.date, entries.time);
+  const fileEtd = preview?.file_etd_utc;
+  // the preview says so for when it was made, the clock for afterwards
+  const isEtdOver = etd !== null && etd.getTime() < toServerTimeMs(deviceNow.getTime());
+  const isEtdPast = preview?.warnings.some(({ code }) => code === "etd_in_past") ?? false;
+  // the pilot did not choose the ETD of the file, so a passed one needs a new entry; a typed one stands
+  const passedFileEtd =
+    !entries.isEtdEntered && (isEtdPast || isEtdOver) && fileEtd
+      ? `The ETD in the file, ${tryFormatAviationDateTime(fileEtd, timeDisplay)}, has passed. Enter a new one.`
+      : null;
+  const etdNote = describeEtdNote({
+    preview,
+    isEtdEntered: entries.isEtdEntered,
+    isEtdOver,
+    isCurrent: !isUpdating && !error,
+  });
+  const previewProblem = error
+    ? describePreviewFailure(error, { isSignedIn: !isSessionExpired, isOnline: !isOffline })
+    : null;
+  const advice = hasCode(error, "aerodrome_not_found") ? " Choose another alternate or none." : "";
+  const hasNoTimes = preview !== null && preview.totals.ete_min == null;
+
+  const missing = [
+    registrationId ? null : "the aircraft",
+    entries.date ? null : "the departure date",
+    entries.time ? null : "the ETD",
+    entries.date && entries.time && !etd ? "a valid departure date" : null,
+  ].filter((part) => part !== null);
+  const blockedReason = describeBlocked({
+    isOffline,
+    isSessionExpired,
+    isReading,
+    isUpdating,
+    failure: previewProblem && `${previewProblem.title}. ${previewProblem.text}${advice}`,
+    missing,
+    passedFileEtd,
+    hasNoTimes,
+    isTextTooLong: nameLimit.isTooLong || descriptionLimit.isTooLong,
+  });
+
+  // a failure which stands now, not one behind another reason
+  const isFailure = error !== null && !isOffline && !isSessionExpired && !isReading && !isUpdating;
+
+  const create = () => {
+    if (!files || !etd || !registrationId || blockedReason || isPending) {
+      return;
+    }
+    closeErrorToast(ROUTE_TOAST_ID);
+    setFileProblem(null);
+    const { alternate_icao } = buildPreviewBody(files, entries);
+    const title = entries.name?.trim();
+    const description = entries.description.trim();
+    routeSubmit.start({
+      icao: null,
+      etdUtc: etd.toISOString(),
+      noun: "flight",
+      body: {
+        flightplan_xml: files.flightplanXml,
+        ...(files.gpxXml === undefined ? {} : { gpx_xml: files.gpxXml }),
+        registration_id: registrationId,
+        etd_utc: etd.toISOString(),
+        ...(alternate_icao === undefined ? {} : { alternate_icao }),
+        ...(title ? { title } : {}),
+        ...(description ? { description } : {}),
+      },
+      queryClient,
+      describeRefusal: (refusal) => {
+        dropRefusedAircraft(refusal, registrationId);
+        return describeCreateRefusal(refusal);
+      },
+      onLateFailure: (message) => showErrorToast(ROUTE_TOAST_ID, message),
+    });
+  };
+
+  const canRetry =
+    Boolean(files) &&
+    !isOffline &&
+    !isSessionExpired &&
+    (canRetryHelp(error) || droppedPickBy === error);
+  const retry = () => {
+    setFileProblem(null);
+    if (files) {
+      void request(buildPreviewBody(files, entries));
+    }
+  };
+  const isPickerDisabled = isOffline || isSessionExpired || isPending;
+  const describeName = () => {
+    if (entries.name === null) {
+      return preview?.name_from_file
+        ? "From the .gpx file."
+        : "Built from departure and destination.";
+    }
+    return name.trim() ? nameLimit.hint : "Left empty, the name of the route is used.";
+  };
+  const openPicker = () => inputRef.current?.click();
+
+  return (
+    <div className="flex flex-col gap-4">
+      <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold tracking-tight">
+        New Route
+      </h1>
+
+      {isOffline ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-dashed border-info-border bg-info-bg px-4 py-3 text-sm font-semibold text-foreground"
+        >
+          <WifiOff className="size-4 shrink-0 text-info-icon" aria-hidden="true" />
+          <span>Offline. A route can be imported once you are online again.</span>
+        </div>
+      ) : null}
+      {isSessionExpired ? (
+        <p className="text-sm text-foreground">Sign in again to import a route.</p>
+      ) : null}
+
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        aria-label="SkyDemon files"
+        tabIndex={-1}
+        disabled={isPickerDisabled}
+        onChange={(event) => void chooseFiles(event)}
+        className="sr-only"
+      />
+
+      {fileProblem ? <ProblemCard problem={fileProblem} /> : null}
+      {preview && dropped.length > 0 ? (
+        <p
+          role="status"
+          className="rounded-xl border border-info-border bg-info-bg px-4 py-3 text-sm text-foreground"
+        >
+          {`The route was read without your earlier ${dropped.join(" and ")}.`}
+        </p>
+      ) : null}
+      {/* with a preview the failure is said at the button, where the entries are changed */}
+      {previewProblem && !preview ? (
+        <ProblemCard problem={previewProblem} onRetry={canRetry ? retry : undefined} />
+      ) : null}
+
+      {isReading || (isUpdating && !preview) ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Reading the route...
+        </p>
+      ) : null}
+
+      {!preview ? (
+        <section
+          aria-label="Choose files"
+          className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border-strong bg-surface-subtle px-4 py-8 text-center"
+        >
+          <FileUp className="size-6 text-muted-foreground" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="text-sm font-bold text-foreground">Choose the SkyDemon files</p>
+            <p className="text-xs text-muted-foreground">
+              One .flightplan file. Add the .gpx file of the same route for the names of the points.
+            </p>
+          </div>
+          <Button
+            type="button"
+            disabled={isPickerDisabled}
+            onClick={openPicker}
+            className="min-h-11"
+          >
+            Choose files
+          </Button>
+        </section>
+      ) : null}
+
+      <div
+        className={cn("flex flex-col gap-4", preview && "lg:grid lg:grid-cols-2 lg:items-start")}
+      >
+        {preview && files ? (
+          <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-start-1">
+            <section
+              aria-label="Chosen files"
+              className="flex items-center justify-between gap-3 rounded-xl border border-border-soft bg-card p-4 shadow-card"
+            >
+              <ul className="min-w-0 font-mono text-xs break-all">
+                {files.names.map((fileName) => (
+                  <li key={fileName}>{fileName}</li>
+                ))}
+              </ul>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isPickerDisabled}
+                onClick={openPicker}
+                className="min-h-11 shrink-0"
+              >
+                Replace
+              </Button>
+            </section>
+            {/* old times stay readable while new ones are asked for, or after that failed */}
+            <RouteLegs
+              route={entries.isEtdEntered && !etd ? withoutArrivals(preview) : preview}
+              timeDisplay={timeDisplay}
+              etdUtc={preview.etd_utc}
+              noArrival={hasNoTimes || (entries.isEtdEntered && etd) ? "–" : "set the ETD"}
+              noTimes={
+                previewed
+                  ? undefined
+                  : registrationsQuery.data && activeRegistrations.length === 0
+                    ? "No times: you have no active aircraft."
+                    : "No times: no aircraft is chosen."
+              }
+              isDimmed={isUpdating || error !== null}
+              isBusy={isUpdating}
+            />
+            <RoutePreviewNotes preview={preview} />
+          </div>
+        ) : null}
+
+        {preview && files ? (
+          <form
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              create();
+            }}
+            className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1"
+          >
+            <LockedFields isLocked={isPending || isReading}>
+              <section
+                aria-label="Flight"
+                className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
+              >
+                <h2 className="text-sm font-bold">Flight</h2>
+                <Field data-invalid={nameLimit.isTooLong}>
+                  <FieldLabel htmlFor="route-name">Name</FieldLabel>
+                  <Input
+                    id="route-name"
+                    value={name}
+                    onChange={(event) => change({ name: event.target.value })}
+                    aria-invalid={nameLimit.isTooLong}
+                    aria-describedby="route-name-hint"
+                    className="min-h-11"
+                  />
+                  {nameLimit.isTooLong ? (
+                    <FieldError id="route-name-hint">{nameLimit.hint}</FieldError>
+                  ) : (
+                    <FieldDescription id="route-name-hint">{describeName()}</FieldDescription>
+                  )}
+                </Field>
+                <Field data-invalid={descriptionLimit.isTooLong}>
+                  <FieldLabel htmlFor="route-description">Description (optional)</FieldLabel>
+                  <Textarea
+                    id="route-description"
+                    value={entries.description}
+                    onChange={(event) => change({ description: event.target.value })}
+                    aria-invalid={descriptionLimit.isTooLong}
+                    aria-describedby={
+                      descriptionLimit.isTooLong ? "route-description-error" : undefined
+                    }
+                  />
+                  {descriptionLimit.isTooLong ? (
+                    <FieldError id="route-description-error">{descriptionLimit.hint}</FieldError>
+                  ) : null}
+                </Field>
+
+                <DepartureFields
+                  date={{
+                    value: entries.date,
+                    onChange: (event) => change({ date: event.target.value, isEtdEntered: true }),
+                  }}
+                  time={{
+                    value: entries.time,
+                    onChange: (event) => change({ time: event.target.value, isEtdEntered: true }),
+                  }}
+                  onPickDate={(date) => change({ date, isEtdEntered: true })}
+                  deviceNow={deviceNow}
+                  timeDisplay={timeDisplay}
+                  dateError={passedFileEtd ? {} : undefined}
+                  timeError={passedFileEtd ? { message: passedFileEtd } : undefined}
+                  note={etdNote}
+                />
+
+                {registrationsQuery.isError ? (
+                  <ReadFailedNotice
+                    subject="aircraft registrations"
+                    hasData={Boolean(registrationsQuery.data)}
+                    isRetrying={registrationsQuery.isFetching}
+                    onRetry={() => void registrationsQuery.refetch()}
+                  />
+                ) : null}
+                <RouteSelect
+                  id="route-aircraft"
+                  label="Aircraft"
+                  value={registrationId}
+                  options={offeredAircraft}
+                  placeholder="Choose an aircraft"
+                  hint={aircraftHint}
+                  onChange={(value) => change({ registrationId: value })}
+                />
+                {registrationsQuery.data && activeRegistrations.length === 0 ? (
+                  <p className="text-xs text-foreground">
+                    A route needs an aircraft.{" "}
+                    <Link to="/profiles" className="font-semibold text-primary underline">
+                      Add one in Aircraft & Profiles
+                    </Link>
+                    .
+                  </p>
+                ) : null}
+
+                {aerodromesQuery.isError ? (
+                  <ReadFailedNotice
+                    subject="aerodromes"
+                    hasData={Boolean(aerodromesQuery.data)}
+                    isRetrying={aerodromesQuery.isFetching}
+                    onRetry={() => void aerodromesQuery.refetch()}
+                  />
+                ) : null}
+                <RouteSelect
+                  id="route-alternate"
+                  label="Alternate (optional)"
+                  value={alternateValue}
+                  options={alternateOptions}
+                  hint={entries.alternate === null && fileAlternate ? "From the file." : undefined}
+                  onChange={(value) => change({ alternate: value === "file" ? null : value })}
+                />
+              </section>
+            </LockedFields>
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void navigate({ to: "/" })}
+                className="min-h-11"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={Boolean(blockedReason) || isPending}
+                aria-describedby={blockedReason && !isPending ? "route-blocked" : undefined}
+                className="min-h-11 px-4 font-semibold"
+              >
+                {isUpdating ? "Updating times" : "Create briefing"}
+              </Button>
+            </div>
+            {blockedReason && !isPending ? (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <p
+                  // a new element for a failure, so that screen readers say it
+                  key={isFailure ? "failed" : "blocked"}
+                  id="route-blocked"
+                  role={isFailure ? "alert" : undefined}
+                  className={cn(
+                    "text-right text-xs",
+                    isFailure ? "font-semibold text-destructive" : "text-muted-foreground",
+                  )}
+                >
+                  {blockedReason}
+                </p>
+                {error && canRetry ? (
+                  <Button type="button" variant="outline" onClick={retry} className="min-h-11">
+                    Try again
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </form>
+        ) : null}
+      </div>
+
+      {/* outside the form, which is gone when the page was left and opened again meanwhile */}
+      {submit.errorMessage ? (
+        <div
+          ref={errorRef}
+          tabIndex={-1}
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs font-semibold text-destructive focus:outline-2 focus:outline-ring"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>{submit.errorMessage}</span>
+        </div>
+      ) : null}
+
+      {isPending ? (
+        <div
+          ref={statusRef}
+          tabIndex={-1}
+          role="status"
+          className="flex items-center gap-2 text-xs font-semibold text-foreground focus:outline-2 focus:outline-ring"
+        >
+          <RefreshCw
+            className="size-3.5 shrink-0 animate-spin text-info-icon motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          <span>Creating the briefing...</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
