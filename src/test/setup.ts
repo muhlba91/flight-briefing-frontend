@@ -5,7 +5,7 @@ import { afterEach } from "vitest";
 import { resetRequestTimeoutMs, resetServerTime } from "@/lib/api-client";
 import { resetBriefingRuns } from "@/lib/briefing-runs";
 import { resetBriefingTrustStore } from "@/lib/briefing-trust";
-import { resetQuickCheckSubmitForTests } from "@/lib/quick-check-submit";
+import { resetFlightSubmitsForTests } from "@/lib/flight-submit";
 import { setOnline } from "@/test/online";
 
 afterEach(() => {
@@ -14,7 +14,7 @@ afterEach(() => {
   setOnline(true);
   resetBriefingRuns();
   resetBriefingTrustStore();
-  resetQuickCheckSubmitForTests();
+  resetFlightSubmitsForTests();
   resetRequestTimeoutMs();
   resetServerTime();
 });

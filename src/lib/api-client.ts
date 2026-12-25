@@ -519,6 +519,15 @@ export function rejectionReason(error: unknown): string | null {
   return /[.!?]$/.test(reason) ? reason : `${reason}.`;
 }
 
+// one wording for every request which would queue a run; null for any other failure
+export function describeQueueFull(error: unknown, consequence: string): string | null {
+  if (!(error instanceof ApiRequestError) || error.code !== "briefing_queue_full") {
+    return null;
+  }
+  const wait = error.retryAfterSeconds ? `in ${error.retryAfterSeconds} s` : "later";
+  return `The briefing queue is full, so ${consequence}. Try again ${wait}.`;
+}
+
 // reasons and remedies, whatever was asked for: the caller says what did not happen
 const CODE_MESSAGES: Partial<Record<ErrorCode, string>> = {
   account_not_allowed:

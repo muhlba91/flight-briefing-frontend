@@ -1022,7 +1022,7 @@ describe("a refused refresh", () => {
 
     const title = await screen.findByText("Could not start the check.");
     expect(title.closest('[data-slot="run-notice"]')).toHaveTextContent(
-      "The briefing server is busy. Try again in 30 s.",
+      "The briefing queue is full, so the refresh was not started. Try again in 30 s.",
     );
   });
 
@@ -1043,7 +1043,7 @@ describe("a refused refresh", () => {
     await view.user.click(refresh);
 
     expect(await screen.findByText("Could not refresh the briefing.")).toBeInTheDocument();
-    expect(screen.queryByText(/server is busy/)).toBeNull();
+    expect(screen.queryByText(/queue is full/)).toBeNull();
     await waitFor(() => expect(reads).toBe(readsBefore + 1));
   });
 
@@ -1056,7 +1056,9 @@ describe("a refused refresh", () => {
     await view.user.click(await findButton("Refresh"));
 
     expect(
-      await screen.findByText("The briefing server is busy. Try again in 30 s."),
+      await screen.findByText(
+        "The briefing queue is full, so the refresh was not started. Try again in 30 s.",
+      ),
     ).toBeInTheDocument();
   });
 });
@@ -1787,7 +1789,7 @@ describe("messages of a failed refresh", () => {
     await view.user.click(await findButton("Refresh"));
     await screen.findByRole("alert");
 
-    expect(screen.getAllByText(/The briefing server is busy/)).toHaveLength(1);
+    expect(screen.getAllByText(/The briefing queue is full/)).toHaveLength(1);
   });
 
   test("show a check which did not start as an error", async () => {

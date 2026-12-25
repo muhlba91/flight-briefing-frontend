@@ -26,8 +26,9 @@ import { client } from "@/api/client.gen";
 import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-banner";
 import { AuthProvider } from "@/lib/auth";
 import { getFlightFailureState, recordFlightOnlineFailure } from "@/lib/briefing-trust";
+import * as flightPage from "@/lib/flight-page";
+import { quickCheckSubmit, startQuickCheckSubmit } from "@/lib/flight-submit";
 import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY, QUICK_CHECK_DEFAULTS_QUERY_KEY } from "@/lib/query-keys";
-import { getQuickCheckSubmitState, startQuickCheckSubmit } from "@/lib/quick-check-submit";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { QuickCheckPage } from "@/routes/quick-check";
@@ -836,6 +837,43 @@ describe("QuickCheckPage", () => {
     expect(createCalled).toBe(false);
   });
 
+  test("says in the form that the session had expired, and to sign in", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse(SAMPLE_FLIGHTS);
+        }
+        if (url.pathname === "/api/flights") return jsonResponse({ message: "no" }, 401);
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    renderQuickCheck();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+
+    expect(
+      await screen.findByText("No flight was created, as your session had expired."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Sign in again to run a quick check.")).toBeInTheDocument();
+  });
+
   test("shows error alert with Retry and degrades cached GREEN ratings in Recent quick checks when flights refetch fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
@@ -1532,6 +1570,80 @@ describe("QuickCheckPage", () => {
     expect(postCalls).toBe(1);
   });
 
+  test.each<[string, boolean | null]>([
+    ["can be loaded late", false],
+    ["cannot be loaded", true],
+    ["never comes", null],
+  ])("sends one creation while the flight page %s", async (_case, isMissing) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let settle = () => {};
+    const page = new Promise<void>((resolve, reject) => {
+      settle = isMissing ? () => reject(new Error("chunk gone")) : () => resolve();
+    });
+    const load = flightPage.loadFlightPage;
+    const spy = vi.spyOn(flightPage, "loadFlightPage").mockImplementation(async () => {
+      await page;
+      return load();
+    });
+    const created = makeCreatedFlight();
+    let creations = 0;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === `/api/flights/${created.id}`) return jsonResponse(created);
+        if (url.pathname === "/api/flights" && req.method === "POST") {
+          creations += 1;
+          return accepted(created);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { testRouter } = renderAppAtQuickCheck();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    await user.click(screen.getByRole("button", { name: "Run quick check" }));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+
+    const button = screen.getByRole("button", { name: "Checking weather..." });
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(creations).toBe(1);
+    await act(async () => {
+      if (isMissing === null) {
+        await vi.advanceTimersByTimeAsync(10_000);
+      } else {
+        settle();
+      }
+    });
+
+    if (isMissing !== false) {
+      expect(await screen.findByRole("link", { name: "Open flight" })).toBeInTheDocument();
+      expect(testRouter.state.location.pathname).toBe("/quick-check");
+    } else {
+      await waitFor(() => {
+        expect(testRouter.state.location.pathname).toBe(`/flights/${created.id}`);
+      });
+      expect(screen.queryByRole("link", { name: "Open flight" })).not.toBeInTheDocument();
+    }
+    spy.mockRestore();
+    vi.useRealTimers();
+  });
+
   test("does not jump unprompted when create resolves on another route, shows AppShell notice with link, and dismisses when opened", async () => {
     let resolveCreate: ((res: Response) => void) | null = null;
     let flightsGetCalls = 0;
@@ -2080,7 +2192,7 @@ describe("QuickCheckPage", () => {
       "503 of a full queue",
       503,
       { message: "queue full", code: "briefing_queue_full" },
-      "The briefing server is busy, so no flight was created. Try again in 30 s.",
+      "The briefing queue is full, so no flight was created. Try again in 30 s.",
     ],
     ["503 of a gateway", 503, { message: "no" }, unanswered],
     ["502", 502, { message: "no" }, unanswered],
@@ -2158,7 +2270,7 @@ describe("QuickCheckPage", () => {
     expect(posts).toEqual([]);
   });
 
-  test("renders only the single inline alert without a duplicate QuickCheckSubmitBanner alert when create fails or times out on /quick-check", async () => {
+  test("renders only the single inline alert without a duplicate FlightSubmitBanner alert when create fails or times out on /quick-check", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -2289,7 +2401,7 @@ describe("QuickCheckPage", () => {
 
     await waitFor(() => {
       expect(createSignals).toHaveLength(1);
-      expect(getQuickCheckSubmitState().status).toBe("pending");
+      expect(quickCheckSubmit.getState().status).toBe("pending");
     });
 
     await user.click(screen.getAllByRole("button", { name: "Sign out" })[0]);
@@ -2300,13 +2412,13 @@ describe("QuickCheckPage", () => {
 
     expect(createSignals[0]?.aborted).toBe(true);
     expect(abortedBeforeLogoutRequest).toBe(true);
-    expect(getQuickCheckSubmitState().status).toBe("idle");
+    expect(quickCheckSubmit.getState().status).toBe("idle");
 
     // Late resolution after abort/logout must not show any notice or navigate
     await act(async () => {
       resolveCreate?.(accepted(makeCreatedFlight()));
     });
-    expect(getQuickCheckSubmitState().status).toBe("idle");
+    expect(quickCheckSubmit.getState().status).toBe("idle");
     expect(testRouter.state.location.pathname).toBe("/login");
   });
 
@@ -2387,7 +2499,7 @@ describe("QuickCheckPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Pilot B")).toBeInTheDocument();
     });
-    expect(getQuickCheckSubmitState().status).toBe("idle");
+    expect(quickCheckSubmit.getState().status).toBe("idle");
     expect(screen.queryByRole("link", { name: /open flight/i })).not.toBeInTheDocument();
     expect(getFlightFailureState(created.id)).toBeNull();
 
@@ -2402,7 +2514,7 @@ describe("QuickCheckPage", () => {
     await user.click(screen.getByRole("button", { name: "Run quick check" }));
     await waitFor(() => {
       expect(createSignals).toHaveLength(2);
-      expect(getQuickCheckSubmitState().status).toBe("pending");
+      expect(quickCheckSubmit.getState().status).toBe("pending");
     });
 
     activeMe = {
@@ -2418,7 +2530,7 @@ describe("QuickCheckPage", () => {
       await queryClient.refetchQueries({ queryKey: ME_QUERY_KEY });
     });
     expect(createSignals[1]?.aborted).toBe(true);
-    expect(getQuickCheckSubmitState().status).toBe("idle");
+    expect(quickCheckSubmit.getState().status).toBe("idle");
 
     // Now user C starts an in-flight quick check and session becomes unauthenticated (401 -> null)
     await waitFor(() => {
@@ -2429,7 +2541,7 @@ describe("QuickCheckPage", () => {
     await user.click(screen.getByRole("button", { name: "Run quick check" }));
     await waitFor(() => {
       expect(createSignals).toHaveLength(3);
-      expect(getQuickCheckSubmitState().status).toBe("pending");
+      expect(quickCheckSubmit.getState().status).toBe("pending");
     });
 
     activeMe = null;
@@ -2441,7 +2553,7 @@ describe("QuickCheckPage", () => {
       expect(testRouter.state.location.pathname).toBe("/login");
     });
     expect(createSignals[2]?.aborted).toBe(true);
-    expect(getQuickCheckSubmitState().status).toBe("idle");
+    expect(quickCheckSubmit.getState().status).toBe("idle");
   });
 
   test.each([
@@ -2471,7 +2583,7 @@ describe("QuickCheckPage", () => {
   });
 
   test.each([
-    [401, undefined, "Your session expired, so no flight was created. Sign in again."],
+    [401, undefined, "No flight was created, as your session had expired."],
     [404, "aerodrome_not_found", /LZA1 is no longer in the reference data/],
     [404, "registration_not_found", /aircraft no longer exists/],
     [503, "reference_data_missing", /^No flight was created\. .*reference data/],
@@ -2491,9 +2603,9 @@ describe("QuickCheckPage", () => {
       queryClient: new QueryClient(),
     });
 
-    await vi.waitFor(() => expect(getQuickCheckSubmitState().status).toBe("failed"));
-    expect(getQuickCheckSubmitState().errorMessage).toMatch(message);
-    expect(getQuickCheckSubmitState().errorMessage).not.toMatch(/try again/i);
+    await vi.waitFor(() => expect(quickCheckSubmit.getState().status).toBe("failed"));
+    expect(quickCheckSubmit.getState().errorMessage).toMatch(message);
+    expect(quickCheckSubmit.getState().errorMessage).not.toMatch(/try again/i);
   });
 
   test("says when the aircraft types shown could not be read again", async () => {

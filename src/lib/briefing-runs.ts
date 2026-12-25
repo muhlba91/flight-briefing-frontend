@@ -23,6 +23,7 @@ import {
 import {
   ApiRequestError,
   currentSession,
+  describeQueueFull,
   endSession,
   explainErrorCode,
   getRequestTimeoutMs,
@@ -1118,9 +1119,9 @@ export function goneAerodromeMessage(aerodrome: string | null | undefined): stri
 }
 
 export function refreshFailureMessage(error: unknown): string {
-  if (error instanceof ApiRequestError && error.code === "briefing_queue_full") {
-    const wait = error.retryAfterSeconds ? `in ${error.retryAfterSeconds} s` : "later";
-    return `The briefing server is busy. Try again ${wait}.`;
+  const queueFull = describeQueueFull(error, "the refresh was not started");
+  if (queueFull) {
+    return queueFull;
   }
   if (isGone(error)) {
     return noLongerExists("This flight");

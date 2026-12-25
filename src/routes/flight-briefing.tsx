@@ -100,6 +100,7 @@ import {
   refreshToastId,
   showErrorToast,
 } from "@/lib/error-toast";
+import { markFlightOpened } from "@/lib/flight-submit";
 import { formatCheckedWindow, formatFlightTitle } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
@@ -545,6 +546,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const isOffline = useIsOffline();
   const deviceNow = useDeviceClock(30_000);
   const flightFailure = useFlightFailureState(flightId);
+  useEffect(() => markFlightOpened(flightId), [flightId]);
 
   const { cooldown, startCooldown, clearCooldown } = useCooldown();
   // why the last refresh request did not get through, and what was known then

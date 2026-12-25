@@ -54,7 +54,11 @@ for (const [name, viewport] of [
     }
     await list.getByRole("button", { name: "Retry" }).first().click();
     await page.getByRole("button", { name: "Start check" }).click();
-    await expect(page.getByText("The briefing server is busy. Try again in 30 s.")).toBeVisible();
+    await expect(
+      page.getByText(
+        "The briefing queue is full, so the refresh was not started. Try again in 30 s.",
+      ),
+    ).toBeVisible();
     await expect(page.locator("[data-rating]")).toHaveCount(0);
     // the refused request is the only error: the browser logs its status and the app the refusal
     expect(findings.errors).toEqual([

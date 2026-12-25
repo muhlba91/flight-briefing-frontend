@@ -55,7 +55,7 @@ export interface AppShellProps {
   onThemeChange?: (next: ThemePreference) => void;
   renderNavLink?: (item: AppNavItem, props: AppNavLinkRenderProps) => ReactNode;
   sessionExpiredBanner?: ReactNode;
-  quickCheckBanner?: ReactNode;
+  submitBanner?: ReactNode;
   offlineIndicator?: ReactNode;
   title?: string;
   defaultCollapsed?: boolean;
@@ -162,7 +162,7 @@ export function AppShell({
   onThemeChange,
   renderNavLink,
   sessionExpiredBanner,
-  quickCheckBanner,
+  submitBanner,
   offlineIndicator,
   title = "Flight Briefing",
   defaultCollapsed = false,
@@ -361,7 +361,7 @@ export function AppShell({
 
         <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-3 pt-4 pb-24 md:px-6 md:py-6">
           {sessionExpiredBanner ? <div role="alert">{sessionExpiredBanner}</div> : null}
-          {quickCheckBanner}
+          {submitBanner}
           <div className="flex flex-1 flex-col gap-4">{children}</div>
           <footer className="mt-4 border-t border-dashed border-border-strong pt-3 text-xs leading-relaxed text-muted-foreground">
             {ADVISORY_NOTICE}
