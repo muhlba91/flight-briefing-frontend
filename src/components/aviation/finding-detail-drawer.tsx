@@ -20,6 +20,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { resolveEffectiveFindingRating } from "@/lib/briefing-trust";
+import { formatSubject } from "@/lib/flights";
+import { ROLE_LABELS } from "@/lib/route-briefing";
 import type { TimeDisplay } from "@/lib/time";
 
 import { FindingDetailSources } from "./finding-detail-sources";
@@ -265,11 +267,17 @@ export function FindingDetailDrawer({
     };
   }, [open]);
 
+  // the role tells the two ends of a round trip apart; a quick check has one aerodrome only
+  const role = activeFinding?.subject_role;
+  const subject =
+    role && role !== "quick_check"
+      ? `${ROLE_LABELS[role]} ${formatSubject(activeFinding.subject)}`
+      : activeFinding?.subject;
   const title = activeFinding
-    ? `${getCheckLabel(activeFinding.check_code)} · ${activeFinding.subject}`
+    ? `${getCheckLabel(activeFinding.check_code)} · ${subject}`
     : "Finding details";
   const description = activeFinding
-    ? `Source data, raw values and limits for ${activeFinding.subject}`
+    ? `Source data, raw values and limits for ${subject}`
     : "Finding detail inspection";
 
   if (isDesktop) {

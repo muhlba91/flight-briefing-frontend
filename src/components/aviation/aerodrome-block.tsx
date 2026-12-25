@@ -11,7 +11,7 @@ import { CeilingSkyLines } from "./ceiling-sky-lines";
 import { CrosswindScale } from "./crosswind-scale";
 import { DaylightRow } from "./daylight-row";
 import { RatingChip } from "./rating-chip";
-import { sortFindingsForDisplay } from "./staleness";
+import { type EffectiveDirection, sortFindingsForDisplay } from "./staleness";
 import {
   type Finding,
   getCheckLabel,
@@ -23,7 +23,11 @@ import {
 import { RunwayWindDial } from "./wind-dial";
 
 export interface AerodromeBlockProps {
+  id?: string;
   icao: string;
+  // the rating of the aerodrome from a route briefing, instead of the one of its first check
+  direction?: EffectiveDirection;
+  emptyReason?: string | null;
   name?: string | null;
   roleLabel?: string | null;
   etaLabel?: string | null;
@@ -71,7 +75,10 @@ function formatInputSourceSummary(
 }
 
 export function AerodromeBlock({
+  id,
   icao,
+  direction,
+  emptyReason = null,
   name = null,
   roleLabel = null,
   etaLabel = null,
@@ -101,10 +108,12 @@ export function AerodromeBlock({
     ]),
   );
 
-  const hasNonGreen = sortedChecks.some((finding) => {
-    const effective = effectiveById.get(finding.id);
-    return effective?.rating !== null && effective?.rating !== "green";
-  });
+  const hasNonGreen =
+    (direction !== undefined && direction.rating !== "green") ||
+    sortedChecks.some((finding) => {
+      const effective = effectiveById.get(finding.id);
+      return effective?.rating !== null && effective?.rating !== "green";
+    });
 
   // track user toggle alongside non-green state so client-side staleness
   // auto-expands an all-green block without requiring an effect
@@ -198,10 +207,12 @@ export function AerodromeBlock({
       onOpenChange={(nextOpen) => {
         setUserToggle({ forHasNonGreen: hasNonGreen, open: nextOpen });
       }}
+      id={id}
       data-slot="aerodrome-block"
       data-icao={icao}
+      // room for the sticky header when a summary line scrolls here
       className={cn(
-        "overflow-hidden rounded-xl border border-border-soft bg-card shadow-card",
+        "scroll-mt-48 overflow-hidden rounded-xl border border-border-soft bg-card shadow-card",
         className,
       )}
     >
@@ -217,14 +228,22 @@ export function AerodromeBlock({
               </span>
             ) : null}
             <span className="font-mono text-base font-bold text-foreground">{icao}</span>
-            {name ? <span className="truncate text-sm text-muted-foreground">{name}</span> : null}
+            {name ? (
+              <span className="min-w-0 text-sm wrap-anywhere text-muted-foreground">{name}</span>
+            ) : null}
           </div>
           {etaLabel ? (
             <p className="mt-0.5 font-mono text-xs text-muted-foreground">{etaLabel}</p>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {headerHighlightEffective?.rating ? (
+          {direction ? (
+            <RatingChip
+              rating={direction.rating}
+              subType={direction.subType}
+              exceedsRed={checkFindings.some((finding) => finding.exceeds_red)}
+            />
+          ) : headerHighlightEffective?.rating ? (
             <RatingChip
               rating={headerHighlightEffective.rating}
               subType={headerHighlightEffective.subType}
@@ -245,6 +264,10 @@ export function AerodromeBlock({
         className="border-t border-border-soft"
         render={({ style: _ignoredStyle, ...panelProps }) => <div {...panelProps} />}
       >
+        {emptyReason ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground">{emptyReason}</p>
+        ) : null}
+
         {showCrosswindInstrument || showCeilingInstrument ? (
           <div
             className={cn(
@@ -386,7 +409,9 @@ export function AerodromeBlock({
                   redLimitFt={effectiveRedCeiling}
                   tafTrendLabel={parsedCeiling?.tafTrendLabel ?? null}
                   tafTrendRating={
-                    ceilingEffective.isStale && parsedCeiling?.tafTrendRating === "green"
+                    // a ceiling without an end cannot say how long its trend holds
+                    (ceilingEffective.isStale || !ceilingFinding.stale_at) &&
+                    parsedCeiling?.tafTrendRating === "green"
                       ? "purple"
                       : (parsedCeiling?.tafTrendRating ?? null)
                   }

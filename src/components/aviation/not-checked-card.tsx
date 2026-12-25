@@ -130,8 +130,8 @@ export function NotCheckedCard({
                 {scope}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-foreground">{item.item}</p>
-                <p className="text-xs text-muted-foreground">{explanation}</p>
+                <p className="text-sm font-semibold wrap-anywhere text-foreground">{item.item}</p>
+                <p className="text-xs wrap-anywhere text-muted-foreground">{explanation}</p>
               </div>
               <span className="shrink-0 rounded-full border border-border-strong px-2 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap text-muted-foreground">
                 {tag}

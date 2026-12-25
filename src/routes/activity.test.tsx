@@ -70,7 +70,14 @@ function item(
 ): BriefingJobListItem {
   const { id = FLIGHT_ID, title = "Quick check: LZA1", ...rest } = overrides ?? {};
   return {
-    flight: { id, title, target_aerodrome: "LZA1", etd_utc: fromNow(120) },
+    flight: {
+      id,
+      title,
+      target_aerodrome: "LZA1",
+      departure: null,
+      destination: null,
+      etd_utc: fromNow(120),
+    },
     job,
     attempt: 1,
     retain_until: null,
@@ -103,6 +110,8 @@ function greenFlight(): FlightDetail {
     id: FLIGHT_ID,
     title: "Quick check: LZA1",
     target_aerodrome: "LZA1",
+    departure: null,
+    destination: null,
     etd_utc: fromNow(120),
     keep: false,
     created_at: fromNow(-10),
@@ -277,6 +286,15 @@ describe("the activity list", () => {
     );
     expect(view.reads[0]).toBe("?limit=50");
     expect(view.container.querySelectorAll("[data-rating]")).toHaveLength(0);
+  });
+
+  test("shows departure and destination of a route", async () => {
+    const route = item(run("succeeded", "j1"), { title: "Club trip" });
+    route.flight.departure = { icao: "LZA1", lat: 48, lon: 17 };
+    route.flight.destination = { icao: "LZB2", lat: 48.2, lon: 17 };
+    open(() => [route]);
+
+    expect((await rows())[0]).toHaveTextContent("LZA1 → LZB2ETD");
   });
 
   test.each([

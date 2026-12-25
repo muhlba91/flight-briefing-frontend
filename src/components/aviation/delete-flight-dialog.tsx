@@ -58,6 +58,8 @@ export interface DeleteFlightDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   flightLabel: string;
+  // a route goes with its flight
+  isRoute?: boolean;
   isPending?: boolean;
   errorMessage?: string | null;
   // there is nothing left to confirm
@@ -71,6 +73,7 @@ export function DeleteFlightDialog({
   open,
   onOpenChange,
   flightLabel,
+  isRoute = false,
   isPending = false,
   errorMessage = null,
   isAlreadyDeleted = false,
@@ -94,7 +97,7 @@ export function DeleteFlightDialog({
           <DialogDescription>
             {isAlreadyDeleted
               ? "It was removed from your lists."
-              : `This permanently deletes ${flightLabel} and all of its saved briefing snapshots.`}
+              : `This permanently deletes ${flightLabel}${isRoute ? ", its route" : ""} and all of its saved briefing snapshots.`}
           </DialogDescription>
         </DialogHeader>
 

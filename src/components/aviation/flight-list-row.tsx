@@ -13,9 +13,9 @@ import {
   useFlightFailureState,
   useListFailureState,
 } from "@/lib/briefing-trust";
-import { formatFlightTitle } from "@/lib/flights";
+import { formatFlightTitle, formatRouteEnds } from "@/lib/flights";
 import { useIsOffline } from "@/lib/online";
-import { formatAviationDateTime, formatAviationTime, type TimeDisplay } from "@/lib/time";
+import { type TimeDisplay, tryFormatAviationDateTime, tryFormatAviationTime } from "@/lib/time";
 
 import { DirectionChip } from "./rating-chip";
 
@@ -28,22 +28,6 @@ export interface FlightListRowProps {
   isSessionExpired?: boolean;
   onDelete?: (flight: FlightSummary) => void;
   deleteDisabled?: boolean;
-}
-
-function tryFormatDateTime(iso: string, timeDisplay: TimeDisplay): string {
-  try {
-    return formatAviationDateTime(iso, timeDisplay);
-  } catch {
-    return iso;
-  }
-}
-
-function tryFormatUtcTime(iso: string): string {
-  try {
-    return formatAviationTime(iso, "utc");
-  } catch {
-    return iso;
-  }
 }
 
 const CHANGED_LABELS = {
@@ -131,7 +115,8 @@ export function FlightListRow({
     runLabel === "Could not check" ||
     runLabel === "Result unknown";
   const title = formatFlightTitle(flight);
-  const etdLabel = tryFormatDateTime(flight.etd_utc, timeDisplay);
+  const etdLabel = tryFormatAviationDateTime(flight.etd_utc, timeDisplay);
+  const routeEnds = formatRouteEnds(flight);
 
   const linkContent = (
     <Link
@@ -147,9 +132,11 @@ export function FlightListRow({
         />
       ) : null}
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-foreground">{title}</p>
-        <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-          {[etdLabel, flight.registration].filter(Boolean).join(" · ")}
+        <p className="text-sm font-semibold wrap-anywhere text-foreground">{title}</p>
+        <p className="mt-0.5 font-mono text-xs wrap-anywhere text-muted-foreground">
+          {(routeEnds ? [routeEnds, etdLabel] : [etdLabel, flight.registration])
+            .filter(Boolean)
+            .join(" · ")}
         </p>
         {effective?.isClockBehind ? (
           <p className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-destructive">
@@ -169,7 +156,7 @@ export function FlightListRow({
             />
           ) : runLabel ? null : (
             <span className="font-mono text-xs text-muted-foreground">
-              {`ETD ${tryFormatUtcTime(flight.etd_utc)}`}
+              {`ETD ${tryFormatAviationTime(flight.etd_utc, timeDisplay)}`}
             </span>
           )}
           {runLabel ? (

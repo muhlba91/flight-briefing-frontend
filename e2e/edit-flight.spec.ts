@@ -5,6 +5,7 @@ import {
   STUB_FLIGHT_ID,
   test,
 } from "./fixtures.ts";
+import { overflow } from "./layout.ts";
 
 const PHONE = { width: 375, height: 812 };
 const NAME = "Christmas flight to the synthetic alpha airfield";
@@ -114,11 +115,7 @@ for (const [name, direction, hasExceedsRed] of [
     expect((chipBox?.x ?? 0) + (chipBox?.width ?? PHONE.width)).toBeLessThanOrEqual(
       boxes[0]?.x ?? 0,
     );
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      ),
-    ).toBe(0);
+    expect(await overflow(page)).toBe(0);
 
     await header.getByRole("button", { name: /^Edit / }).click();
     await expect(page.getByRole("dialog")).toBeVisible();

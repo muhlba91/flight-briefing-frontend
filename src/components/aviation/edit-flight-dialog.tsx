@@ -31,11 +31,9 @@ import { saveFlightTexts } from "@/lib/briefing-runs";
 import { closeErrorToast } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
 import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY } from "@/lib/query-keys";
+import { describeLimit, MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH } from "@/lib/text-limit";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
-
-const MAX_TITLE_LENGTH = 80;
-const MAX_DESCRIPTION_LENGTH = 500;
 
 function saveTextsFailureMessage(error: unknown): string {
   if (isNotSentError(error)) {
@@ -74,14 +72,6 @@ function lateFailureMessage(error: unknown, name: string): string {
   return isApiErrorStatus(error, 404)
     ? noLongerExists(name, "nothing was saved")
     : `Could not save the changes to ${name}. ${explainErrorCode(error) ?? "Open the flight to try again."}`;
-}
-
-// characters as the backend counts them, not UTF-16 units
-function describeLimit(text: string, limit: number): { isTooLong: boolean; hint: string } {
-  const count = [...text].length;
-  return count > limit
-    ? { isTooLong: true, hint: `${count} of ${limit} characters. Shorten it to save.` }
-    : { isTooLong: false, hint: `Up to ${limit} characters.` };
 }
 
 export interface EditFlightDialogProps {
@@ -229,7 +219,14 @@ function EditFlightForm({
                 {titleLimit.hint}
                 {titleLimit.isTooLong
                   ? null
-                  : ` Empty: ${formatFlightTitle({ target_aerodrome: flight.target_aerodrome })}`}
+                  : ` Empty: ${
+                      flight.route?.name ||
+                      formatFlightTitle({
+                        target_aerodrome: flight.target_aerodrome,
+                        departure: flight.departure,
+                        destination: flight.destination,
+                      })
+                    }`}
               </FieldDescription>
             </Field>
             <Field>

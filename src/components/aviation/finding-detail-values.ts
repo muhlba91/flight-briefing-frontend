@@ -317,23 +317,42 @@ export function buildStationGaps(
     return [];
   }
 
+  // the two ends of a round trip share their subject
+  const isOfOtherRole = (input: SnapshotInput) =>
+    Boolean(finding.subject_role && input.subject_role) &&
+    input.subject_role !== finding.subject_role;
+
   const subjectStationIcaos = new Set<string>();
   const subjectNonOkInputs: SnapshotInput[] = [];
   for (const input of inputs) {
-    if (input.subject !== finding.subject) {
+    if (input.subject !== finding.subject || isOfOtherRole(input)) {
       continue;
     }
     if (input.station_icao) {
       subjectStationIcaos.add(input.station_icao);
     }
-    if (input.status !== "ok") {
+    if (input.status !== "ok" && input.source !== "aircraft" && input.source !== "reference") {
       subjectNonOkInputs.push(input);
     }
   }
 
-  const subjectMissing = missingInputs.filter(
-    (item) => item.subject === finding.subject || subjectStationIcaos.has(item.subject),
-  );
+  const subjectMissing = missingInputs.filter((item) => {
+    // what the aircraft or the reference data lack is no gap of a station
+    if (item.source === "aircraft" || item.source === "reference") {
+      return false;
+    }
+    if (item.subject !== finding.subject && !subjectStationIcaos.has(item.subject)) {
+      return false;
+    }
+    // a missing input has no role, so the inputs say which end it belongs to
+    const matches = inputs.filter(
+      (input) =>
+        (input.station_icao === item.subject || input.subject === item.subject) &&
+        input.source === item.source &&
+        input.status === item.status,
+    );
+    return matches.length === 0 || !matches.every(isOfOtherRole);
+  });
 
   const gaps: StationGapItem[] = [];
   const coveredKeys = new Set<string>();

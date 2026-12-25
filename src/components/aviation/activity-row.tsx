@@ -31,7 +31,7 @@ import {
 } from "@/lib/briefing-runs";
 import { isActiveRun } from "@/lib/briefing-trust";
 import { cancelToastId, closeErrorToast, showErrorToast } from "@/lib/error-toast";
-import { formatFlightTitle } from "@/lib/flights";
+import { formatFlightTitle, formatRouteEnds } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { ACTIVITY_QUERY_KEY } from "@/lib/query-keys";
 import {
@@ -215,6 +215,7 @@ export function ActivityRow({
   const isActive = isActiveRun(job);
   const { label, Icon, pill } = STATES[job.state];
   const failure = describeFailure(job);
+  const routeEnds = formatRouteEnds(flight);
   const hasAction = isActive || onRetry !== undefined;
 
   return (
@@ -226,7 +227,7 @@ export function ActivityRow({
           params={{ flightId: flight.id }}
           className="flex min-h-11 min-w-0 items-center gap-1 rounded-sm text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring lg:min-h-8"
         >
-          <span className="truncate">{formatFlightTitle(flight)}</span>
+          <span className="min-w-0 wrap-anywhere">{formatFlightTitle(flight)}</span>
           <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
         </Link>
       </div>
@@ -250,10 +251,11 @@ export function ActivityRow({
 
       <div
         className={cn(
-          "min-w-0 font-mono text-xs break-words text-muted-foreground lg:col-span-1 lg:col-start-1 lg:row-start-2",
+          "min-w-0 font-mono text-xs wrap-anywhere text-muted-foreground lg:col-span-1 lg:col-start-1 lg:row-start-2",
           !hasAction && "col-span-2",
         )}
       >
+        {routeEnds ? <p>{routeEnds}</p> : null}
         <p>ETD {formatEtd(flight.etd_utc, timeDisplay)}</p>
         <p>{describeRun(job, timeDisplay, nowMs)}</p>
       </div>

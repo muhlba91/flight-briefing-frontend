@@ -1,4 +1,4 @@
-import type { FlightDetail, FlightSummary } from "@/api";
+import type { FlightDetail, FlightSummary, RouteEnd } from "@/api";
 import {
   type EffectiveSummaryDirection,
   resolveEffectiveSummaryDirection,
@@ -13,9 +13,48 @@ export interface GroupedFlights {
   earlier: FlightSummary[];
 }
 
+export function formatCoordinates(lat: number, lon: number): string {
+  const north = `${Math.abs(lat).toFixed(3)} ${lat < 0 ? "S" : "N"}`;
+  return `${north} ${Math.abs(lon).toFixed(3)} ${lon < 0 ? "W" : "E"}`;
+}
+
+// the backend names an aerodrome without a code by its coordinates, as "46.4800, 15.6820"
+export function formatSubject(subject: string): string {
+  const match = /^(-?\d+\.\d+), (-?\d+\.\d+)$/.exec(subject);
+  return match ? formatCoordinates(Number(match[1]), Number(match[2])) : subject;
+}
+
+// a place by its code, else its name, else its position; null when it has none of them
+export function placeLabel(place: {
+  icao?: string | null;
+  name?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+}): string | null {
+  const named = place.icao || place.name;
+  if (named) {
+    return formatSubject(named);
+  }
+  return place.lat != null && place.lon != null ? formatCoordinates(place.lat, place.lon) : null;
+}
+
+// departure and destination of a route flight, null for a quick check
+export function formatRouteEnds(flight: {
+  departure?: RouteEnd | null;
+  destination?: RouteEnd | null;
+}): string | null {
+  const { departure, destination } = flight;
+  if (!departure || !destination) {
+    return null;
+  }
+  return `${placeLabel(departure)} → ${placeLabel(destination)}`;
+}
+
 export function formatFlightTitle(flight: {
   title?: string | null;
   target_aerodrome?: string | null;
+  departure?: RouteEnd | null;
+  destination?: RouteEnd | null;
 }): string {
   const trimmed = flight.title?.trim();
   if (trimmed) {
@@ -24,7 +63,7 @@ export function formatFlightTitle(flight: {
   if (flight.target_aerodrome) {
     return `Quick check: ${flight.target_aerodrome}`;
   }
-  return "Flight";
+  return formatRouteEnds(flight) ?? "Flight";
 }
 
 export function getEffectiveSummaryDirection(

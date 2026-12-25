@@ -103,6 +103,20 @@ export function isGreenWithoutCheck(
   );
 }
 
+// the same for one aerodrome of a route, which the GREEN checks of another do not cover
+export function hasGreenAerodromeWithoutCheck(
+  snapshot: Pick<BriefingSnapshotDetail, "aerodromes" | "findings">,
+): boolean {
+  return (snapshot.aerodromes ?? []).some(
+    (aerodrome) =>
+      aerodrome.reference_data &&
+      isGreenWithoutCheck(
+        aerodrome.rating,
+        snapshot.findings.filter((finding) => finding.subject_role === aerodrome.role),
+      ),
+  );
+}
+
 export function getEffectiveAutoDirection(
   autoDirection: Direction,
   effectiveFindings: ReadonlyArray<{ finding: Finding; effective: EffectiveRating }>,
@@ -153,6 +167,7 @@ export function isGreenEndedBeforeDeparture(
   );
   return (
     snapshot.auto_direction.rating === "green" &&
+    !hasGreenAerodromeWithoutCheck(snapshot) &&
     firstEndMs === dueMs &&
     latestNowMs(deviceNow.getTime()) >= dueMs &&
     // from ETD on, "Before you go" says that the departure time has passed; it uses the same clock

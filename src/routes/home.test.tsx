@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-
 import type { FlightDetail, FlightList, MeResponse } from "@/api";
 import { client } from "@/api/client.gen";
 import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
@@ -14,6 +13,7 @@ import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { setOnline } from "@/test/online";
+import { makeRouteFinding, makeRouteFlight, makeRouteSnapshot } from "@/test/route";
 import { makeRun } from "@/test/runs";
 
 const TEST_ME: MeResponse = {
@@ -901,10 +901,63 @@ describe("what the list says", () => {
     expect(screen.getByText("Older flights and quick checks are not shown.")).toBeInTheDocument();
   });
 
+  test("shows departure and destination of a route, and no registration", async () => {
+    const route = {
+      ...flight("amber"),
+      departure: { icao: "LZA1", lat: 48, lon: 17 },
+      destination: { name: "Meadow", lat: 48.2, lon: 17 },
+      registration: "ZZ-TST1",
+    };
+
+    const row = await open({ has_more: false, items: [route] });
+
+    expect(row).toHaveTextContent("LZA1 → Meadow · 26 Dec");
+    expect(row).not.toHaveTextContent("ZZ-TST1");
+  });
+
   test("calls no refresh due for a flight which is not GREEN", async () => {
     const row = await open({ has_more: false, items: [flight("amber")] });
 
     expect(row).not.toHaveTextContent("Refresh due");
     expect(screen.queryByText(/are not shown/)).toBeNull();
+  });
+});
+
+describe("a row of a cached route briefing", () => {
+  test("is not GREEN when an aerodrome has no GREEN check of its own", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const flight = makeRouteFlight({
+      latest_snapshot: makeRouteSnapshot({
+        findings: [makeRouteFinding("departure", "LZA1"), makeRouteFinding("alternate", "LZC3")],
+      }),
+    });
+    const summary = {
+      ...flight,
+      latest_snapshot_id: flight.latest_snapshot?.id,
+      latest_snapshot: undefined,
+      auto_direction: { rating: "green" },
+      earliest_green_stale_at: "2026-12-26T12:00:00Z",
+    };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
+        if (url.pathname === "/api/flights") {
+          return jsonResponse({ has_more: false, items: [summary] });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { container } = renderHome((qc) => {
+      qc.setQueryData(flightDetailQueryKey(flight.id), flight);
+    });
+
+    await screen.findByText(flight.title ?? "");
+    expect(container.querySelector('[data-rating="purple"]')).not.toBeNull();
+    expect(container.querySelector('[data-rating="green"]')).toBeNull();
   });
 });
