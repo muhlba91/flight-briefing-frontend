@@ -14,7 +14,7 @@ import {
   unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
-import { nextReadNumber, receiveFlight, receiveFlightList } from "@/lib/briefing-runs";
+import { nextReadNumber, receiveFlightList, receiveSavedFlight } from "@/lib/briefing-runs";
 import {
   clearListFailure,
   isOfflineNetworkFailure,
@@ -255,7 +255,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
         return;
       }
       activeController = null;
-      receiveFlight(input.queryClient, created, readNumber);
+      receiveSavedFlight(input.queryClient, created, readNumber);
       void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
       void input.queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
       void input.queryClient.invalidateQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });

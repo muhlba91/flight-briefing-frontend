@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type {
   BriefingJob,
@@ -216,14 +216,15 @@ function expectNoBriefingParts() {
   );
 }
 
-const OLD = () => ({ enqueued_at: fromNow(-3) });
+// past expires_at and its grace
+const OLD = () => ({ enqueued_at: fromNow(-7) });
 
 const RUNS: ReadonlyArray<[string, () => BriefingJob | null, boolean]> = [
   ["no run", () => null, false],
   ["queued", () => makeRun("queued"), false],
-  ["queued past 2 min", () => makeRun("queued", OLD()), true],
+  ["queued past its end", () => makeRun("queued", OLD()), true],
   ["running", () => makeRun("running"), false],
-  ["running past 2 min", () => makeRun("running", OLD()), true],
+  ["running past its end", () => makeRun("running", OLD()), true],
   ["succeeded", () => makeRun("succeeded"), false],
   ["failed", () => makeRun("failed"), false],
   ["canceled", () => makeRun("canceled"), false],
@@ -344,7 +345,7 @@ describe("a flight without a briefing", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Checking weather");
   });
 
-  test("reports an unknown result after 2 min and checks the status on request", async () => {
+  test("reports an unknown result past the end and checks the status on request", async () => {
     let polls = 0;
     const flight = detail(makeRun("running", OLD()), null);
     const view = open(flight, (_request, path) => {
@@ -355,7 +356,7 @@ describe("a flight without a briefing", () => {
     });
 
     const check = await findButton("Check status");
-    expect(screen.getByRole("status")).toHaveTextContent("Result unknown");
+    expect(screen.getByText("Result unknown")).toHaveAttribute("role", "status");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     expectNoBriefingParts();
     // one request already asked how the run ended
@@ -466,12 +467,12 @@ describe("a refresh of an existing briefing", () => {
     expect(greens(list.container)).toBe(0);
   });
 
-  test("offers a status check, not a retry, past 2 min", async () => {
+  test("offers a status check, not a retry, past the end", async () => {
     const view = open(detail(makeRun("running", OLD()), greenSnapshot()));
 
     expect(await findButton("Check status")).toBeEnabled();
-    expect(screen.getByRole("alert")).toHaveTextContent("Result unknown");
-    expect(screen.getByText(/longer than 2 minutes/)).toBeInTheDocument();
+    expect(screen.getByText("Result unknown")).toHaveAttribute("role", "status");
+    expect(screen.getByText(/should have ended by now/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     expect(greens(view.container)).toBe(0);
@@ -976,9 +977,24 @@ describe("a read which was pending while a newer briefing was reported", () => {
 });
 
 describe("a run which the status poll does not find", () => {
+  test("is polled on when the flight still shows it", async () => {
+    let polls = 0;
+    serve(detail(makeRun("running"), greenSnapshot()), FLIGHT_PATH, (_request, path) => {
+      if (!path.endsWith("/briefing-status")) {
+        return undefined;
+      }
+      polls += 1;
+      return polls === 1 ? jsonResponse({ message: "not found" }, 404) : undefined;
+    });
+
+    await waitFor(() => expect(polls).toBeGreaterThan(1), { timeout: 5_000 });
+
+    expect(screen.getByText("Refreshing", { selector: "p, span" })).toBeInTheDocument();
+  });
+
   test("ends as result unknown", async () => {
-    // 2 s before the limit
-    const job = makeRun("running", { enqueued_at: fromNow(-118 / 60) });
+    // 2 s before the end and its grace
+    const job = makeRun("running", { enqueued_at: fromNow(-388 / 60) });
     serve(detail(job, null), FLIGHT_PATH, (_request, path) =>
       path.endsWith("/briefing-status") ? jsonResponse({ message: "not found" }, 404) : undefined,
     );
@@ -986,7 +1002,7 @@ describe("a run which the status poll does not find", () => {
     const check = await screen.findByRole("button", { name: "Check status" }, { timeout: 4_000 });
 
     expect(check).toBeEnabled();
-    expect(screen.getByRole("status")).toHaveTextContent("Result unknown");
+    expect(screen.getByText("Result unknown")).toHaveAttribute("role", "status");
   });
 });
 
@@ -1268,7 +1284,7 @@ describe("a run whose limit passed before it was looked at", () => {
     ["the flight page", FLIGHT_PATH],
     ["the list", "/"],
   ])("keeps no GREEN on %s until the answer says how it ended", async (_name, path) => {
-    const job = makeRun("running", { enqueued_at: fromNow(-3) });
+    const job = makeRun("running", OLD());
     const status = deferred();
     let isAsked = false;
     const view = serve(detail(job, greenSnapshot()), path, (_request, requestPath) => {
@@ -1299,14 +1315,17 @@ function reconnectUnmounted() {
 }
 
 describe("offline", () => {
-  afterEach(reconnectUnmounted);
+  afterEach(() => {
+    vi.useRealTimers();
+    reconnectUnmounted();
+  });
 
   const views = [
     ["the flight page", FLIGHT_PATH],
     ["the list", "/"],
   ] as const;
 
-  const UNKNOWN = /^Result unknown$|The result of the last refresh is unknown/;
+  const UNKNOWN = /^Result unknown$/;
 
   function expectUnknown(container: HTMLElement) {
     expect(greens(container)).toBe(0);
@@ -1322,8 +1341,8 @@ describe("offline", () => {
     expect(screen.queryByText(UNKNOWN)).not.toBeInTheDocument();
   }
 
-  test.each(views)("keeps an overdue run stale on %s", async (_name, path) => {
-    const job = makeRun("running", { enqueued_at: fromNow(-3) });
+  test.each(views)("keeps a doubted run stale on %s", async (_name, path) => {
+    const job = makeRun("running", OLD());
     let isHeld = true;
     const view = serve(detail(job, greenSnapshot()), path, (_request, requestPath) =>
       isHeld && requestPath.endsWith("/briefing-status") ? deferred().promise : undefined,
@@ -1337,17 +1356,19 @@ describe("offline", () => {
     await reconnectCanceled(view, job);
   });
 
-  test.each(views)("degrades a run which passes 2 min on %s", async (_name, path) => {
-    // 2 s before the limit
-    const job = makeRun("running", { enqueued_at: fromNow(-118 / 60) });
+  test.each(views)("degrades a run which passes its end offline on %s", async (_name, path) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // 1 min before expires_at
+    const job = makeRun("running", { enqueued_at: fromNow(-5) });
     const view = serve(detail(job, greenSnapshot()), path);
-    await screen.findByText("Refreshing", { selector: "p, span" });
+    await screen.findByText(/^(Refreshing|Taking longer than expected)$/, { selector: "p, span" });
     await waitFor(() => expect(greens(view.container)).toBeGreaterThan(0));
 
     act(() => setOnline(false));
     expect(greens(view.container)).toBeGreaterThan(0);
 
-    await waitFor(() => expectUnknown(view.container), { timeout: 4_000 });
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expectUnknown(view.container);
     await reconnectCanceled(view, job);
   });
 });
@@ -1471,6 +1492,8 @@ describe("unavailable reference data", () => {
 describe("the offline banner", () => {
   afterEach(reconnectUnmounted);
 
+  const AFTER_RECONNECT_CHECK = "The app checks the status after you reconnect.";
+
   async function offlineBanner(flight: FlightDetail) {
     serve(flight, FLIGHT_PATH, (_request, path) =>
       path.endsWith("/briefing-status") ? deferred().promise : undefined,
@@ -1482,21 +1505,23 @@ describe("the offline banner", () => {
   }
 
   test("says the result is unknown for a run past the limit", async () => {
-    const job = makeRun("running", { enqueued_at: fromNow(-3) });
+    const job = makeRun("running", OLD());
 
     const banner = await offlineBanner(detail(job, greenSnapshot()));
 
-    expect(banner).toHaveTextContent("The result of the last refresh is unknown");
-    expect(banner).toHaveTextContent("checks it after you reconnect");
+    expect(banner).toHaveTextContent("Showing cached briefing as stale.");
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
+    expect(screen.getByText((text) => text.endsWith(AFTER_RECONNECT_CHECK))).toBeInTheDocument();
     expect(banner).not.toHaveTextContent("failed");
   });
 
   test("says that the last refresh failed when the server reported it", async () => {
-    const job = makeRun("running", { enqueued_at: fromNow(-3) });
+    const job = makeRun("running", OLD());
 
     const banner = await offlineBanner(detail(job, greenSnapshot(), true));
 
     expect(banner).toHaveTextContent("Last refresh failed");
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
   });
 });
 
@@ -1508,12 +1533,16 @@ function timedOut(): Response {
 }
 
 describe("page and list on an unknown result", () => {
-  async function expectRefreshing(view: ReturnType<typeof serve>, isDegraded = true) {
+  async function expectRefreshing(
+    view: ReturnType<typeof serve>,
+    isDegraded = true,
+    pageTitle = "Refreshing",
+  ) {
     const expectRating = () =>
       isDegraded
         ? expect(greens(view.container)).toBe(0)
         : expect(greens(view.container)).toBeGreaterThan(0);
-    expect(await screen.findByText("Refreshing", { selector: "p" })).toBeInTheDocument();
+    expect(await screen.findByText(pageTitle, { selector: "p" })).toBeInTheDocument();
     expect(screen.queryByText("Result unknown")).not.toBeInTheDocument();
     expectRating();
     await view.goTo("/");
@@ -1522,7 +1551,7 @@ describe("page and list on an unknown result", () => {
     expectRating();
   }
 
-  test("agree after a status check", async () => {
+  test("stay unknown after a status check past the end", async () => {
     let polls = 0;
     const view = serve(
       detail(makeRun("running", OLD()), greenSnapshot()),
@@ -1538,7 +1567,12 @@ describe("page and list on an unknown result", () => {
 
     await view.user.click(await findButton("Check status"));
 
-    await expectRefreshing(view);
+    await waitFor(() => expect(polls).toBe(2));
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
+    expect(greens(view.container)).toBe(0);
+    await view.goTo("/");
+    expect(await screen.findByText("Result unknown")).toBeInTheDocument();
+    expect(greens(view.container)).toBe(0);
   });
 
   test("agree after a refresh request timeout which left a run", async () => {
@@ -1556,14 +1590,14 @@ describe("page and list on an unknown result", () => {
     await expectRefreshing(view, false);
   });
 
-  test("agree while the first status request of an overdue run is pending", async () => {
+  test("agree while the first status request of a doubted run is pending", async () => {
     const view = serve(
       detail(makeRun("running", OLD()), greenSnapshot()),
       FLIGHT_PATH,
       (_request, path) => (path.endsWith("/briefing-status") ? deferred().promise : undefined),
     );
 
-    await expectRefreshing(view);
+    await expectRefreshing(view, true, "Taking longer than expected");
   });
 });
 
@@ -1650,15 +1684,15 @@ describe("offline notices", () => {
     expect(screen.queryByText(/cached briefing/)).not.toBeInTheDocument();
   });
 
-  test("replace the unknown result notice of a briefing", async () => {
+  test("keep the unknown result notice of a briefing", async () => {
     serve(detail(makeRun("running", OLD()), greenSnapshot()), FLIGHT_PATH);
     await findButton("Check status");
 
     act(() => setOnline(false));
 
-    await screen.findByText(/^Offline.*showing cached briefing/);
-    expect(screen.queryByRole("button", { name: "Check status" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Result unknown")).not.toBeInTheDocument();
+    await screen.findByText(/^Offline.*Showing cached briefing as stale/);
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check status" })).toBeDisabled();
   });
 });
 
@@ -1832,7 +1866,7 @@ describe("details of a run", () => {
   test.each([
     ["a briefing", greenSnapshot()],
     ["no briefing", null],
-  ])("keep the stations after 2 min with %s", async (_name, snapshot) => {
+  ])("keep the stations past the end with %s", async (_name, snapshot) => {
     open(detail(makeRun("running", { ...OLD(), progress: one() }), snapshot));
     await findButton("Check status");
 
@@ -1985,7 +2019,8 @@ describe("a passed limit which is derived from the run", () => {
 
     await view.user.click(await findButton("Check status"));
 
-    expect(await screen.findByText("Refreshing", { selector: "p" })).toBeInTheDocument();
+    await waitFor(() => expect(polls).toBe(2));
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
     expect(greens(view.container)).toBe(0);
     await view.goTo("/");
     await screen.findByText(TITLE);
@@ -1999,7 +2034,10 @@ describe("a passed limit which is derived from the run", () => {
       created_at: fromNow(-90),
       oldest_input_at: fromNow(-91),
     };
-    const view = serve(detail(makeRun("running"), snapshot), FLIGHT_PATH);
+    const view = serve(detail(makeRun("running"), snapshot), "/");
+    // read while online: an answer which arrives later would confirm the run again
+    await screen.findByText("Refreshing", { selector: "span" });
+    await view.goTo(FLIGHT_PATH);
     await findButton("Cancel");
     act(() => setOnline(false));
     await act(() => vi.advanceTimersByTimeAsync(121_000));
@@ -2178,5 +2216,502 @@ describe("Retry on the error banner", () => {
 
     expect(await findButton("Retrying...")).toBeDisabled();
     expect(greens(view.container)).toBe(0);
+  });
+});
+
+const SLOW = "Taking longer than expected";
+const CONTINUES = /You can leave this page; the check continues\./;
+
+describe("the notices of a run without a final state", () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => {
+    vi.useRealTimers();
+    reconnectUnmounted();
+  });
+
+  // nothing changes in the answers meanwhile
+  const unchanged = (_request: Request, path: string) =>
+    path.endsWith("/briefing-status") ? new Response(null, { status: 304 }) : undefined;
+  const queued = (secondsAgo: number) =>
+    makeRun("running", { enqueued_at: fromNow(-secondsAgo / 60) });
+
+  test.each([
+    ["a refresh", greenSnapshot(), "Refreshing"],
+    ["a first check", null, "Checking weather"],
+  ])("says so after 1 min for %s, once, and keeps the focus", async (_name, snapshot, title) => {
+    const view = serve(detail(queued(50), snapshot), FLIGHT_PATH, unchanged);
+    const cancel = await findButton("Cancel");
+    const announced = screen.getByText(title, { selector: "[role='status']" });
+    expect(screen.queryByRole("link", { name: "Open Activity" })).not.toBeInTheDocument();
+    cancel.focus();
+
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+    // the same live region, so that only the new title is read out
+    expect(announced).toHaveTextContent(SLOW);
+    expect(screen.getByText(CONTINUES)).not.toHaveAttribute("role");
+    expect(screen.getByRole("link", { name: "Open Activity" })).toHaveAttribute(
+      "href",
+      "/activity",
+    );
+    expect(screen.getByRole("button", { name: "Cancel" })).toBe(cancel);
+    expect(cancel).toHaveFocus();
+    if (snapshot) {
+      expect(greens(view.container)).toBeGreaterThan(0);
+    }
+  });
+
+  test("stays GREEN past 2 min while the run is confirmed, then shows the new briefing", async () => {
+    let isDone = false;
+    const job = queued(0);
+    const view = serve(detail(job, greenSnapshot()), FLIGHT_PATH, (_request, path) => {
+      if (!(isDone && path.endsWith("/briefing-status"))) {
+        return undefined;
+      }
+      const done = { ...job, state: "succeeded" as const };
+      view.server.flight = detail(done, redSnapshot(), false, 3);
+      return statusResponse(done, redSnapshot().id, '"3"', false, 3);
+    });
+    await findButton("Cancel");
+
+    await act(() => vi.advanceTimersByTimeAsync(150_000));
+
+    expect(screen.queryByText("Result unknown")).not.toBeInTheDocument();
+    expect(greens(view.container)).toBeGreaterThan(0);
+    isDone = true;
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await expectRed();
+  });
+
+  test("does not wait longer for the slow notice than a timer can", async () => {
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    // queued in 30 days by the server, which a longer timer would take as at once
+    serve(detail(queued(-30 * 86_400), greenSnapshot()), FLIGHT_PATH, unchanged);
+    await findButton("Cancel");
+
+    const longest = Math.max(...timer.mock.calls.map(([, ms]) => ms ?? 0));
+
+    expect(longest).toBe(2_147_483_647);
+    timer.mockRestore();
+  });
+
+  test("counts from the time the run was queued, on the server's clock", async () => {
+    const view = serverAhead(detail(queued(5), greenSnapshot()), MINUTE_MS, FLIGHT_PATH);
+
+    expect(await screen.findByText(SLOW)).toBeInTheDocument();
+    expect(greens(view.container)).toBeGreaterThan(0);
+  });
+
+  test("gives the lists no notice or link", async () => {
+    serve(detail(queued(90), greenSnapshot()), "/", unchanged);
+
+    expect(await screen.findByText("Refreshing")).toBeInTheDocument();
+    expect(screen.queryByText(SLOW)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open Activity" })).not.toBeInTheDocument();
+  });
+
+  const failing = (_request: Request, path: string) =>
+    path.endsWith("/briefing-status") ? jsonResponse({ message: "boom" }, 500) : undefined;
+  const NOT_CONFIRMED = /The server has not confirmed the (refresh|check) for 2 minutes\./;
+
+  test.each([
+    [
+      "a refresh",
+      greenSnapshot(),
+      "The server has not confirmed the refresh for 2 minutes. It may still finish. GREEN ratings are shown as stale until the server answers.",
+    ],
+    [
+      "a first check",
+      null,
+      "The server has not confirmed the check for 2 minutes. It may still finish.",
+    ],
+  ])("says that %s is not confirmed after 2 min", async (_name, snapshot, text) => {
+    const view = serve(detail(queued(0), snapshot), FLIGHT_PATH, failing);
+    await findButton("Cancel");
+
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check status" })).toBeEnabled();
+    expect(screen.queryByRole("link", { name: "Open Activity" })).not.toBeInTheDocument();
+    expect(greens(view.container)).toBe(0);
+    await view.goTo("/");
+    expect(await screen.findByText(TITLE)).toBeInTheDocument();
+    expect(screen.queryByText(NOT_CONFIRMED)).not.toBeInTheDocument();
+  });
+
+  test.each([
+    [
+      "a refresh",
+      greenSnapshot(),
+      "The refresh should have ended by now, but the server has not reported a result. GREEN ratings are shown as stale until the check ends.",
+    ],
+    [
+      "a first check",
+      null,
+      "The check should have ended by now, but the server has not reported a result.",
+    ],
+  ])("says that %s should have ended", async (_name, snapshot, text) => {
+    serve(detail(makeRun("running", OLD()), snapshot), FLIGHT_PATH);
+
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(CONTINUES)).not.toBeInTheDocument();
+  });
+
+  test.each(["failed", "expired"] as const)("offers Retry after a slow run %s", async (state) => {
+    const run = queued(90);
+    const view = serve(detail(run, greenSnapshot()), FLIGHT_PATH, (_request, path) => {
+      if (!path.endsWith("/briefing-status")) {
+        return undefined;
+      }
+      view.server.flight = detail({ ...run, state }, greenSnapshot(), true, 2);
+      return statusResponse({ ...run, state }, SNAPSHOT_ID, '"2"', true, 2);
+    });
+    await screen.findByText(SLOW);
+
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    expect(await findButton("Retry")).toBeEnabled();
+    expect(screen.queryByText(SLOW)).not.toBeInTheDocument();
+  });
+
+  test("shows Result unknown in the list for a silent run while online", async () => {
+    const view = serve(detail(queued(0), greenSnapshot()), "/", failing);
+    await screen.findByText("Refreshing");
+
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
+    expect(greens(view.container)).toBe(0);
+  });
+
+  const UNTIL_SUCCESS = "GREEN ratings are shown as stale until a refresh succeeds.";
+
+  test.each([
+    ["silent", () => queued(0), failing],
+    ["past its end", () => makeRun("running", OLD()), undefined],
+  ])("promises no GREEN after a failed refresh, %s", async (_name, job, handler) => {
+    serve(detail(job(), greenSnapshot(), true), FLIGHT_PATH, handler);
+    await findButton("Cancel");
+
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
+    expect(screen.getByText((text) => text.endsWith(UNTIL_SUCCESS))).toBeInTheDocument();
+    expect(screen.queryByText(/until the (server answers|check ends)/)).not.toBeInTheDocument();
+  });
+
+  const pending = (_request: Request, path: string) =>
+    path.endsWith("/briefing-status") ? deferred().promise : undefined;
+
+  test("names what ends the doubt while it asks about a run past its end", async () => {
+    serve(detail(makeRun("running", OLD()), greenSnapshot()), FLIGHT_PATH, pending);
+
+    expect(await screen.findByText(/stale until the check ends\./)).toBeInTheDocument();
+    expect(screen.queryByText("Result unknown")).not.toBeInTheDocument();
+    expect(screen.queryByText(/until a refresh succeeds/)).not.toBeInTheDocument();
+  });
+
+  test("names what ends the doubt while it asks about a silent run", async () => {
+    serve(detail(queued(0), greenSnapshot()), FLIGHT_PATH, pending);
+    await findButton("Cancel");
+    const now = performance.now.bind(performance);
+    const slept = vi.spyOn(performance, "now").mockImplementation(() => now() + 150_000);
+
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+
+    expect(screen.getByText(/stale until the server answers\./)).toBeInTheDocument();
+    expect(screen.queryByText(/until a refresh succeeds/)).not.toBeInTheDocument();
+    slept.mockRestore();
+  });
+
+  test("names the failed read next to the unknown result", async () => {
+    serve(detail(makeRun("running", OLD()), greenSnapshot()), FLIGHT_PATH);
+    await screen.findByText(/stale until the check ends\./);
+
+    act(() => recordFlightOnlineFailure(FLIGHT_ID, "error", "Could not load the briefing."));
+
+    expect(
+      screen.getByText(/has not reported a result\..*until the briefing is loaded again\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/until the check ends/)).not.toBeInTheDocument();
+  });
+
+  test("names the end of the run while it asks about an offline end", async () => {
+    let isHeld = false;
+    const view = serve(detail(queued(0), greenSnapshot()), FLIGHT_PATH, (_request, path) =>
+      isHeld && path.endsWith("/briefing-status") ? deferred().promise : undefined,
+    );
+    await findButton("Cancel");
+    await view.goTo("/activity");
+    act(() => setOnline(false));
+    await act(() => vi.advanceTimersByTimeAsync(370_000));
+    isHeld = true;
+    await act(async () => setOnline(true));
+
+    await view.goTo(FLIGHT_PATH);
+
+    expect(await screen.findByText(/stale until the check ends\./)).toBeInTheDocument();
+    expect(screen.queryByText(/until the server answers/)).not.toBeInTheDocument();
+  });
+
+  const NO_ANSWER = "The server did not answer. Try again.";
+  const STILL_RUNNING = {
+    refresh:
+      "The server still reports the refresh as running. You can cancel it and refresh again.",
+    check: "The server still reports the check as running. You can cancel it and check again.",
+  };
+
+  test.each([
+    ["a refresh", greenSnapshot(), STILL_RUNNING.refresh, "Refresh"],
+    ["a first check", null, STILL_RUNNING.check, "Try again"],
+  ])("says what a status check of %s brought", async (_name, snapshot, running, again) => {
+    const job = makeRun("running", OLD());
+    let next: (() => Response | Promise<Response>) | null = null;
+    const view = serve(detail(job, snapshot), FLIGHT_PATH, (request, path) => {
+      if (path.endsWith("/cancel")) {
+        // the backend lets a run past its end expire
+        const expired = { ...job, state: "expired" as const };
+        view.server.flight = detail(expired, snapshot, true, 2);
+        return statusResponse(expired, snapshot ? SNAPSHOT_ID : null, '"2"', true, 2);
+      }
+      return request.method === "GET" && path.endsWith("/briefing-status") ? next?.() : undefined;
+    });
+    const check = await findButton("Check status");
+    const held = deferred();
+    next = () => held.promise;
+
+    check.focus();
+    await view.user.click(check);
+
+    expect(check).toHaveTextContent("Checking...");
+    expect(check).toHaveAttribute("aria-disabled", "true");
+    expect(check).toHaveFocus();
+    next = () => jsonResponse({ message: "boom" }, 500);
+    await act(async () => held.resolve(jsonResponse({ message: "boom" }, 500)));
+    expect(await screen.findByText(NO_ANSWER)).toHaveAttribute("role", "status");
+    expect(check).toHaveTextContent("Check status");
+
+    next = () => new Response(null, { status: 304 });
+    await view.user.click(check);
+    expect(await screen.findByText(running)).toHaveAttribute("role", "status");
+    expect(screen.queryByText(NO_ANSWER)).not.toBeInTheDocument();
+
+    await view.user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText(running)).not.toBeInTheDocument());
+    expect(await findButton(again)).toBeEnabled();
+  });
+
+  test("drops the sentence of a status check once a later request is answered", async () => {
+    const job = makeRun("running", OLD());
+    let next: (() => Response) | null = null;
+    const view = serve(detail(job, greenSnapshot()), FLIGHT_PATH, (_request, path) =>
+      path.endsWith("/briefing-status") ? next?.() : undefined,
+    );
+    const check = await findButton("Check status");
+    next = () => jsonResponse({ message: "boom" }, 500);
+    await view.user.click(check);
+    await screen.findByText(NO_ANSWER);
+
+    next = () => new Response(null, { status: 304 });
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+
+    await waitFor(() => expect(screen.queryByText(NO_ANSWER)).not.toBeInTheDocument());
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
+    expect(screen.queryByText(STILL_RUNNING.refresh)).not.toBeInTheDocument();
+
+    next = () => jsonResponse({ message: "boom" }, 500);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(screen.queryByText(NO_ANSWER)).not.toBeInTheDocument();
+  });
+
+  test("keeps what a status check brought through a later failed request", async () => {
+    let next: (() => Response) | null = null;
+    let failed = 0;
+    serve(detail(makeRun("running", OLD()), greenSnapshot()), FLIGHT_PATH, (_request, path) =>
+      path.endsWith("/briefing-status") ? next?.() : undefined,
+    );
+    const check = await findButton("Check status");
+    next = () => new Response(null, { status: 304 });
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(check);
+    await screen.findByText(STILL_RUNNING.refresh);
+
+    next = () => {
+      failed += 1;
+      return jsonResponse({ message: "boom" }, 500);
+    };
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+
+    await waitFor(() => expect(failed).toBe(1));
+    expect(screen.getByText(STILL_RUNNING.refresh)).toBeInTheDocument();
+    expect(screen.queryByText(NO_ANSWER)).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["shows its end", "expired", null],
+    ["shows it as running", "running", STILL_RUNNING.refresh],
+    ["fails", null, NO_ANSWER],
+  ] as const)(
+    "waits for the flight after a 404 of a status check, whose read %s",
+    async (_name, state, sentence) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const job = makeRun("running", OLD());
+      const read = deferred();
+      let isGone = false;
+      const view = serve(detail(job, greenSnapshot()), FLIGHT_PATH, (_request, path) => {
+        if (!isGone) {
+          return undefined;
+        }
+        if (path.endsWith("/briefing-status")) {
+          return jsonResponse({ message: "gone" }, 404);
+        }
+        return path === API_PATH ? read.promise : undefined;
+      });
+      const check = await findButton("Check status");
+      isGone = true;
+
+      await view.user.click(check);
+
+      expect(check).toHaveTextContent("Checking...");
+      const isDone = state === "expired";
+      const answer = state
+        ? jsonResponse(detail({ ...job, state }, greenSnapshot(), isDone, isDone ? 2 : 1))
+        : jsonResponse({ message: "boom" }, 500);
+      await act(async () => read.resolve(answer));
+      if (sentence) {
+        // a failed read is tried again first
+        const result = await screen.findByText(sentence, {}, { timeout: 5_000 });
+        expect(result).toHaveAttribute("role", "status");
+        expect(check).toHaveTextContent("Check status");
+      } else {
+        await waitFor(() => expect(check).not.toBeInTheDocument());
+        expect(screen.queryByText(NO_ANSWER)).not.toBeInTheDocument();
+      }
+    },
+  );
+
+  test.each([
+    ["succeeded", "Refresh"],
+    ["failed", null],
+  ] as const)(
+    "keeps the focus on the page when a status check finds a run %s",
+    async (state, to) => {
+      const job = makeRun("running", OLD());
+      const hasFailed = state === "failed";
+      let isDone = false;
+      const view = serve(detail(job, greenSnapshot()), FLIGHT_PATH, (_request, path) => {
+        if (!isDone || !path.endsWith("/briefing-status")) {
+          return undefined;
+        }
+        const done = { ...job, state };
+        const snapshot = hasFailed ? greenSnapshot() : { ...greenSnapshot(), id: NEWER_ID };
+        view.server.flight = detail(done, snapshot, hasFailed, 2);
+        return statusResponse(done, snapshot.id, '"2"', hasFailed, 2);
+      });
+      const check = await findButton("Check status");
+      isDone = true;
+
+      await view.user.click(check);
+
+      await waitFor(() => expect(check).not.toBeInTheDocument());
+      await waitFor(() => expect(document.body).not.toHaveFocus());
+      if (to) {
+        await waitFor(() => expect(screen.getByRole("button", { name: to })).toHaveFocus());
+      } else {
+        expect(document.activeElement).toHaveTextContent("Could not refresh the briefing.");
+      }
+    },
+  );
+
+  test("keeps one notice and its focus from a refresh to an unknown result and back", async () => {
+    let isBroken = false;
+    serve(detail(queued(50), greenSnapshot()), FLIGHT_PATH, (_request, path) => {
+      if (!path.endsWith("/briefing-status")) {
+        return undefined;
+      }
+      return isBroken ? jsonResponse({ message: "boom" }, 500) : undefined;
+    });
+    const cancel = await findButton("Cancel");
+    const title = screen.getByText("Refreshing", { selector: "[role='status']" });
+    cancel.focus();
+
+    isBroken = true;
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+    expect(title).toHaveTextContent("Result unknown");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBe(cancel);
+    expect(cancel).toHaveFocus();
+
+    isBroken = false;
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(title).toHaveTextContent(SLOW);
+    expect(cancel).toHaveFocus();
+  });
+
+  test.each([
+    ["a refresh", greenSnapshot()],
+    ["a first check", null],
+  ])("moves the focus to the notice when its button goes, for %s", async (_name, snapshot) => {
+    let isBroken = false;
+    const view = serve(detail(queued(90), snapshot), FLIGHT_PATH, (_request, path) => {
+      if (!path.endsWith("/briefing-status")) {
+        return undefined;
+      }
+      return isBroken ? jsonResponse({ message: "boom" }, 500) : undefined;
+    });
+    const link = await screen.findByRole("link", { name: "Open Activity" });
+    const notice = link.closest("[data-slot='run-notice']");
+    link.focus();
+
+    isBroken = true;
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+    expect(link).not.toBeInTheDocument();
+    expect(notice).toHaveFocus();
+    expect(greens(view.container)).toBe(0);
+
+    screen.getByRole("button", { name: "Check status" }).focus();
+    isBroken = false;
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(screen.queryByRole("button", { name: "Check status" })).not.toBeInTheDocument();
+    expect(notice).toHaveFocus();
+    expect(greens(view.container) > 0).toBe(snapshot !== null);
+  });
+
+  test("moves no focus when a button goes which did not have it", async () => {
+    serve(detail(queued(90), greenSnapshot()), FLIGHT_PATH, failing);
+    await screen.findByRole("link", { name: "Open Activity" });
+    const elsewhere = screen.getByRole("button", { name: `Edit ${TITLE}` });
+    elsewhere.focus();
+
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+
+    expect(elsewhere).toHaveFocus();
+  });
+
+  test("offers Retry for a run which expired while the device was offline", async () => {
+    const run = queued(0);
+    let isExpired = false;
+    const view = serve(detail(run, greenSnapshot()), FLIGHT_PATH, (_request, path) => {
+      if (!(isExpired && path.endsWith("/briefing-status"))) {
+        return undefined;
+      }
+      const expired = { ...run, state: "expired" as const };
+      view.server.flight = detail(expired, greenSnapshot(), true, 2);
+      return statusResponse(expired, SNAPSHOT_ID, '"2"', true, 2);
+    });
+    await findButton("Cancel");
+    act(() => setOnline(false));
+    await act(() => vi.advanceTimersByTimeAsync(370_000));
+    act(() => setOnline(true));
+    isExpired = true;
+
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+    expect(await findButton("Retry")).toBeEnabled();
+  });
+
+  test("marks an unknown first check as an error", async () => {
+    serve(detail(makeRun("running", OLD()), null), FLIGHT_PATH);
+
+    expect(await screen.findByText("Result unknown")).toHaveClass("text-destructive");
   });
 });

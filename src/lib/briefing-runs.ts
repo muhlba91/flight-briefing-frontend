@@ -25,6 +25,7 @@ import {
   currentSession,
   endSession,
   explainErrorCode,
+  getRequestTimeoutMs,
   isApiErrorCode,
   isApiErrorStatus,
   isGone,
@@ -41,14 +42,16 @@ import {
   type FlightReport,
   getFlightFailureState,
   getListFailureState,
+  hasRunExpired,
   isActiveRun,
   isFailedRun,
   isOfflineNetworkFailure,
   markFlightRetrying,
-  RESULT_UNKNOWN_AFTER_MS,
+  RUN_END_GRACE_MS,
   RUN_FAILED_MESSAGE,
   recordFlightOnlineFailure,
   recordListOnlineFailure,
+  SILENT_RUN_AFTER_MS,
   stopFlightRetrying,
   toFlightReport,
 } from "@/lib/briefing-trust";
@@ -62,21 +65,39 @@ import {
 
 // the last step repeats
 const POLL_DELAYS_MS = [1_000, 2_000, 5_000] as const;
+// timers fire late, more so in a hidden page
+const LATE_TIMER_SLACK_MS = 5_000;
+
+// no answer confirms the run, or it should have ended
+export type UnknownReason = "silent" | "overdue";
+
+// of the pilot's own `Check status`: under way, or what it brought
+export type StatusCheck = "pending" | "running" | "no_answer";
 
 export interface BriefingRunView {
   report: FlightReport | null;
-  // no final state within the limit: polling is stopped until focus or a manual check
-  unknown: boolean;
-  // the limit passed once, which lasts until the run ends
-  overdue: boolean;
+  // why the result counts as unknown; an overdue run is polled until 30 s after `expires_at`
+  unknown: UnknownReason | null;
+  // why GREEN is stale, also while the app still asks before it calls the result unknown
+  doubt: UnknownReason | null;
+  // goes with the end of the doubt and with a new run, and `no_answer` with any later answer
+  statusCheck: StatusCheck | null;
   // a status request was answered with 401, which ended the polling
   signedOut: boolean;
 }
 
 interface Run {
   view: BriefingRunView;
-  // on the clock of performance.now(), which a changed device clock does not move
-  deadlineMs: number;
+  // on the clock of performance.now(), which a changed device clock does not move:
+  // the last answer which confirmed the run, and its `expires_at`
+  answeredAtMs: number;
+  expiresAtMs: number;
+  // the last status request which brought no answer, since the run was last confirmed
+  failedAtMs: number;
+  // the run should have ended: the doubt stays until it does
+  overdue: boolean;
+  // past `expires_at` and its grace, after which only single requests follow
+  stopped: boolean;
   etag: string | null;
   attempt: number;
   // the server no longer knows the flight or run, or the session ended
@@ -88,14 +109,15 @@ interface Run {
   // one entry per mounted view
   watchers: QueryClient[];
   pollTimer?: ReturnType<typeof setTimeout>;
-  capTimer?: ReturnType<typeof setTimeout>;
+  limitTimer?: ReturnType<typeof setTimeout>;
   controller: AbortController | null;
 }
 
 const IDLE_VIEW: BriefingRunView = {
   report: null,
-  unknown: false,
-  overdue: false,
+  unknown: null,
+  doubt: null,
+  statusCheck: null,
   signedOut: false,
 };
 
@@ -148,8 +170,8 @@ function stopPolling(run: Run): void {
 
 function stopTimers(run: Run): void {
   stopPolling(run);
-  clearTimeout(run.capTimer);
-  run.capTimer = undefined;
+  clearTimeout(run.limitTimer);
+  run.limitTimer = undefined;
 }
 
 function setView(run: Run, view: BriefingRunView): void {
@@ -276,7 +298,7 @@ export async function saveFlightTexts(
     title: answer.title ?? null,
     description: answer.description ?? null,
   });
-  receiveFlight(queryClient, answer, readNumber);
+  receiveSavedFlight(queryClient, answer, readNumber);
   patchCached<FlightDetail>(queryClient, flightDetailQueryKey(flightId), (detail) => ({
     ...detail,
     title: answer.title,
@@ -294,13 +316,21 @@ export async function saveFlightTexts(
   }
 }
 
+function expiryOnElapsedClock(job: BriefingJob | null): number {
+  return performance.now() + Date.parse(job?.expires_at ?? "") - toServerTimeMs();
+}
+
 // keeps the report with the highest sequence; returns false for an outdated one
 function takeIn(flightId: string, report: FlightReport): boolean {
   let run = runs.get(flightId);
   if (!run) {
     run = {
       view: IDLE_VIEW,
-      deadlineMs: 0,
+      answeredAtMs: 0,
+      expiresAtMs: 0,
+      failedAtMs: Number.NEGATIVE_INFINITY,
+      overdue: false,
+      stopped: false,
       etag: null,
       attempt: 0,
       halted: false,
@@ -321,12 +351,12 @@ function takeIn(flightId: string, report: FlightReport): boolean {
   const isNewRun = known?.job?.id !== job?.id;
   if (isNewRun) {
     stopTimers(run);
-    const enqueuedMs = Date.parse(job?.enqueued_at ?? "");
-    run.deadlineMs =
-      performance.now() +
-      // the age by the server's clock; a run is never younger than now
-      (Number.isNaN(enqueuedMs) ? 0 : Math.min(0, enqueuedMs - toServerTimeMs())) +
-      RESULT_UNKNOWN_AFTER_MS;
+    // also without an answer, as for cached data, the silence counts from now
+    run.answeredAtMs = performance.now();
+    run.expiresAtMs = expiryOnElapsedClock(job);
+    run.failedAtMs = Number.NEGATIVE_INFINITY;
+    run.overdue = false;
+    run.stopped = false;
     run.etag = null;
     run.attempt = 0;
     run.halted = false;
@@ -335,14 +365,19 @@ function takeIn(flightId: string, report: FlightReport): boolean {
     stopTimers(run);
   }
   const isSameActiveRun = !isNewRun && isActiveRun(job);
+  const hasEnded =
+    job !== null && isActiveRun(job) && hasRunExpired(job, toServerTimeMs(), !isOnline());
   setView(run, {
     report: withProfiles(run, report),
-    unknown: isSameActiveRun && run.view.unknown,
-    overdue: isSameActiveRun
-      ? run.view.overdue
-      : isActiveRun(job) && performance.now() >= run.deadlineMs,
+    unknown: isSameActiveRun ? run.view.unknown : null,
+    doubt: isSameActiveRun ? run.view.doubt : hasEnded ? "overdue" : null,
+    statusCheck: isSameActiveRun ? run.view.statusCheck : null,
     signedOut: isSameActiveRun && run.view.signedOut,
   });
+  // also for a run which no view watches, so that an offline end is latched
+  if (isActiveRun(job)) {
+    listen();
+  }
   return true;
 }
 
@@ -393,10 +428,18 @@ function receive<T extends FlightSummary | FlightDetail>(
   cached: T | undefined,
   query: "detail" | "list",
   readNumber: number,
+  isRead: boolean,
 ): { flight: T; isCurrent: boolean } {
   const isCurrent = takeIn(answer.id, toFlightReport(answer));
   // takeIn has created the run if there was none
   const run = runs.get(answer.id) as Run;
+  if (isCurrent) {
+    // the answer to a save may arrive late, as after a sleep, and then says nothing about now
+    if (isRead) {
+      confirm(run);
+    }
+    check(answer.id, run);
+  }
   takeInProfiles(run, answer, readNumber);
   alignCached(queryClient, answer.id, run);
   invalidateOutdated(queryClient, answer.id);
@@ -409,13 +452,30 @@ function receive<T extends FlightSummary | FlightDetail>(
   return { flight, isCurrent };
 }
 
-export function receiveFlight(queryClient: QueryClient, answer: FlightDetail, readNumber: number) {
+function receiveDetail(
+  queryClient: QueryClient,
+  answer: FlightDetail,
+  readNumber: number,
+  isRead: boolean,
+) {
   const cached = queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(answer.id));
-  const received = receive(queryClient, answer, cached, "detail", readNumber);
+  const received = receive(queryClient, answer, cached, "detail", readNumber, isRead);
   const saved = savedTextsSince(answer.id, readNumber);
   return saved
     ? { ...received, flight: { ...received.flight, description: saved.description } }
     : received;
+}
+
+export function receiveFlight(queryClient: QueryClient, answer: FlightDetail, readNumber: number) {
+  return receiveDetail(queryClient, answer, readNumber, true);
+}
+
+export function receiveSavedFlight(
+  queryClient: QueryClient,
+  answer: FlightDetail,
+  readNumber: number,
+) {
+  return receiveDetail(queryClient, answer, readNumber, false);
 }
 
 export function receiveFlightList(
@@ -426,7 +486,7 @@ export function receiveFlightList(
   const cached = queryClient.getQueryData<FlightList>(FLIGHTS_QUERY_KEY)?.items;
   const items = list.items.map((item) => {
     const previous = cached?.find((flight) => flight.id === item.id);
-    const { flight, isCurrent } = receive(queryClient, item, previous, "list", readNumber);
+    const { flight, isCurrent } = receive(queryClient, item, previous, "list", readNumber, true);
     const detail = queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(item.id));
     // this answer confirms the briefing which the failed read of the flight could not
     if (
@@ -470,10 +530,10 @@ function recordFailedReads(flightIds: readonly string[], queryClient: QueryClien
 
 // after a failed request or a profile save the server may know more than the cache, which only a
 // read can rule out
-function readAndRecord(flightIds: readonly string[], queryClient: QueryClient): void {
+function readAndRecord(flightIds: readonly string[], queryClient: QueryClient): Promise<void> {
   const started = currentSession();
   const saveNumber = lastSaveNumber;
-  void reloadFlights(flightIds, queryClient).then(() => {
+  return reloadFlights(flightIds, queryClient).then(() => {
     // after a later profile save its own reads count
     if (started === currentSession() && saveNumber === lastSaveNumber) {
       recordFailedReads(flightIds, queryClient);
@@ -498,7 +558,7 @@ export async function readAfterProfileSave(queryClient: QueryClient): Promise<vo
   await queryClient.cancelQueries({ queryKey: FLIGHTS_QUERY_KEY });
   // after a later save only its reads count
   if (started === currentSession() && saveNumber === lastSaveNumber) {
-    readAndRecord(flightIds, queryClient);
+    void readAndRecord(flightIds, queryClient);
   }
 }
 
@@ -529,7 +589,8 @@ function takeInEnded(run: Run, report: FlightReport, job: BriefingJob): boolean 
   return true;
 }
 
-// a run can end while only the activity list is read, which leaves the cached flight behind
+// the activity list confirms an active run too. A run can also end while only this list is read,
+// which leaves the cached flight behind
 export function reloadEndedRuns(
   items: readonly BriefingJobListItem[],
   queryClient: QueryClient,
@@ -544,7 +605,15 @@ export function reloadEndedRuns(
     seen.add(flight.id);
     const run = runs.get(flight.id);
     const report = run?.view.report;
-    if (run && report && !isActiveRun(job) && takeInEnded(run, report, job)) {
+    if (!run || !report) {
+      continue;
+    }
+    if (isActiveRun(job)) {
+      if (job.id === report.job?.id) {
+        confirm(run);
+        check(flight.id, run);
+      }
+    } else if (takeInEnded(run, report, job)) {
       ended.push(flight.id);
     }
   }
@@ -570,50 +639,160 @@ function applyStatus(flightId: string, status: BriefingStatus, queryClient: Quer
   return true;
 }
 
-function markUnknown(run: Run): void {
-  stopTimers(run);
-  setView(run, { ...run.view, unknown: true, overdue: true });
+// the milliseconds left until the run should have ended; the server's clock holds after a sleep, the
+// elapsed one over a changed device clock
+function endsInMs(run: Run, graceMs: number): number {
+  const expiresAt = Date.parse(run.view.report?.job?.expires_at ?? "");
+  const left = Math.min(run.expiresAtMs - performance.now(), expiresAt - toServerTimeMs());
+  return left + graceMs;
 }
 
-// the one place which decides what a passed limit does
-function reachLimit(run: Run): void {
-  run.capTimer = undefined;
-  // later checks must see the limit as passed, also when the timer fired a moment early
-  run.deadlineMs = Math.min(run.deadlineMs, performance.now());
-  if (run.watchers.length && isOnline()) {
-    markUnknown(run);
-  } else {
-    // whoever looks next, or reconnects, asks once before the result counts as unknown
-    setView(run, { ...run.view, overdue: true });
+function endGraceMs(): number {
+  return isOnline() ? RUN_END_GRACE_MS : 0;
+}
+
+function isPastEnd(run: Run): boolean {
+  return !(endsInMs(run, endGraceMs()) > 0);
+}
+
+// the backend has swept the run by now, also one which was doubted offline already
+function isPollingOver(run: Run): boolean {
+  return !(endsInMs(run, RUN_END_GRACE_MS) > 0);
+}
+
+function isSilent(run: Run): boolean {
+  return performance.now() - run.answeredAtMs >= SILENT_RUN_AFTER_MS;
+}
+
+// `unknown` is set once the result counts as unknown; until then the app still asks
+function setDoubt(run: Run, inDoubt: boolean, unknown: UnknownReason | null): void {
+  const doubt = !inDoubt ? null : run.overdue || isPastEnd(run) ? "overdue" : "silent";
+  if (run.view.doubt !== doubt || run.view.unknown !== unknown) {
+    const statusCheck = doubt ? run.view.statusCheck : null;
+    setView(run, { ...run.view, doubt, unknown, statusCheck });
   }
 }
 
-function canPoll(flightId: string, run: Run): boolean {
-  return (
-    runs.get(flightId) === run &&
-    run.watchers.length > 0 &&
-    isActiveRun(run.view.report?.job) &&
-    !run.view.unknown &&
-    !run.halted &&
-    isOnline()
-  );
+// an answer which shows the run as active: it ends the silence only before `expires_at`
+function confirm(run: Run): void {
+  const job = run.view.report?.job;
+  if (!job || !isActiveRun(job)) {
+    return;
+  }
+  const wasInDoubt = run.view.doubt !== null || isSilent(run);
+  run.answeredAtMs = performance.now();
+  run.expiresAtMs = expiryOnElapsedClock(job);
+  run.failedAtMs = Number.NEGATIVE_INFINITY;
+  if (run.view.statusCheck === "no_answer") {
+    setView(run, { ...run.view, statusCheck: null });
+  }
+  // once the grace has passed too, `check` and `judge` take over, which ask once first
+  if (run.overdue || isPastEnd(run)) {
+    return;
+  }
+  if (wasInDoubt && !(endsInMs(run, 0) > 0)) {
+    run.overdue = true;
+    setDoubt(run, true, "overdue");
+  } else {
+    setDoubt(run, false, null);
+  }
+}
+
+// whether the app has been asking all along, unlike after a hidden page or a sleeping device
+function isAskingInVain(run: Run): boolean {
+  const interval = getRequestTimeoutMs() + POLL_DELAYS_MS[POLL_DELAYS_MS.length - 1];
+  return performance.now() - run.failedAtMs <= interval + LATE_TIMER_SLACK_MS;
+}
+
+// GREEN is stale once a limit has passed, and a silent run whose requests have just been failing is
+// called that at once: a server which hangs must not delay the notice. Returns whether one has
+function doubtIfDue(run: Run): boolean {
+  const isDue =
+    !run.stopped && (run.overdue ? isPollingOver(run) : isPastEnd(run) || isSilent(run));
+  if (isDue) {
+    const isKnownSilent = !isPastEnd(run) && isAskingInVain(run);
+    setDoubt(run, true, isKnownSilent ? "silent" : run.view.unknown);
+  }
+  return isDue;
+}
+
+// says what the result is, once there is nothing left to wait for
+function judge(run: Run): void {
+  if (isPastEnd(run)) {
+    run.overdue = true;
+  }
+  if (!run.stopped && isPollingOver(run)) {
+    run.stopped = true;
+    clearTimeout(run.pollTimer);
+    clearTimeout(run.limitTimer);
+  }
+  const unknown = run.overdue ? "overdue" : isSilent(run) ? "silent" : null;
+  setDoubt(run, unknown !== null, unknown);
+}
+
+function canAsk(run: Run): boolean {
+  return run.watchers.length > 0 && isActiveRun(run.view.report?.job) && !run.halted && isOnline();
+}
+
+function askOnce(flightId: string, run: Run): void {
+  if (canAsk(run) && !run.controller) {
+    void poll(flightId, run);
+  }
+}
+
+// the next of the two limits which has not passed yet
+function armLimit(flightId: string, run: Run): void {
+  clearTimeout(run.limitTimer);
+  if (run.stopped) {
+    return;
+  }
+  // after the offline end only the end of the polling is left
+  const limits = run.overdue
+    ? [endsInMs(run, RUN_END_GRACE_MS)]
+    : [run.answeredAtMs + SILENT_RUN_AFTER_MS - performance.now(), endsInMs(run, endGraceMs())];
+  const waits = limits.filter((wait) => wait > 0);
+  if (waits.length) {
+    run.limitTimer = setTimeout(() => check(flightId, run), Math.min(...waits));
+  }
+}
+
+// once a limit has passed, the app asks once before it calls the result unknown
+function check(flightId: string, run: Run): void {
+  if (runs.get(flightId) !== run || !isActiveRun(run.view.report?.job)) {
+    return;
+  }
+  if (doubtIfDue(run)) {
+    // with a view, ask, or say at once what is known where asking is not possible; without one, leave
+    // both to whoever looks next
+    if (canAsk(run)) {
+      askOnce(flightId, run);
+    } else if (run.watchers.length) {
+      judge(run);
+    }
+  }
+  armLimit(flightId, run);
 }
 
 function schedulePoll(flightId: string, run: Run): void {
   clearTimeout(run.pollTimer);
-  if (!canPoll(flightId, run)) {
+  if (runs.get(flightId) !== run || run.stopped || run.controller || !canAsk(run)) {
     return;
   }
   const delay = POLL_DELAYS_MS[Math.min(run.attempt, POLL_DELAYS_MS.length - 1)];
   run.pollTimer = setTimeout(() => void poll(flightId, run), delay);
 }
 
-async function poll(flightId: string, run: Run): Promise<void> {
+// whether the last request of it brought an answer; null where that says nothing
+async function poll(flightId: string, run: Run): Promise<boolean | null> {
   clearTimeout(run.pollTimer);
   run.controller?.abort();
   const controller = new AbortController();
   run.controller = controller;
   run.attempt += 1;
+  // after a sleep this timer can fire before the limit's, and then this is the one question
+  doubtIfDue(run);
+  const wasInDoubt = run.view.doubt !== null;
+  const wasOver = isPollingOver(run);
   const result = await getBriefingStatus({
     path: { id: flightId },
     headers: run.etag ? { "If-None-Match": run.etag } : undefined,
@@ -621,69 +800,94 @@ async function poll(flightId: string, run: Run): Promise<void> {
   }).catch(() => null);
   const queryClient = run.watchers[0];
   if (controller.signal.aborted || runs.get(flightId) !== run || !queryClient) {
-    return;
+    return null;
   }
   run.controller = null;
   const status = result?.response?.status;
+  let isAnswered = false;
+  let flightRead: Promise<void> | undefined;
   if (status === 404 || status === 401) {
-    // polling ends, but the limit still applies, so that the run does not stay active for good
+    // polling ends, but the limits still apply, so that the run does not stay active for good
     run.halted = true;
     if (status === 404) {
-      readAndRecord([flightId], queryClient);
+      flightRead = readAndRecord([flightId], queryClient);
     } else {
       setView(run, { ...run.view, signedOut: true });
     }
   } else if (status === 200 && result?.data) {
     // the tag of an outdated answer would keep the server from sending the current one
-    const isCurrent = applyStatus(flightId, result.data, queryClient);
-    run.etag = isCurrent ? (result.response?.headers.get("ETag") ?? null) : null;
+    isAnswered = applyStatus(flightId, result.data, queryClient);
+    run.etag = isAnswered ? (result.response?.headers.get("ETag") ?? null) : null;
+  } else if (status === 304 && run.etag) {
+    isAnswered = true;
   }
-  if (isActiveRun(run.view.report?.job) && performance.now() >= run.deadlineMs) {
-    markUnknown(run);
-    return;
+  if (!isActiveRun(run.view.report?.job)) {
+    return null;
   }
+  if (isAnswered) {
+    confirm(run);
+  } else {
+    run.failedAtMs = performance.now();
+  }
+  // a request which was sent before a doubt arose, as before the device slept, does not count as
+  // the one question, however it ended
+  const isNewDoubt = !wasInDoubt && (isPastEnd(run) || isSilent(run));
+  if (canAsk(run) && !run.stopped && (isNewDoubt || (!wasOver && isPollingOver(run)))) {
+    setDoubt(run, true, run.view.unknown);
+    return poll(flightId, run);
+  }
+  judge(run);
+  armLimit(flightId, run);
   schedulePoll(flightId, run);
+  if (flightRead !== undefined) {
+    // the status is unknown; after the read the run may turn out to have ended or gone
+    await flightRead;
+    if (!isActiveRun(run.view.report?.job)) {
+      return null;
+    }
+    // no read has confirmed the run since the 404
+    if (run.failedAtMs !== Number.NEGATIVE_INFINITY) {
+      return false;
+    }
+    run.halted = false;
+    schedulePoll(flightId, run);
+    return true;
+  }
+  return run.halted ? null : isAnswered;
 }
 
-// a running limit timer stays: it counts elapsed time, which a changed device clock does not move
+// running limits stay: a reconnect or a new view does not start them anew
 function start(flightId: string, run: Run, atOnce = false): void {
   stopPolling(run);
-  if (!run.watchers.length || !isActiveRun(run.view.report?.job) || run.view.unknown) {
+  if (!run.watchers.length || !isActiveRun(run.view.report?.job)) {
     return;
   }
-  const remaining = run.deadlineMs - performance.now();
-  if (!run.capTimer && remaining <= 0) {
-    if (run.halted) {
-      markUnknown(run);
-      return;
-    }
-    if (isOnline()) {
-      // the run may have ended meanwhile, so ask before the result counts as unknown
-      void poll(flightId, run);
-      return;
-    }
-  }
-  run.capTimer ??= setTimeout(() => reachLimit(run), Math.max(remaining, 0));
-  if (atOnce && canPoll(flightId, run)) {
-    void poll(flightId, run);
+  check(flightId, run);
+  if (atOnce) {
+    askOnce(flightId, run);
   } else {
     schedulePoll(flightId, run);
   }
 }
 
-export function resumeBriefingRun(flightId: string): void {
+// the pilot's status check: one request at once, and polling goes on after it unless it is over.
+// Returns what `poll` does
+export async function resumeBriefingRun(flightId: string): Promise<boolean | null> {
   const run = runs.get(flightId);
   if (!run?.watchers.length || !isActiveRun(run.view.report?.job) || !isOnline()) {
-    return;
+    return null;
   }
-  stopTimers(run);
-  run.deadlineMs = performance.now() + RESULT_UNKNOWN_AFTER_MS;
+  stopPolling(run);
   run.attempt = 0;
   run.halted = false;
-  // overdue stays: only the end of the run lifts the passed limit
-  setView(run, { ...run.view, unknown: false, signedOut: false });
-  run.capTimer = setTimeout(() => reachLimit(run), RESULT_UNKNOWN_AFTER_MS);
-  void poll(flightId, run);
+  setView(run, { ...run.view, statusCheck: "pending", signedOut: false });
+  const isAnswered = await poll(flightId, run);
+  // unless the doubt ended or a new run started meanwhile
+  if (run.view.statusCheck === "pending") {
+    const statusCheck = isAnswered === null ? null : isAnswered ? "running" : "no_answer";
+    setView(run, { ...run.view, statusCheck });
+  }
+  return isAnswered;
 }
 
 // every request is refused now, so that no run is polled until the next sign-in
@@ -697,7 +901,7 @@ export function pauseSignedOutRuns(): void {
   }
 }
 
-// after a new sign-in; a running limit timer stays, an unknown result is asked for once again
+// after a new sign-in; the limits stay, and a run which should have ended is asked for once
 export function resumeSignedOutRuns(): void {
   if (!isOnline()) {
     return;
@@ -706,11 +910,7 @@ export function resumeSignedOutRuns(): void {
     if (run.view.signedOut) {
       run.halted = false;
       setView(run, { ...run.view, signedOut: false });
-      if (run.view.unknown) {
-        resumeBriefingRun(flightId);
-      } else {
-        start(flightId, run, true);
-      }
+      start(flightId, run, true);
     }
   }
 }
@@ -726,8 +926,15 @@ function resumeOnFocus(): void {
       if (isOnline()) {
         void run.watchers[0]?.refetchQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: false });
       }
-    } else if (run.view.unknown) {
-      resumeBriefingRun(flightId);
+    } else {
+      if (run.view.unknown) {
+        run.halted = false;
+      }
+      // the timers may not have run while the page was hidden or the device asleep
+      check(flightId, run);
+      if (run.view.doubt) {
+        askOnce(flightId, run);
+      }
     }
   }
 }
@@ -739,7 +946,7 @@ function listen(): void {
   listening = true;
   window.addEventListener("focus", resumeOnFocus);
   document.addEventListener("visibilitychange", resumeOnFocus);
-  // offline ends the polling but not the limit
+  // offline ends the polling but not the limits
   window.addEventListener("offline", () => {
     for (const [flightId, run] of runs) {
       start(flightId, run);
@@ -747,6 +954,11 @@ function listen(): void {
   });
   window.addEventListener("online", () => {
     for (const [flightId, run] of runs) {
+      // offline the end came without its grace, also for a run which nobody watched meanwhile
+      if (isActiveRun(run.view.report?.job) && !(endsInMs(run, 0) > 0)) {
+        run.overdue = true;
+        setDoubt(run, true, run.view.unknown);
+      }
       start(flightId, run, true);
     }
   });
@@ -765,7 +977,7 @@ function watchBriefingRun(flightId: string, queryClient: QueryClient): () => voi
   return () => {
     run.watchers.splice(run.watchers.indexOf(queryClient), 1);
     if (run.watchers.length === 0) {
-      // the limit timer stays, so that the limit passes also while nobody looks
+      // the limit timer stays, so that the limits pass also while nobody looks
       stopPolling(run);
     }
   };
@@ -810,8 +1022,9 @@ export function useBriefingRun(
   return {
     report,
     job,
-    unknown: isViewOfRun && view.unknown,
-    overdue: isViewOfRun && view.overdue,
+    unknown: isViewOfRun ? view.unknown : null,
+    doubt: isViewOfRun ? view.doubt : null,
+    statusCheck: isViewOfRun ? view.statusCheck : null,
     signedOut: isViewOfRun && view.signedOut,
     isOffline,
     // reconnecting does not help a pilot who is signed out
@@ -819,12 +1032,16 @@ export function useBriefingRun(
   };
 }
 
-// one answer for the page and the lists; offline nobody can ask, so the limit alone decides
-export function isResultUnknown(
-  run: { unknown: boolean; isOffline: boolean },
-  trust: { isRunOverdue: boolean },
-): boolean {
-  return run.unknown || (run.isOffline && trust.isRunOverdue);
+// one answer for the page and the lists; offline nobody can ask, so the limits alone decide
+export function resultUnknownReason(
+  run: { unknown: UnknownReason | null; doubt: UnknownReason | null; isOffline: boolean },
+  trust: { isRunInDoubt: boolean },
+): UnknownReason | null {
+  if (run.unknown || !(run.isOffline && trust.isRunInDoubt)) {
+    return run.unknown;
+  }
+  // without a doubt of the poller the trust found the end passed
+  return run.doubt ?? "overdue";
 }
 
 // a 401, so that whoever passes over a refused session passes over this too
@@ -949,13 +1166,13 @@ export async function requestRefresh(flightId: string, queryClient: QueryClient)
     stopFlightRetrying(flightId);
     // otherwise a run may have started, one has just succeeded (429) or the flight is gone (404)
     if (!isNothingToRead(error)) {
-      readAndRecord([flightId], queryClient);
+      void readAndRecord([flightId], queryClient);
     }
     throw error;
   }
   // an accepted run confirms nothing: a degradation stays
   stopFlightRetrying(flightId);
-  const { flight, isCurrent } = receiveFlight(queryClient, answer.flight, readNumber);
+  const { flight, isCurrent } = receiveSavedFlight(queryClient, answer.flight, readNumber);
   // a query made here would have no way to load, so a flight which was never opened gets none
   queryClient.setQueryData<FlightDetail>(
     flightDetailQueryKey(flight.id),

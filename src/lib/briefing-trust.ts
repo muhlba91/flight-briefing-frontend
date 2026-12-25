@@ -60,8 +60,8 @@ export interface ResolveFlightTrustInput {
   failureState?: OnlineFailureState | null;
   listFailureState?: OnlineFailureState | null;
   report?: FlightReport | null;
-  // the run passed the limit, whatever the device clock says now
-  isOverdue?: boolean;
+  // the poller doubts the run, whatever the device clock says now
+  isInDoubt?: boolean;
 }
 
 // what one server answer says about a flight's runs; a higher sequence is newer
@@ -102,8 +102,8 @@ export interface ResolvedFlightTrust {
   isTimeoutFailure: boolean;
   // the server has reported another latest snapshot than the one shown
   isOutdated: boolean;
-  // the active run is older than the limit, online or offline
-  isRunOverdue: boolean;
+  // the server has not confirmed the active run for too long, or it should have ended
+  isRunInDoubt: boolean;
   errorMessage: string | null;
   asOfLabel: string;
   failureSource: TrustFailureSource | null;
@@ -140,8 +140,12 @@ export interface EffectiveSummaryDirection {
   isClockBehind: boolean;
 }
 
-// after this long without a final state the result of a run is unknown
-export const RESULT_UNKNOWN_AFTER_MS = 120_000;
+// the notice that it takes longer, from `enqueued_at` on the server's clock; it changes no rating
+export const SLOW_RUN_AFTER_MS = 60_000;
+// without an answer which confirms the run, on the clock of performance.now()
+export const SILENT_RUN_AFTER_MS = 120_000;
+// past `expires_at` on the server's clock; covers the sweep of the backend, which runs every 15 s
+export const RUN_END_GRACE_MS = 30_000;
 export const RUN_FAILED_MESSAGE = "Could not refresh the briefing.";
 
 export function isActiveRun(job: BriefingJob | null | undefined): boolean {
@@ -150,6 +154,12 @@ export function isActiveRun(job: BriefingJob | null | undefined): boolean {
 
 export function isFailedRun(job: BriefingJob | null | undefined): boolean {
   return job?.state === "failed" || job?.state === "expired";
+}
+
+// offline nobody can tell how the run ended, so there is no grace
+export function hasRunExpired(job: BriefingJob, serverNowMs: number, isOffline: boolean): boolean {
+  // an end which cannot be read counts as passed
+  return !(serverNowMs < Date.parse(job.expires_at) + (isOffline ? 0 : RUN_END_GRACE_MS));
 }
 
 export function isReportedFailure({ refreshFailed, job }: FlightReport): boolean {
@@ -384,17 +394,17 @@ export function resolveFlightTrust({
   failureState = null,
   listFailureState = null,
   report = summary ? toFlightReport(summary) : null,
-  isOverdue = false,
+  isInDoubt = false,
 }: ResolveFlightTrustInput): ResolvedFlightTrust {
   const deviceNow = new Date(nowMs);
   const shownId = snapshot?.id ?? summary?.latest_snapshot_id ?? null;
   const job = report?.job;
-  const isRunOverdue =
+  const isRunInDoubt =
     job != null &&
     isActiveRun(job) &&
-    (isOverdue || toServerTimeMs(nowMs) - Date.parse(job.enqueued_at) >= RESULT_UNKNOWN_AFTER_MS);
+    (isInDoubt || hasRunExpired(job, toServerTimeMs(nowMs), isOffline));
   const serverFailure =
-    shownId && report ? resolveServerFailure(report, nowMs, isRunOverdue) : null;
+    shownId && report ? resolveServerFailure(report, nowMs, isRunInDoubt) : null;
   // a failed read does not hide the failed refresh which the server reports
   const effectiveFailure =
     failureState?.kind === "error" && serverFailure && report && isReportedFailure(report)
@@ -482,7 +492,7 @@ export function resolveFlightTrust({
     hasPriorOnlineFailure: effectiveFailure?.kind === "error",
     isTimeoutFailure: effectiveFailure?.kind === "error" && Boolean(effectiveFailure.isTimeout),
     isOutdated: outdated,
-    isRunOverdue,
+    isRunInDoubt,
     errorMessage: effectiveFailure?.kind === "error" ? effectiveFailure.message : null,
     asOfLabel: formatAsOfLabel(asOfSource, timeDisplay),
     failureSource: effectiveFailure?.source ?? null,
@@ -593,7 +603,7 @@ interface SummaryOptions {
   listFailure?: OnlineFailureState | null;
   isOffline?: boolean;
   isSessionExpired?: boolean;
-  isOverdue?: boolean;
+  isInDoubt?: boolean;
 }
 
 export function resolveEffectiveSummaryDirection(
@@ -626,7 +636,7 @@ export function resolveSummaryTrust(
     failureState: options?.flightFailure ?? null,
     listFailureState: options?.listFailure ?? null,
     report: options?.report ?? toFlightReport(flight),
-    isOverdue: options?.isOverdue,
+    isInDoubt: options?.isInDoubt,
   });
 
   if (!flight.latest_snapshot_id || !flight.auto_direction) {
