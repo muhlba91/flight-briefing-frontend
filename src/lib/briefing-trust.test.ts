@@ -151,6 +151,21 @@ describe("briefing-trust store and resolver", () => {
     expect(clockSkewOffline.isClockBehind).toBe(true);
   });
 
+  test.each([
+    ["no check finding", []],
+    ["an amber check finding only", [{ ...makeSnapshot().findings[0], rating: "amber" as const }]],
+  ])("ends a GREEN direction of a cached snapshot with %s", (_name, findings) => {
+    const trust = resolveFlightTrust({
+      flightId: FLIGHT_ID,
+      snapshot: makeSnapshot({ findings }),
+      nowMs: Date.parse("2026-12-26T09:10:00Z"),
+      isOffline: false,
+    });
+
+    expect(trust.isStale).toBe(true);
+    expect(trust.canShowGreen).toBe(false);
+  });
+
   test("online failure degrades GREEN and stays active while retrying until fetch succeeds", () => {
     const snapshot = makeSnapshot();
     recordFlightOnlineFailure(FLIGHT_ID, "error", "upstream weather 500");
@@ -470,5 +485,23 @@ describe("changed profiles", () => {
     expect(trust.forceStale).toBe(true);
     expect(trust.changedProfiles).toEqual([]);
     expect(trust.bannerMode).toBe("none");
+  });
+});
+
+describe("a listed GREEN without an end", () => {
+  test("is stale", () => {
+    const trust = resolveFlightTrust({
+      flightId: FLIGHT_ID,
+      summary: makeSummary({
+        auto_direction: { rating: "green" },
+        earliest_green_stale_at: null,
+      }),
+      nowMs: Date.parse("2026-12-26T09:15:00Z"),
+      isOffline: false,
+      failureState: null,
+    });
+
+    expect(trust.isStale).toBe(true);
+    expect(trust.canShowGreen).toBe(false);
   });
 });

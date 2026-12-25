@@ -71,7 +71,10 @@ export function getEffectiveFindingRating(
   }
 
   if (!finding.stale_at) {
-    return { rating: finding.rating, subType: baseSubType, isStale: false };
+    // a GREEN without an end is not known to hold at any time
+    return finding.rating === "green"
+      ? { rating: "purple", subType: "stale", isStale: true }
+      : { rating: finding.rating, subType: baseSubType, isStale: false };
   }
 
   const staleAt = new Date(finding.stale_at);
@@ -89,6 +92,17 @@ export function getEffectiveFindingRating(
   return { rating: finding.rating, subType: baseSubType, isStale: true };
 }
 
+// a GREEN direction without a GREEN check is not known to hold at any time
+export function isGreenWithoutCheck(
+  direction: Direction,
+  findings: ReadonlyArray<Finding>,
+): boolean {
+  return (
+    direction.rating === "green" &&
+    !findings.some((finding) => finding.kind === "check" && finding.rating === "green")
+  );
+}
+
 export function getEffectiveAutoDirection(
   autoDirection: Direction,
   effectiveFindings: ReadonlyArray<{ finding: Finding; effective: EffectiveRating }>,
@@ -103,7 +117,14 @@ export function getEffectiveAutoDirection(
   );
   const anyStale = isClockBehind || effectiveFindings.some(({ effective }) => effective.isStale);
 
-  if (autoDirection.rating === "green" && (anyTransitionedToStale || isClockBehind)) {
+  const hasNoGreenCheck = isGreenWithoutCheck(
+    autoDirection,
+    effectiveFindings.map(({ finding }) => finding),
+  );
+  if (
+    hasNoGreenCheck ||
+    (autoDirection.rating === "green" && (anyTransitionedToStale || isClockBehind))
+  ) {
     return { rating: "purple", subType: "stale", isStale: true };
   }
 
@@ -128,7 +149,7 @@ export function isGreenEndedBeforeDeparture(
   const firstEndMs = Math.min(
     ...snapshot.findings
       .filter((finding) => finding.kind === "check" && finding.rating === "green")
-      .flatMap((finding) => (finding.stale_at ? [Date.parse(finding.stale_at)] : [])),
+      .map((finding) => Date.parse(finding.stale_at ?? "")),
   );
   return (
     snapshot.auto_direction.rating === "green" &&

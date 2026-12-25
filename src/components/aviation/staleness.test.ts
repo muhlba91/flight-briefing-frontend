@@ -43,10 +43,16 @@ describe("getEffectiveFindingRating", () => {
     expect(afterBoundary).toEqual({ rating: "purple", subType: "stale", isStale: true });
   });
 
-  test("keeps GREEN when stale_at is null", () => {
+  test("shows a GREEN without an end as stale", () => {
     const finding = makeFinding({ rating: "green", stale_at: null });
     const effective = getEffectiveFindingRating(finding, new Date("2027-06-01T12:00:00Z"));
-    expect(effective).toEqual({ rating: "green", subType: null, isStale: false });
+    expect(effective).toEqual({ rating: "purple", subType: "stale", isStale: true });
+  });
+
+  test("leaves another rating without an end as it is", () => {
+    const finding = makeFinding({ rating: "amber", stale_at: null });
+    const effective = getEffectiveFindingRating(finding, new Date("2027-06-01T12:00:00Z"));
+    expect(effective).toEqual({ rating: "amber", subType: null, isStale: false });
   });
 
   test("fails closed as stale when stale_at is present but malformed", () => {
@@ -346,7 +352,9 @@ describe("isGreenEndedBeforeDeparture", () => {
   });
 
   test("holds from 2 h before departure for a briefing made earlier", () => {
-    expect(ends([DUE, "2026-12-26T11:00:00Z", null])).toBe(true);
+    expect(ends([DUE, "2026-12-26T11:00:00Z"])).toBe(true);
+    // a GREEN without an end is stale, which this notice does not explain
+    expect(ends([DUE, null])).toBe(false);
     expect(ends([DUE], {}, "2026-12-26T09:59:59Z")).toBe(false);
   });
 
@@ -361,5 +369,13 @@ describe("isGreenEndedBeforeDeparture", () => {
     expect(ends([DUE, "unreadable"])).toBe(false);
     expect(ends(["2026-12-26T10:30:00Z"], {}, "2026-12-26T11:00:00Z")).toBe(false);
     expect(ends([])).toBe(false);
+  });
+});
+
+describe("a GREEN direction without a GREEN check", () => {
+  test("is shown as stale", () => {
+    const effective = getEffectiveAutoDirection({ rating: "green" }, []);
+
+    expect(effective).toEqual({ rating: "purple", subType: "stale", isStale: true });
   });
 });
