@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import { isApiErrorStatus, isNotSentError } from "@/lib/api-client";
+import { isApiErrorCode, isApiErrorStatus, isNotSentError } from "@/lib/api-client";
 import { inSession, readAfterProfileSave, SessionEndedError } from "@/lib/briefing-runs";
 
 // any other failure may have reached the server; a 404 or 409 says that the data changed on another device
@@ -13,7 +13,10 @@ function hasChangedNothing(error: Error | null): boolean {
   return (
     error instanceof SessionEndedError ||
     isNotSentError(error) ||
-    [400, 401, 422].some((status) => isApiErrorStatus(error, status))
+    [400, 401, 422].some((status) => isApiErrorStatus(error, status)) ||
+    (["account_not_allowed", "csrf_rejected", "request_timeout"] as const).some((code) =>
+      isApiErrorCode(error, code),
+    )
   );
 }
 
@@ -22,8 +25,9 @@ export function useSessionMutation<TData, TVariables>({
   mutationFn,
   onSuccess,
   onError,
+  onMutate,
   changesBriefings = false,
-}: Pick<UseMutationOptions<TData, Error, TVariables>, "onSuccess" | "onError"> & {
+}: Pick<UseMutationOptions<TData, Error, TVariables>, "onSuccess" | "onError" | "onMutate"> & {
   mutationFn: (variables: TVariables) => Promise<TData>;
   // saves what a briefing is rated against: personal minima or aircraft data
   changesBriefings?: boolean;
@@ -32,6 +36,7 @@ export function useSessionMutation<TData, TVariables>({
   const mutation = useMutation<TData, Error, TVariables>({
     mutationFn: (variables) => inSession(mutationFn(variables)),
     onSuccess,
+    onMutate,
     onError: (error, ...rest) => {
       if (!(error instanceof SessionEndedError)) {
         return onError?.(error, ...rest);

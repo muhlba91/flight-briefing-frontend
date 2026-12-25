@@ -31,6 +31,7 @@ import {
   REGISTRATIONS_QUERY_KEY,
 } from "@/lib/query-keys";
 import { ProfilesPage } from "@/routes/profiles";
+import { setOnline } from "@/test/online";
 
 const ME_FIXTURE: MeResponse = {
   user_id: "00000000-0000-4000-8000-000000000001",
@@ -1177,7 +1178,7 @@ describe("ProfilesPage requests and reads", () => {
   });
 
   afterEach(() => {
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    setOnline(true, { notify: false });
     window.dispatchEvent(new Event("online"));
     toast.close();
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
@@ -1298,7 +1299,17 @@ describe("ProfilesPage requests and reads", () => {
         await act(async () => answer(jsonResponse({ message: "refused" }, status)));
         await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
       };
-      return { user, leave, settle };
+      const comeBack = () =>
+        view.rerender(
+          <QueryClientProvider client={view.queryClient}>
+            <AuthProvider>
+              <Toaster>
+                <ProfilesPage />
+              </Toaster>
+            </AuthProvider>
+          </QueryClientProvider>,
+        );
+      return { user, leave, settle, comeBack, state };
     }
 
     const lateText = () => screen.queryByText((text) => text.includes(failed));
@@ -1333,11 +1344,46 @@ describe("ProfilesPage requests and reads", () => {
       expect(screen.getByText((text) => text.includes(message))).toBeInTheDocument();
     });
 
-    test("leaves a 401 after the page was left to the session handling", async () => {
+    test("keeps the message of a new type when a new registration is saved", async () => {
+      if (kind !== "type create") {
+        return;
+      }
+      const { user, leave, settle, comeBack, state } = await sendHeld();
+      leave();
+      await settle(500);
+      expect(screen.getByText((text) => text.includes(failed))).toBeInTheDocument();
+
+      comeBack();
+      await user.click(await screen.findByRole("button", { name: "Add registration" }));
+      await typeInto(user, "Registration", "OE-TST9");
+      await user.click(screen.getByRole("combobox", { name: "Aircraft type" }));
+      await user.click((await screen.findAllByRole("option"))[0]);
+      await typeInto(user, "Empty mass (kg)", "700");
+      await typeInto(user, "Empty arm (m)", "1");
+      await clickButton(user, "Save registration");
+
+      await waitFor(() => expect(state.writes).toBe(2));
+      expect(screen.getByText((text) => text.includes(failed))).toBeInTheDocument();
+    });
+
+    test("says after the page was left that the session expired", async () => {
       const { leave, settle } = await sendHeld();
       leave();
       await settle(401);
-      expect(lateText()).toBeNull();
+      expect(screen.getByText(/as your session expired\. Sign in again and/)).toBeInTheDocument();
+    });
+
+    test("says after the page was left why the server rejected it", async () => {
+      // a confirm and a delete have nothing to correct
+      if (kind === "confirm" || kind === "delete") {
+        return;
+      }
+      const { leave, settle } = await sendHeld();
+      leave();
+      await settle(422);
+      expect(
+        screen.getByText(/refused\. Correct it and (save|import it) again\./),
+      ).toBeInTheDocument();
     });
   });
 
@@ -1390,7 +1436,7 @@ describe("ProfilesPage requests and reads", () => {
     await openTab(user, "Personal Minima");
     await typeInto(user, "Crosswind max (kt)", "9");
 
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    setOnline(false, { notify: false });
     await clickButton(user, "Save minima revision");
     expect(await screen.findByText(/nothing was changed/)).toBeInTheDocument();
 
@@ -1628,5 +1674,205 @@ describe("ProfilesPage requests and reads", () => {
     expect(screen.queryByRole("spinbutton", { name: "Crosswind max (kt)" })).toBeNull();
     await openTab(user, "Personal Minima");
     expect(screen.getByRole("spinbutton", { name: "Crosswind max (kt)" })).toHaveValue(7);
+  });
+
+  describe.each([
+    ["preferred aircraft", /preferred aircraft/i],
+    ["pilot profile", /pilot profile was not saved/i],
+    ["personal minima", /personal minima were not saved/i],
+  ])("a failed save of the %s", (kind, message) => {
+    function held() {
+      let answer: (response: Response) => void = () => {};
+      const state = stubApi({
+        onWrite: () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      });
+      const fail = () => act(async () => answer(jsonResponse({ message: "boom" }, 500)));
+      return { state, fail };
+    }
+    const send = (user: User) => WRITES.find((write) => write.kind === kind)?.send(user);
+    const toasts = () =>
+      Array.from(document.querySelectorAll('[data-slot="toast"]'), (node) => node.textContent);
+
+    test("is shown after another tab was opened", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      const { state, fail } = held();
+      renderProfiles();
+      await send(user);
+      await waitFor(() => expect(state.writes).toBe(1));
+      await openTab(user, kind === "preferred aircraft" ? "Pilot Profile" : "Aircraft");
+
+      await fail();
+
+      await waitFor(() => expect(toasts().join()).toMatch(message));
+    });
+
+    test("is shown after the page was left", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      const { state, fail } = held();
+      const { rerender, queryClient } = renderProfiles();
+      await send(user);
+      await waitFor(() => expect(state.writes).toBe(1));
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <Toaster>{null}</Toaster>
+          </AuthProvider>
+        </QueryClientProvider>,
+      );
+
+      await fail();
+
+      await waitFor(() => expect(toasts().join()).toMatch(message));
+    });
+  });
+
+  test.each([
+    [
+      "pilot profile",
+      401,
+      { message: "unauthorized" },
+      "Your pilot profile was not saved, as your session expired. Sign in again and save it again.",
+    ],
+    [
+      "personal minima",
+      401,
+      { message: "unauthorized" },
+      /your session expired, so briefings still use the old ones/,
+    ],
+    [
+      "preferred aircraft",
+      401,
+      { message: "unauthorized" },
+      /preferred aircraft \(OE-TST1\), as your session expired/,
+    ],
+    [
+      "pilot profile",
+      422,
+      { message: "Home base is unknown" },
+      "Your pilot profile was not saved. Home base is unknown. Correct it and save again.",
+    ],
+    [
+      "personal minima",
+      422,
+      { message: "Crosswind is too high" },
+      /Crosswind is too high\. Correct them and save again\./,
+    ],
+    [
+      "pilot profile",
+      409,
+      { code: "stale_revision" },
+      "It was updated elsewhere. Open Pilot Profile, check your values and save them again.",
+    ],
+    [
+      "personal minima",
+      409,
+      { code: "stale_revision" },
+      "They were updated elsewhere. Open Personal Minima, check your values and save them again.",
+    ],
+    [
+      "pilot profile",
+      404,
+      { code: "aerodrome_not_found" },
+      "in the reference data. Open Pilot Profile, check your values and save them again.",
+    ],
+  ])(
+    "says after the tab was left why the %s failed with %s",
+    async (kind, status, body, message) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      let answer: (response: Response) => void = () => {};
+      const state = stubApi({
+        onWrite: () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      });
+      renderProfiles();
+      await WRITES.find((write) => write.kind === kind)?.send(user);
+      await waitFor(() => expect(state.writes).toBe(1));
+      await openTab(user, kind === "preferred aircraft" ? "Pilot Profile" : "Aircraft");
+
+      await act(async () => answer(jsonResponse(body, status)));
+
+      await waitFor(() =>
+        expect(document.querySelector('[data-slot="toast"]')).toHaveTextContent(message),
+      );
+      // back on the tab, the form says it itself
+      await openTab(
+        user,
+        { "pilot profile": "Pilot Profile", "personal minima": "Personal Minima" }[kind] ??
+          "Aircraft",
+      );
+      await waitFor(() => expect(document.querySelector('[data-slot="toast"]')).toBeNull());
+    },
+  );
+
+  test("locks the fields while the minima are saved", async () => {
+    const user = userEvent.setup();
+    const state = stubApi({ onWrite: () => new Promise<Response>(() => {}) });
+    renderProfiles();
+    await openTab(user, "Personal Minima");
+    await typeInto(user, "Crosswind max (kt)", "9");
+
+    await clickButton(user, "Save minima revision");
+
+    await waitFor(() => expect(state.writes).toBe(1));
+    expect(screen.getByLabelText("Crosswind max (kt)")).toBeDisabled();
+  });
+
+  test("locks the document while it is imported", async () => {
+    const user = userEvent.setup();
+    stubApi({ onWrite: () => new Promise<Response>(() => {}) });
+    renderProfiles();
+
+    await WRITES.find(({ kind }) => kind === "import")?.send(user);
+
+    await waitFor(() => expect(screen.getByLabelText("Document text")).toBeDisabled());
+    expect(screen.getByLabelText("Upload YAML / JSON file")).toBeDisabled();
+  });
+
+  test("says that an aircraft was already deleted and reads the list again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    const state = stubApi({ onWrite: async () => jsonResponse({ message: "not found" }, 404) });
+    renderProfiles();
+    await screen.findByRole("button", { name: "Delete OE-TST1" });
+    const reads = state.reads;
+
+    await WRITES.find(({ kind }) => kind === "delete")?.send(user);
+
+    expect(
+      await screen.findByText("OE-TST1 was already deleted. The list is updated."),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(state.reads).toBeGreaterThan(reads));
+  });
+
+  test("drops the hint on unverified aircraft once the loaded ones are all confirmed", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL((input as Request).url);
+        if (pathname === "/api/me") {
+          return jsonResponse({ ...ME_FIXTURE, has_unverified_aircraft: true });
+        }
+        if (pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypesFixture("confirmed"));
+        }
+        if (pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrationsFixture("confirmed"));
+        }
+        return jsonResponse(READS[pathname]?.());
+      }),
+    });
+    renderProfiles();
+
+    await screen.findByRole("button", { name: "Delete OE-TST1" });
+
+    await waitFor(() => expect(screen.queryByText(/unverified/i)).not.toBeInTheDocument());
   });
 });

@@ -8,6 +8,7 @@ import {
   type PilotProfileUpdate,
   putPilotProfile,
 } from "@/api";
+import { LockedFields } from "@/components/locked-fields";
 import { formatRevisionTime } from "@/components/profiles/aircraft-status";
 import {
   MessageList,
@@ -19,16 +20,56 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import {
+  explainErrorCode,
   extractErrorMessage,
   extractValidationMessages,
   isApiErrorCode,
+  isApiErrorStatus,
+  isUnanswered,
+  rejectionReason,
   saveFailureMessage,
+  sessionExpiredFailure,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { closeErrorToast } from "@/lib/error-toast";
 import { PILOT_PROFILE_QUERY_KEY } from "@/lib/query-keys";
+import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
-export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local" }) {
+const TOAST_ID = "save:pilot";
+
+// for a failure which comes when the form is not shown
+function lateFailureMessage(error: unknown): string {
+  if (isUnanswered(error)) {
+    return "Your pilot profile may have been saved. Check it before you save again.";
+  }
+  if (isApiErrorStatus(error, 401)) {
+    return sessionExpiredFailure("Your pilot profile", "saved", "save");
+  }
+  const rejected = rejectionReason(error);
+  if (rejected) {
+    return `Your pilot profile was not saved. ${rejected} Correct it and save again.`;
+  }
+  const checkAgain = "Open Pilot Profile, check your values and save them again.";
+  // these reasons name no remedy
+  if (isApiErrorCode(error, "stale_revision")) {
+    return `Your pilot profile was not saved. It was updated elsewhere. ${checkAgain}`;
+  }
+  const reason = explainErrorCode(error);
+  if (isApiErrorCode(error, "aerodrome_not_found")) {
+    return `Your pilot profile was not saved. ${reason} ${checkAgain}`;
+  }
+  return `Your pilot profile was not saved. ${reason ?? "Open Pilot Profile and save it again."}`;
+}
+
+export function PilotProfilePanel({
+  timeDisplay,
+  isHidden = false,
+}: {
+  timeDisplay: "utc" | "local";
+  // the panel stays mounted behind another tab
+  isHidden?: boolean;
+}) {
   const queryClient = useQueryClient();
   const pilotQuery = useQuery<PilotProfileResponse>({
     queryKey: PILOT_PROFILE_QUERY_KEY,
@@ -49,8 +90,10 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
     null,
   );
 
+  const reportLateFailure = useLateFailure(isHidden);
   const saveMutation = useSessionMutation<PilotProfileResponse, PilotProfileUpdate>({
     mutationFn: async (body) => unwrapApiResult(await putPilotProfile({ body })),
+    onMutate: () => closeErrorToast(TOAST_ID),
     onSuccess: (updated) => {
       queryClient.setQueryData(PILOT_PROFILE_QUERY_KEY, updated);
       setEditedPilot(null);
@@ -58,7 +101,11 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
       setDismissedWarningsFor(null);
       toast.add({ title: "Pilot profile saved" });
     },
-    onError: () => {
+    onError: (error) => {
+      if (isUnanswered(error)) {
+        void queryClient.invalidateQueries({ queryKey: PILOT_PROFILE_QUERY_KEY });
+      }
+      reportLateFailure(TOAST_ID, error, () => lateFailureMessage(error));
       setSavedNotice(false);
     },
   });
@@ -155,100 +202,104 @@ export function PilotProfilePanel({ timeDisplay }: { timeDisplay: "utc" | "local
       ) : null}
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="pilot-home-base">Home base (ICAO)</FieldLabel>
-            <Input
-              id="pilot-home-base"
-              type="text"
-              maxLength={4}
-              value={currentPilot.homeBase}
-              onChange={(event) => {
-                setSavedNotice(false);
-                const nextHomeBase = event.target.value.toUpperCase();
-                setEditedPilot((prev) =>
-                  prev
-                    ? { ...prev, homeBase: nextHomeBase }
-                    : { ...basePilot, homeBase: nextHomeBase, baseRevNo: profile.rev_no },
-                );
-              }}
-              placeholder="e.g. LZZ1"
-              className="min-h-11 max-w-xs font-mono uppercase"
-            />
-            <FieldDescription>4-character uppercase ICAO code, or leave blank.</FieldDescription>
-          </Field>
+        <LockedFields isLocked={saveMutation.isPending}>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="pilot-home-base">Home base (ICAO)</FieldLabel>
+              <Input
+                id="pilot-home-base"
+                type="text"
+                maxLength={4}
+                value={currentPilot.homeBase}
+                onChange={(event) => {
+                  setSavedNotice(false);
+                  const nextHomeBase = event.target.value.toUpperCase();
+                  setEditedPilot((prev) =>
+                    prev
+                      ? { ...prev, homeBase: nextHomeBase }
+                      : { ...basePilot, homeBase: nextHomeBase, baseRevNo: profile.rev_no },
+                  );
+                }}
+                placeholder="e.g. LZZ1"
+                className="min-h-11 max-w-xs font-mono uppercase"
+              />
+              <FieldDescription>4-character uppercase ICAO code, or leave blank.</FieldDescription>
+            </Field>
 
-          <Field orientation="horizontal">
-            <input
-              id="pilot-night-vfr"
-              type="checkbox"
-              checked={currentPilot.nightVfr}
-              onChange={(event) => {
-                setSavedNotice(false);
-                const nextNightVfr = event.target.checked;
-                setEditedPilot((prev) =>
-                  prev
-                    ? { ...prev, nightVfr: nextNightVfr }
-                    : { ...basePilot, nightVfr: nextNightVfr, baseRevNo: profile.rev_no },
-                );
-              }}
-              className="size-5 rounded border border-input accent-primary"
-            />
-            <FieldLabel htmlFor="pilot-night-vfr" className="min-h-11 items-center">
-              Night VFR privilege held
-            </FieldLabel>
-          </Field>
-        </FieldGroup>
+            <Field orientation="horizontal">
+              <input
+                id="pilot-night-vfr"
+                type="checkbox"
+                checked={currentPilot.nightVfr}
+                onChange={(event) => {
+                  setSavedNotice(false);
+                  const nextNightVfr = event.target.checked;
+                  setEditedPilot((prev) =>
+                    prev
+                      ? { ...prev, nightVfr: nextNightVfr }
+                      : { ...basePilot, nightVfr: nextNightVfr, baseRevNo: profile.rev_no },
+                  );
+                }}
+                className="size-5 rounded border border-input accent-primary"
+              />
+              <FieldLabel htmlFor="pilot-night-vfr" className="min-h-11 items-center">
+                Night VFR privilege held
+              </FieldLabel>
+            </Field>
+          </FieldGroup>
 
-        <PlausibilityWarningsBanner
-          title="Pilot profile warnings"
-          messages={activeWarnings}
-          onDismiss={activeWarnings.length > 0 ? () => setDismissedWarningsFor(profile) : undefined}
-        />
+          <PlausibilityWarningsBanner
+            title="Pilot profile warnings"
+            messages={activeWarnings}
+            onDismiss={
+              activeWarnings.length > 0 ? () => setDismissedWarningsFor(profile) : undefined
+            }
+          />
 
-        {saveMutation.isError ? (
-          <div
-            role="alert"
-            className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-          >
-            <p className="font-semibold">
-              {isConflict
-                ? "Pilot profile was updated elsewhere. Reload the latest revision before saving again."
-                : saveFailureMessage(saveMutation.error, "Could not save pilot profile.")}
-            </p>
-            <MessageList messages={validationMessages} />
-            {isConflict ? (
-              <div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleReloadLatest}
-                  className="min-h-11 gap-1.5"
-                >
-                  <RefreshCw className="size-4" aria-hidden="true" />
-                  <span>Reload latest</span>
-                </Button>
-              </div>
+          {saveMutation.isError ? (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+            >
+              <p className="font-semibold">
+                {isConflict
+                  ? "Pilot profile was updated elsewhere. Reload the latest revision before saving again."
+                  : saveFailureMessage(saveMutation.error, "Could not save pilot profile.")}
+              </p>
+              <MessageList messages={validationMessages} />
+              {isConflict ? (
+                <div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleReloadLatest}
+                    className="min-h-11 gap-1.5"
+                  >
+                    <RefreshCw className="size-4" aria-hidden="true" />
+                    <span>Reload latest</span>
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              disabled={saveMutation.isPending}
+              className="min-h-11 gap-2 px-5 font-semibold"
+            >
+              <Save className="size-4" aria-hidden="true" />
+              <span>{saveMutation.isPending ? "Saving..." : "Save pilot profile"}</span>
+            </Button>
+            {savedNotice ? (
+              <span role="status" className="inline-flex items-center gap-1.5 text-sm font-medium">
+                <Check className="size-4 text-primary" aria-hidden="true" />
+                <span>Saved rev {profile.rev_no}</span>
+              </span>
             ) : null}
           </div>
-        ) : null}
-
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            type="submit"
-            disabled={saveMutation.isPending}
-            className="min-h-11 gap-2 px-5 font-semibold"
-          >
-            <Save className="size-4" aria-hidden="true" />
-            <span>{saveMutation.isPending ? "Saving..." : "Save pilot profile"}</span>
-          </Button>
-          {savedNotice ? (
-            <span role="status" className="inline-flex items-center gap-1.5 text-sm font-medium">
-              <Check className="size-4 text-primary" aria-hidden="true" />
-              <span>Saved rev {profile.rev_no}</span>
-            </span>
-          ) : null}
-        </div>
+        </LockedFields>
       </form>
     </section>
   );

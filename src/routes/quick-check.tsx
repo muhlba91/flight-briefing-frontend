@@ -31,6 +31,7 @@ import {
   type QuickCheckFormHandle,
 } from "@/components/quick-check/quick-check-form";
 import { RecentQuickChecks } from "@/components/quick-check/recent-quick-checks";
+import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -52,6 +53,7 @@ import {
   stopListRetrying,
   useListFailureState,
 } from "@/lib/briefing-trust";
+import { closeErrorToast, deleteFlightToastId } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
 import { useIsOffline } from "@/lib/online";
 import {
@@ -168,6 +170,7 @@ export function QuickCheckPage() {
       }
       return flightId;
     },
+    onMutate: (flightId) => closeErrorToast(deleteFlightToastId(flightId)),
     onSuccess: (deletedId) => {
       setDeleteTarget(null);
       forgetFlight(deletedId, queryClient);
@@ -186,7 +189,9 @@ export function QuickCheckPage() {
         readFlightLists(queryClient);
       }
       const name = deleteTarget ? formatFlightTitle(deleteTarget) : "The flight";
-      reportLateFailure(error, () => lateDeleteFailureMessage(error, name));
+      reportLateFailure(deleteFlightToastId(flightId), error, () =>
+        lateDeleteFailureMessage(error, name),
+      );
     },
   });
 
@@ -203,6 +208,7 @@ export function QuickCheckPage() {
     knownAerodromesByIcao.set(item.icao.toUpperCase(), item);
   }
 
+  const isTypesUnreadable = typesQuery.isError && !typesQuery.data;
   const typeById = new Map<string, AircraftTypeDetail>();
   for (const aircraftType of typesQuery.data?.items ?? []) {
     typeById.set(aircraftType.id, aircraftType);
@@ -258,7 +264,17 @@ export function QuickCheckPage() {
         </section>
       ) : null}
 
+      {typesQuery.isError ? (
+        <ReadFailedNotice
+          subject="aircraft types"
+          hasData={Boolean(typesQuery.data)}
+          isRetrying={typesQuery.isFetching}
+          onRetry={() => void typesQuery.refetch()}
+        />
+      ) : null}
+
       <QuickCheckForm
+        isTypesUnreadable={isTypesUnreadable}
         formRef={formHandleRef}
         deviceNow={deviceNow}
         timeDisplay={timeDisplay}
@@ -323,6 +339,14 @@ export function QuickCheckPage() {
             />
           </div>
         </div>
+
+        {aerodromesQuery.isError && items.length > 0 ? (
+          <ReadFailedNotice
+            subject="aerodromes"
+            isRetrying={aerodromesQuery.isFetching}
+            onRetry={() => void aerodromesQuery.refetch()}
+          />
+        ) : null}
 
         {items.length > 0 ? (
           <ul aria-label="Reference aerodromes" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -430,6 +454,7 @@ export function QuickCheckPage() {
             : null
         }
         isAlreadyDeleted={isApiErrorStatus(deleteMutation.error, 404)}
+        isSessionExpired={isSessionExpired}
         onConfirm={() => {
           if (deleteTarget) {
             deleteMutation.mutate(deleteTarget.id);

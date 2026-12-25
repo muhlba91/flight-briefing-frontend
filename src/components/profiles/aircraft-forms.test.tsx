@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type {
@@ -570,5 +571,67 @@ describe("aircraft form helpers", () => {
     expect(isValidIsoCalendarDate("2026-02-30")).toBe(false);
     expect(isValidIsoCalendarDate("2026-13-45")).toBe(false);
     expect(isValidIsoCalendarDate("not-a-date")).toBe(false);
+  });
+});
+
+describe("an edit of an aircraft which is gone", () => {
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  function open(dialog: (onReload: () => void) => ReactNode) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({ message: "not found" }, 404)),
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const onReload = vi.fn<() => void>();
+    render(<QueryClientProvider client={queryClient}>{dialog(onReload)}</QueryClientProvider>);
+    return onReload;
+  }
+
+  test.each([
+    [
+      "PA-28-TST",
+      "Save aircraft type",
+      (onReload: () => void) => (
+        <AircraftTypeEditorDialog
+          open={true}
+          editing={makeTypeWithCompanions()}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onReload={onReload}
+        />
+      ),
+    ],
+    [
+      "OE-TST1",
+      "Save registration",
+      (onReload: () => void) => (
+        <RegistrationEditorDialog
+          open={true}
+          editing={makeRegistrationWithCompanions()}
+          types={[makeTypeWithCompanions()]}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onReload={onReload}
+        />
+      ),
+    ],
+  ])("says that %s no longer exists and reads the list again", async (name, button, dialog) => {
+    const onReload = open(dialog);
+    const save = screen.getByRole("button", { name: button });
+
+    await userEvent.click(save);
+
+    expect(
+      await screen.findByText(`${name} no longer exists, so your changes were not saved.`),
+    ).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    expect(onReload).toHaveBeenCalled();
   });
 });

@@ -16,7 +16,15 @@ import {
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { saveFailureMessage, unwrapApiResult } from "@/lib/api-client";
+import {
+  explainErrorCode,
+  isApiErrorStatus,
+  isUnanswered,
+  saveFailureMessage,
+  unwrapApiResult,
+} from "@/lib/api-client";
+import { closeErrorToast } from "@/lib/error-toast";
+import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 export interface RegistrationsPanelProps {
@@ -27,6 +35,20 @@ export interface RegistrationsPanelProps {
   onCreateRegistration: () => void;
   onDeleteRegistration: (target: DeleteTarget) => void;
   onDataChanged: () => void;
+  // the panel stays mounted behind another tab
+  isHidden?: boolean;
+}
+
+const TOAST_ID = "save:preferred";
+
+function latePreferredMessage(error: unknown, registration: string): string {
+  if (isUnanswered(error)) {
+    return `The preferred aircraft may have been changed. Check ${registration} in Profiles.`;
+  }
+  const failure = `Could not change the preferred aircraft (${registration})`;
+  return isApiErrorStatus(error, 401)
+    ? `${failure}, as your session expired. Sign in again and change it again.`
+    : `${failure}. ${explainErrorCode(error) ?? "Try it again in Profiles."}`;
 }
 
 export function RegistrationsPanel({
@@ -37,9 +59,11 @@ export function RegistrationsPanel({
   onCreateRegistration,
   onDeleteRegistration,
   onDataChanged,
+  isHidden = false,
 }: RegistrationsPanelProps) {
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const reportLateFailure = useLateFailure(isHidden);
   const preferredMutation = useSessionMutation<unknown, RegistrationDetail>({
     mutationFn: async (reg) =>
       unwrapApiResult(
@@ -58,8 +82,15 @@ export function RegistrationsPanel({
           : `${reg.registration} set as preferred aircraft`,
       });
     },
-    onError: (err) => {
-      setActionError(saveFailureMessage(err, "Could not update preferred aircraft."));
+    onMutate: () => closeErrorToast(TOAST_ID),
+    onError: (err, reg) => {
+      if (isUnanswered(err) || explainErrorCode(err)) {
+        onDataChanged();
+      }
+      reportLateFailure(TOAST_ID, err, () => latePreferredMessage(err, reg.registration));
+      setActionError(
+        saveFailureMessage(err, `Could not change the preferred aircraft (${reg.registration}).`),
+      );
     },
   });
 

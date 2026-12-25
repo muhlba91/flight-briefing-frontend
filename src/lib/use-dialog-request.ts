@@ -1,8 +1,9 @@
-// What the dialogs which send a request share: a pending one keeps them open, and no failure goes unseen.
+// Shared by the dialogs and forms which send a request: a pending one keeps its dialog open, and a
+// failure which comes when its form or page is not shown is still said.
 import { type RefObject, useEffect, useRef } from "react";
 
-import { toast } from "@/components/ui/toast";
-import { isApiErrorStatus } from "@/lib/api-client";
+import { SessionEndedError } from "@/lib/briefing-runs";
+import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
 
 // tells the dialog around the one which sends whether it may be closed
 export function useReportPending(isPending: boolean, onPendingChange: (pending: boolean) => void) {
@@ -24,18 +25,26 @@ export function useWasLeft(): RefObject<boolean> {
   return wasLeft;
 }
 
-// for a failure which comes when the page, with its dialog, was left; returns false while it is there.
-// A failure after a change of user never gets here, the mutations drop it
-export function useLateFailure(): (error: unknown, describe: () => string) => boolean {
+// for a failure which comes when the form is not shown: its page was left, or its tab is inactive.
+// Returns true when the page is gone. A failure after a sign-out or a change of user stays silent
+export function useLateFailure(
+  isHidden = false,
+): (id: string, error: unknown, describe: () => string) => boolean {
   const wasLeft = useWasLeft();
-  return (error, describe) => {
-    if (!wasLeft.current) {
-      return false;
+  const saidWhileHidden = useRef<string | null>(null);
+  // shown again, the form says its failure itself
+  useEffect(() => {
+    if (!isHidden && saidWhileHidden.current) {
+      closeErrorToast(saidWhileHidden.current);
+      saidWhileHidden.current = null;
     }
-    // the session handling says a 401
-    if (!isApiErrorStatus(error, 401)) {
-      toast.add({ title: describe(), type: "error" });
+  }, [isHidden]);
+  return (id, error, describe) => {
+    // the banner of an expired session does not say what was lost, so a 401 is reported too
+    if ((wasLeft.current || isHidden) && !(error instanceof SessionEndedError)) {
+      showErrorToast(id, describe());
+      saidWhileHidden.current = wasLeft.current ? null : id;
     }
-    return true;
+    return wasLeft.current;
   };
 }

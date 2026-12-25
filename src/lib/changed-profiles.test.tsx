@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import type { ChangedProfile, FlightDetail, FlightList, FlightSummary } from "@/api";
 import { client } from "@/api/client.gen";
@@ -14,6 +14,7 @@ import {
 } from "@/lib/briefing-runs";
 import { getFlightFailureState, getListFailureState } from "@/lib/briefing-trust";
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
+import { setOnline } from "@/test/online";
 import { makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
@@ -39,6 +40,7 @@ function summary(changed: ChangedProfile[] = [], sequence = 1): FlightSummary {
 }
 
 const list = (changed: ChangedProfile[] = [], sequence = 1): FlightList => ({
+  has_more: false,
   items: [summary(changed, sequence)],
 });
 
@@ -61,14 +63,6 @@ function watch(client: QueryClient) {
 const cachedDetail = (client: QueryClient) => client.getQueryData<FlightDetail>(DETAIL_KEY);
 const cachedItem = (client: QueryClient) =>
   client.getQueryData<FlightList>(FLIGHTS_QUERY_KEY)?.items[0];
-
-function setOnline(online: boolean) {
-  Object.defineProperty(window.navigator, "onLine", { configurable: true, value: online });
-}
-
-afterEach(() => {
-  setOnline(true);
-});
 
 describe("reads with the same sequence", () => {
   test.each(["detail", "list"] as const)(
@@ -236,7 +230,7 @@ describe("after a profile save", () => {
     const { client, server } = await cached();
     const run = watch(client);
     server.fails = true;
-    setOnline(online);
+    setOnline(online, { notify: false });
 
     await act(async () => readAfterProfileSave(client));
 

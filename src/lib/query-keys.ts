@@ -9,12 +9,14 @@ export const FLIGHTS_QUERY_KEY = ["flights"] as const;
 export const ACTIVITY_QUERY_KEY = ["briefing-jobs"] as const;
 export const QUICK_CHECK_DEFAULTS_QUERY_KEY = ["quick-check-defaults"] as const;
 
+export const AERODROMES_QUERY_KEY = ["aerodromes"] as const;
+
 export function aerodromesQueryKey(query: string) {
-  return ["aerodromes", query] as const;
+  return [...AERODROMES_QUERY_KEY, query] as const;
 }
 
 export function aerodromeDetailQueryKey(icao: string) {
-  return ["aerodromes", "detail", icao] as const;
+  return [...AERODROMES_QUERY_KEY, "detail", icao] as const;
 }
 
 export function flightDetailQueryKey(flightId: string) {

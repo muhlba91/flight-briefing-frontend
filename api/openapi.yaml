@@ -39,7 +39,9 @@ paths:
             type: string
       responses:
         "302":
-          description: redirect to the OIDC provider
+          description: >-
+            redirect to the OIDC provider, or to `/login?error=login_unavailable` when the login cannot start and to
+            `/login?error=rate_limited` after too many requests
           headers:
             Location:
               required: true
@@ -47,8 +49,6 @@ paths:
                 type: string
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
-        "429":
-          $ref: "#/components/responses/TooManyRequestsResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -79,7 +79,10 @@ paths:
             type: string
       responses:
         "302":
-          description: redirect back to the application after establishing the session, or to /login?error=access_denied|invalid_state|auth_failed on callback errors
+          description: >-
+            redirect back to the application after establishing the session, or to `/login?error=access_denied` when the
+            provider refuses the sign-in, `account_not_allowed` when the account is not allowed, `invalid_state` or
+            `auth_failed` on callback errors and `rate_limited` after too many requests
           headers:
             Location:
               required: true
@@ -87,8 +90,6 @@ paths:
                 type: string
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
-        "429":
-          $ref: "#/components/responses/TooManyRequestsResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -724,7 +725,7 @@ paths:
         - name: limit
           in: query
           required: false
-          description: Maximum number of flights to return (1 to 200, default 50)
+          description: Maximum number of flights to return (1 to 200, default 50); values outside this range return 422
           schema:
             type: integer
             minimum: 1
@@ -769,7 +770,40 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
         "503":
-          $ref: "#/components/responses/BriefingQueueFullResponse"
+          $ref: "#/components/responses/BriefingUnavailableResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/routes/preview:
+    post:
+      operationId: previewRoute
+      summary: Read a SkyDemon route and return its distances and still air times without storing anything
+      description: >-
+        The request body is at most 5 MiB and each file at most 2 MiB. `registration_id`, `etd_utc` and
+        `alternate_icao` replace the values of the `.flightplan` file; when one is missing, the file counts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoutePreviewRequest"
+      responses:
+        "200":
+          description: the route with its distances and times
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutePreview"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "413":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -888,7 +922,7 @@ paths:
         "429":
           $ref: "#/components/responses/RefreshCooldownResponse"
         "503":
-          $ref: "#/components/responses/BriefingQueueFullResponse"
+          $ref: "#/components/responses/BriefingUnavailableResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -988,7 +1022,7 @@ paths:
         - name: limit
           in: query
           required: false
-          description: Maximum number of runs to return (1 to 200, default 50)
+          description: Maximum number of runs to return (1 to 200, default 50); values outside this range return 422
           schema:
             type: integer
             minimum: 1
@@ -1120,11 +1154,17 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
-    BriefingQueueFullResponse:
-      description: the queue of briefing runs is full, nothing was created or queued
+    BriefingUnavailableResponse:
+      description: >-
+        nothing was created or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set.
+        `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
       headers:
         Retry-After:
-          $ref: "#/components/headers/RetryAfter"
+          description: seconds to wait before the request can succeed
+          required: false
+          schema:
+            type: integer
+            minimum: 1
       content:
         application/json:
           schema:
@@ -1161,8 +1201,8 @@ components:
     ErrorCode:
       type: string
       description: >-
-        Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer
-        of a gateway.
+        Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also
+        from the answer of a gateway.
         `refresh_cooldown`: the newest run of the flight succeeded too recently.
         `rate_limited`: too many requests to `/api/auth/`.
         `briefing_queue_full`: nothing was created or queued.
@@ -1171,6 +1211,15 @@ components:
         `revision_not_confirmable`: not the newest revision, or already confirmed.
         `aircraft_type_in_use`: registrations of the type still exist.
         `no_snapshot`: the flight has no briefing yet.
+        `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data.
+        `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does
+        not exist.
+        `snapshot_not_found`: the briefing to mark does not exist.
+        `reference_data_missing`: no reference data is loaded, nothing was created or queued.
+        `request_timeout`: the request body took too long, nothing was changed.
+        `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps.
+        `account_not_allowed`: the account is not allowed anymore.
+        A 404 for the resource in the path has no code.
       enum:
         - refresh_cooldown
         - rate_limited
@@ -1181,6 +1230,14 @@ components:
         - revision_not_confirmable
         - aircraft_type_in_use
         - no_snapshot
+        - aerodrome_not_found
+        - registration_not_found
+        - aircraft_type_not_found
+        - snapshot_not_found
+        - reference_data_missing
+        - request_timeout
+        - csrf_rejected
+        - account_not_allowed
 
     MessageSeverity:
       type: string
@@ -1204,6 +1261,354 @@ components:
           nullable: true
         message:
           type: string
+
+    RoutePreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - flightplan_xml
+      properties:
+        flightplan_xml:
+          type: string
+          description: content of the SkyDemon `.flightplan` file
+        gpx_xml:
+          type: string
+          nullable: true
+          description: content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
+        registration_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: the aircraft of the times, instead of the one of the file; `null` keeps the one of the file
+        etd_utc:
+          type: string
+          format: date-time
+          nullable: true
+          description: the departure time, instead of the one of the file; `null` keeps the one of the file
+        alternate_icao:
+          type: string
+          nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty
+            text means no alternate
+
+    RoutePointKind:
+      type: string
+      enum:
+        - aerodrome
+        - reporting_point
+        - town
+        - unknown
+      x-enum-varnames:
+        - RoutePointKindAerodrome
+        - RoutePointKindReportingPoint
+        - RoutePointKindTown
+        - RoutePointKindUnknown
+
+    RouteAltitudeRef:
+      type: string
+      description: >-
+        `fl` is a flight level, with `altitude_ft` as its number times 100
+      enum:
+        - amsl
+        - fl
+      x-enum-varnames:
+        - RouteAltitudeRefAmsl
+        - RouteAltitudeRefFl
+
+    RouteTASSource:
+      type: string
+      enum:
+        - cruise_profile
+        - cruise_profile_clamped
+        - aircraft_cruise_default
+      x-enum-varnames:
+        - RouteTASSourceCruiseProfile
+        - RouteTASSourceCruiseProfileClamped
+        - RouteTASSourceAircraftCruiseDefault
+
+    RouteAircraftSource:
+      type: string
+      enum:
+        - requested
+        - flightplan
+        - preferred
+        - last_used
+      x-enum-varnames:
+        - RouteAircraftSourceRequested
+        - RouteAircraftSourceFlightplan
+        - RouteAircraftSourcePreferred
+        - RouteAircraftSourceLastUsed
+
+    RouteWarningCode:
+      type: string
+      enum:
+        - missing_etd
+        - etd_in_past
+        - unmatched_registration
+        - no_aircraft
+        - aircraft_unverified
+        - cruise_profile_fallback
+        - altitude_outside_cruise_table
+        - no_cruise_speed
+        - unknown_aerodrome
+        - aerodrome_code_mismatch
+        - alternate_equals_destination
+        - invalid_name
+        - reference_data_not_current
+        - ambiguous_aerodrome
+      x-enum-varnames:
+        - RouteWarningCodeMissingEtd
+        - RouteWarningCodeEtdInPast
+        - RouteWarningCodeUnmatchedRegistration
+        - RouteWarningCodeNoAircraft
+        - RouteWarningCodeAircraftUnverified
+        - RouteWarningCodeCruiseProfileFallback
+        - RouteWarningCodeAltitudeOutsideCruiseTable
+        - RouteWarningCodeNoCruiseSpeed
+        - RouteWarningCodeUnknownAerodrome
+        - RouteWarningCodeAerodromeCodeMismatch
+        - RouteWarningCodeAlternateEqualsDestination
+        - RouteWarningCodeInvalidName
+        - RouteWarningCodeReferenceDataNotCurrent
+        - RouteWarningCodeAmbiguousAerodrome
+
+    RoutePoint:
+      type: object
+      required:
+        - seq
+        - lat
+        - lon
+        - kind
+        - reference_data
+      properties:
+        seq:
+          type: integer
+          description: 0 for the departure
+        name:
+          type: string
+          nullable: true
+        code:
+          type: string
+          nullable: true
+          description: designator of the `.gpx` file
+        icao:
+          type: string
+          nullable: true
+          description: >-
+            aerodrome code of the reference data; a departure or destination without data keeps the code which the
+            `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+        lat:
+          type: number
+          format: double
+        lon:
+          type: number
+          format: double
+        kind:
+          $ref: "#/components/schemas/RoutePointKind"
+        reference_data:
+          type: boolean
+          description: the point is an aerodrome of the reference data
+
+    RouteAlternate:
+      type: object
+      required:
+        - reference_data
+      properties:
+        name:
+          type: string
+          nullable: true
+        icao:
+          type: string
+          nullable: true
+          description: >-
+            the chosen code, else the aerodrome code of the reference data; without data the code which the `.gpx`
+            file gives an aerodrome, unless the reference data has that code at another place
+        lat:
+          type: number
+          format: double
+          nullable: true
+          description: null when only the code is known
+        lon:
+          type: number
+          format: double
+          nullable: true
+          description: null when only the code is known
+        reference_data:
+          type: boolean
+
+    RouteLeg:
+      type: object
+      required:
+        - seq
+        - altitude_ft
+        - altitude_ref
+        - distance_nm
+        - course_deg
+      properties:
+        seq:
+          type: integer
+          description: 1 for the first leg; the leg runs from point `seq - 1` to point `seq`
+        altitude_ft:
+          type: integer
+        altitude_ref:
+          $ref: "#/components/schemas/RouteAltitudeRef"
+        distance_nm:
+          type: number
+          format: double
+          description: great circle distance, not rounded
+        course_deg:
+          type: integer
+          description: initial true course
+        tas_kt:
+          type: number
+          format: double
+          nullable: true
+        tas_source:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RouteTASSource"
+        ete_min:
+          type: number
+          format: double
+          nullable: true
+          description: still air time, not rounded
+
+    RouteTotals:
+      type: object
+      required:
+        - distance_nm
+        - eta_basis
+      properties:
+        distance_nm:
+          type: number
+          format: double
+          description: departure to destination, not rounded
+        ete_min:
+          type: integer
+          nullable: true
+          description: still air time, rounded up to whole minutes
+        eta_utc:
+          type: string
+          format: date-time
+          nullable: true
+        eta_basis:
+          type: string
+          enum:
+            - still_air
+          x-enum-varnames:
+            - RouteEtaBasisStillAir
+          description: wind is not included
+        alternate_distance_nm:
+          type: number
+          format: double
+          nullable: true
+          description: destination to alternate
+        alternate_ete_min:
+          type: integer
+          nullable: true
+        alternate_eta_utc:
+          type: string
+          format: date-time
+          nullable: true
+
+    RouteAircraft:
+      type: object
+      required:
+        - registration_id
+        - registration
+        - type_code
+        - source
+        - unverified
+      properties:
+        registration_id:
+          type: string
+          format: uuid
+        registration:
+          type: string
+        type_code:
+          type: string
+        source:
+          $ref: "#/components/schemas/RouteAircraftSource"
+        unverified:
+          type: boolean
+
+    RouteWarning:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          $ref: "#/components/schemas/RouteWarningCode"
+        message:
+          type: string
+
+    RoutePreview:
+      type: object
+      required:
+        - name
+        - name_from_file
+        - points
+        - legs
+        - totals
+        - departure
+        - destination
+        - warnings
+      properties:
+        name:
+          type: string
+        name_from_file:
+          type: boolean
+          description: the name is the one of the `.gpx` file, not built from departure and destination
+        points:
+          type: array
+          description: departure, points along the route and destination
+          items:
+            $ref: "#/components/schemas/RoutePoint"
+        legs:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouteLeg"
+        totals:
+          $ref: "#/components/schemas/RouteTotals"
+        departure:
+          $ref: "#/components/schemas/RoutePoint"
+        destination:
+          $ref: "#/components/schemas/RoutePoint"
+        alternate:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RouteAlternate"
+        etd_utc:
+          type: string
+          format: date-time
+          nullable: true
+          description: the departure time of the arrival times
+        file_etd_utc:
+          type: string
+          format: date-time
+          nullable: true
+          description: departure time of the file
+        file_registration:
+          type: string
+          nullable: true
+          description: aircraft of the file
+        file_cruise_setting:
+          type: string
+          nullable: true
+          description: cruise setting of the file
+        aircraft:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RouteAircraft"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouteWarning"
 
     ValidationError:
       type: object
@@ -1362,6 +1767,10 @@ components:
           type: string
           maxLength: 128
           nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: "`null` or an empty text removes it, a missing field stays as it is"
         units:
           $ref: "#/components/schemas/Units"
         time_display:
@@ -1372,6 +1781,10 @@ components:
           allOf:
             - $ref: "#/components/schemas/EtdDefaultRule"
           nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: "`null` removes it, a missing field stays as it is"
         preferred_registration_id:
           type: string
           format: uuid
@@ -2988,6 +3401,9 @@ components:
           type: string
           format: date-time
           nullable: true
+          description: >-
+            with `not_yet_available` the time the report is expected: the opening time of a station which has not opened
+            yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
         distance_nm:
           type: number
           format: double
@@ -3072,6 +3488,9 @@ components:
           type: string
           format: date-time
           nullable: true
+          description: >-
+            with `not_yet_available` the time the report is expected: the opening time of a station which has not opened
+            yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
         substitute:
           type: string
           nullable: true
@@ -3319,11 +3738,15 @@ components:
       type: object
       required:
         - items
+        - has_more
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/BriefingJobListItem"
+        has_more:
+          type: boolean
+          description: true when older entries exist beyond `limit`
 
     BriefingJobListItem:
       type: object
@@ -3519,11 +3942,15 @@ components:
       type: object
       required:
         - items
+        - has_more
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/FlightSummary"
+        has_more:
+          type: boolean
+          description: true when older entries exist beyond `limit`
 
     FlightDetail:
       type: object

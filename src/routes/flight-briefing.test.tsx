@@ -17,6 +17,7 @@ import { createQueryClient } from "@/lib/query";
 import { flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { setOnline } from "@/test/online";
 import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
@@ -212,14 +213,6 @@ function renderBriefingRoute(
   );
 
   return { ...view, queryClient, testRouter };
-}
-
-function setOnline(online: boolean) {
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value: online,
-  });
-  window.dispatchEvent(new Event(online ? "online" : "offline"));
 }
 
 afterEach(() => {
@@ -727,7 +720,7 @@ describe("FlightBriefingPage", () => {
           });
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse({ items: [] });
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        if (url.pathname === "/api/flights") return jsonResponse({ has_more: false, items: [] });
         return jsonResponse({ message: "not found" }, 404);
       }),
     });
@@ -1528,7 +1521,7 @@ describe("FlightBriefingPage", () => {
 
     const { queryClient } = renderBriefingRoute();
     // Seed flights list query so refetchQueries triggers a fetch
-    queryClient.setQueryData(["flights"], { items: [] });
+    queryClient.setQueryData(["flights"], { has_more: false, items: [] });
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20);
@@ -1637,7 +1630,7 @@ describe("FlightBriefingPage", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
-  test("aborts Retry immediately when going offline mid-request and shows one single offline banner without Retrying", async () => {
+  test("aborts Retry immediately when going offline mid-request and shows one single offline banner, with what became of the request", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     const user = userEvent.setup();
@@ -1692,10 +1685,11 @@ describe("FlightBriefingPage", () => {
       expect(secondRefreshAborted).toBe(true);
       expect(screen.queryByRole("button", { name: "Refreshing" })).not.toBeInTheDocument();
     });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // it was sent before the connection dropped
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh the briefing.");
+    expect(screen.getByText(/a check may have started/)).toBeInTheDocument();
     const offlineBanner = screen.getByText(/Offline, as of 0900Z/i).closest('[role="status"]');
     expect(offlineBanner).toBeInTheDocument();
-    expect(screen.queryByText(/Could not refresh the briefing/i)).not.toBeInTheDocument();
     expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
   });
 
@@ -2006,7 +2000,6 @@ describe("FlightBriefingPage", () => {
       await vi.advanceTimersByTimeAsync(10);
     });
 
-    expect(screen.getByText("Saving your briefing mark timed out.")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/longer than 30 seconds/i);
     expect(flightGetCalls).toBe(2);
 
@@ -2017,7 +2010,6 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(screen.getByText("Briefed at 0915Z")).toBeInTheDocument();
-    expect(screen.queryByText("Saving your briefing mark timed out.")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     // Now trigger Unmark timeout at 30s
@@ -2030,7 +2022,6 @@ describe("FlightBriefingPage", () => {
       await vi.advanceTimersByTimeAsync(10);
     });
 
-    expect(screen.getByText("Removing your briefing mark timed out.")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/longer than 30 seconds/i);
 
     // Automatic refetch confirms the mark was removed -> both inline alert and timeout toast disappear
@@ -2040,7 +2031,6 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(screen.getByRole("button", { name: "Briefed, going with this" })).toBeInTheDocument();
-    expect(screen.queryByText("Removing your briefing mark timed out.")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(errorSpy).toHaveBeenCalled();
   });
@@ -2108,9 +2098,6 @@ describe("FlightBriefingPage", () => {
         /Connection dropped while saving your briefing mark/i,
       );
     });
-    expect(
-      screen.getByText("Connection dropped while saving your briefing mark."),
-    ).toBeInTheDocument();
 
     // Come back online, succeed marking, then drop connection mid-Unmark
     hangMark = false;
@@ -2139,9 +2126,6 @@ describe("FlightBriefingPage", () => {
         /Connection dropped while removing your briefing mark/i,
       );
     });
-    expect(
-      screen.getByText("Connection dropped while removing your briefing mark."),
-    ).toBeInTheDocument();
     expect(errorSpy).toHaveBeenCalled();
   });
 });
@@ -2250,7 +2234,7 @@ describe("a briefing mark without an answer", () => {
       const button = await screen.findByRole("button", { name: action });
 
       // offline before the browser has said so
-      Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+      setOnline(false, { notify: false });
       await userEvent.click(button);
 
       expect(await screen.findByText(notSent)).toBeInTheDocument();
@@ -2378,4 +2362,161 @@ test("says that an offline delete removed nothing", async () => {
   expect(
     await screen.findByText("The app is offline, so nothing was changed."),
   ).toBeInTheDocument();
+});
+
+describe("what a failure says", () => {
+  const snapshot = () => makeFlightDetail({ latest_snapshot: makeBaseSnapshot() });
+
+  function serve(flight: FlightDetail, answer: () => Response | Promise<Response>) {
+    mockMatchMedia(true);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const writes: string[] = [];
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (req.method !== "GET") {
+          writes.push(pathname);
+          return answer();
+        }
+        return pathname === `/api/flights/${FLIGHT_ID}`
+          ? jsonResponse(flight)
+          : jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    return writes;
+  }
+
+  const toasts = () =>
+    Array.from(document.querySelectorAll('[data-slot="toast"]'), (node) => node.textContent).join();
+
+  test.each([
+    ["Briefed, going with this", /Quick check: LZA1: Could not save your briefing mark/],
+    ["Refresh", /Could not refresh Quick check: LZA1\. Open the flight to try again\./],
+  ])("is shown with the flight after the page was left: %s", async (name, message) => {
+    let answer: (response: Response) => void = () => {};
+    const writes = serve(
+      snapshot(),
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { testRouter } = renderBriefingRoute();
+    await userEvent.click(await screen.findByRole("button", { name }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await act(() => testRouter.navigate({ to: "/settings" }));
+
+    await act(async () => answer(jsonResponse({ message: "boom" }, 500)));
+
+    await waitFor(() => expect(toasts()).toMatch(message));
+  });
+
+  test("says that the session expired instead of try again for a mark", async () => {
+    serve(snapshot(), () => jsonResponse({ message: "unauthorized" }, 401));
+    renderBriefingRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Briefed, going with this" }));
+
+    expect(
+      await screen.findByText(
+        "Your session expired, so your briefing mark was not saved. Sign in again.",
+      ),
+    ).toBeInTheDocument();
+    expect(toasts()).toBe("");
+  });
+
+  test.each([
+    ["a first run", makeFlightDetail({ latest_snapshot: undefined })],
+    ["a later run", { ...snapshot(), refresh_failed: true }],
+  ])("names the aerodrome which left the reference data after %s", async (_name, flight) => {
+    serve(
+      {
+        ...flight,
+        briefing_job: makeRun("failed", { error_code: "aerodrome_not_found" }),
+      },
+      () => jsonResponse({}, 500),
+    );
+    renderBriefingRoute();
+
+    expect(
+      await screen.findByText(/Aerodrome LZA1 is no longer in the reference data/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^retry/i })).toBeNull();
+  });
+
+  test("does not call weather data old which is not", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:10:00Z"));
+    serve({ ...snapshot(), refresh_failed: true }, () => jsonResponse({}, 500));
+    const { container } = renderBriefingRoute();
+    await screen.findByRole("heading", { name: "Quick check: LZA1" });
+
+    expect(container.querySelector('[data-slot="before-you-go-card"]')).not.toHaveTextContent(
+      "freshness window",
+    );
+  });
+
+  test.each([
+    ["Briefed, going with this", /your briefing mark was not saved/],
+    ["Refresh", /Could not refresh Quick check: LZA1, as your session expired/],
+  ])("reports an expired session after the page was left: %s", async (name, message) => {
+    let answer: (response: Response) => void = () => {};
+    const writes = serve(
+      snapshot(),
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { testRouter } = renderBriefingRoute();
+    await userEvent.click(await screen.findByRole("button", { name }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await act(() => testRouter.navigate({ to: "/settings" }));
+
+    await act(async () => answer(jsonResponse({ message: "unauthorized" }, 401)));
+
+    await waitFor(() => expect(toasts()).toMatch(message));
+  });
+
+  test("says on the page that a check may have started when the connection drops", async () => {
+    const writes = serve(snapshot(), () => new Promise<Response>(() => {}));
+    renderBriefingRoute();
+    await userEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+
+    act(() => setOnline(false));
+
+    expect(await screen.findByText(/a check may have started/)).toBeInTheDocument();
+  });
+
+  test("says nothing about a check for a refresh which was never sent", async () => {
+    const writes = serve(snapshot(), () => jsonResponse({}, 500));
+    renderBriefingRoute();
+    const button = await screen.findByRole("button", { name: "Refresh" });
+
+    setOnline(false, { notify: false });
+    await userEvent.click(button);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(writes).toEqual([]);
+    expect(screen.queryByText(/may have started|no check was started/i)).toBeNull();
+  });
+
+  test.each([
+    ["a first run", makeFlightDetail({ latest_snapshot: undefined }), "Check weather"],
+    ["a later run", { ...snapshot(), refresh_failed: true }, "Refresh"],
+  ])("can check again after %s found the aerodrome gone", async (_name, flight, button) => {
+    const writes = serve(
+      { ...flight, briefing_job: makeRun("failed", { error_code: "aerodrome_not_found" }) },
+      () => jsonResponse({}, 500),
+    );
+    renderBriefingRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: button }));
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+  });
 });

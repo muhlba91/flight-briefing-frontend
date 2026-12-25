@@ -23,6 +23,7 @@ import {
 } from "@/lib/api-client";
 import { pauseSignedOutRuns, resetBriefingRuns, resumeSignedOutRuns } from "@/lib/briefing-runs";
 import { resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { closeErrorToasts } from "@/lib/error-toast";
 import { useReconnectRefetch } from "@/lib/query";
 import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY } from "@/lib/query-keys";
 import { resetQuickCheckSubmit } from "@/lib/quick-check-submit";
@@ -156,6 +157,7 @@ export function resetSessionStores(): void {
   resetQuickCheckSubmit();
   resetBriefingRuns();
   resetBriefingTrustStore();
+  closeErrorToasts();
 }
 
 async function runLogoutCleanup(queryClient: QueryClient): Promise<boolean> {

@@ -24,10 +24,15 @@ import {
   type AircraftTypeDetail,
   getAerodrome,
   type QuickCheckDefaults,
+  type RegistrationDetail,
   type RegistrationList,
 } from "@/api";
-import { isRegistrationEffectiveUnverified } from "@/components/profiles/aircraft-status";
+import {
+  isRegistrationEffectiveUnverified,
+  isRevisionUnverified,
+} from "@/components/profiles/aircraft-status";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
+import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -153,6 +158,8 @@ export interface QuickCheckFormProps {
   registrationsError: unknown;
   onRetryRegistrations: () => void;
   typeById: ReadonlyMap<string, AircraftTypeDetail>;
+  // then nothing is known about the types, so no aircraft is called unverified because of its type
+  isTypesUnreadable?: boolean;
   knownAerodromesByIcao: ReadonlyMap<string, AerodromeSummary>;
   onSelectedIcaoChange?: (icao: string) => void;
 }
@@ -174,6 +181,7 @@ export function QuickCheckForm({
   registrationsError,
   onRetryRegistrations,
   typeById,
+  isTypesUnreadable = false,
   knownAerodromesByIcao,
   onSelectedIcaoChange,
 }: QuickCheckFormProps) {
@@ -322,13 +330,17 @@ export function QuickCheckForm({
       ),
   });
 
+  const isUnverified = (reg: RegistrationDetail) =>
+    isTypesUnreadable
+      ? isRevisionUnverified(reg.current_revision.status)
+      : isRegistrationEffectiveUnverified(reg, typeById);
   const activeRegistrations = (registrations?.items ?? []).filter((reg) => reg.active);
   const selectedRegistration =
     watchedRegistrationId !== null
       ? (activeRegistrations.find((reg) => reg.id === watchedRegistrationId) ?? null)
       : null;
   const selectedRegistrationUnverified = selectedRegistration
-    ? isRegistrationEffectiveUnverified(selectedRegistration, typeById)
+    ? isUnverified(selectedRegistration)
     : false;
   const preferredInactive = Boolean(
     defaults?.preferred_inactive || registrations?.preferred_inactive,
@@ -551,7 +563,16 @@ export function QuickCheckForm({
                 </span>
               </div>
 
-              {openRunways.length > 0 ? (
+              {selectedAerodromeDetailQuery.isError && !selectedAerodromeDetailQuery.data ? (
+                <div className="mt-2">
+                  <ReadFailedNotice
+                    subject={`runways of ${selectedAerodrome.icao}`}
+                    hasData={false}
+                    isRetrying={selectedAerodromeDetailQuery.isFetching}
+                    onRetry={() => void selectedAerodromeDetailQuery.refetch()}
+                  />
+                </div>
+              ) : openRunways.length > 0 ? (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {openRunways.map((rwy) => (
                     <span
@@ -782,7 +803,7 @@ export function QuickCheckForm({
           <div className="flex flex-wrap gap-2">
             {activeRegistrations.map((reg) => {
               const selected = watchedRegistrationId === reg.id;
-              const unverified = isRegistrationEffectiveUnverified(reg, typeById);
+              const unverified = isUnverified(reg);
               return (
                 <button
                   key={reg.id}

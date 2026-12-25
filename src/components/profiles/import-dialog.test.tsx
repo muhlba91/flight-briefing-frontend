@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -28,7 +28,12 @@ function renderImportDialog() {
   const view = render(
     <QueryClientProvider client={queryClient}>
       <Toaster>
-        <ImportProfileDialog open={true} onClose={onClose} onImported={onImported} />
+        <ImportProfileDialog
+          open={true}
+          onClose={onClose}
+          onImported={onImported}
+          onReload={() => undefined}
+        />
       </Toaster>
     </QueryClientProvider>,
   );
@@ -233,5 +238,54 @@ describe("ImportProfileDialog outcome reset on edit", () => {
       expect(within(dialog).getByText("Import rejected")).toBeInTheDocument();
     });
     expect(within(dialog).getByText("YAML syntax error on line 1.")).toBeInTheDocument();
+  });
+});
+
+describe("an import which fails after the dialog was left", () => {
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  test("is reported", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let answer: (response: Response) => void = () => {};
+    const fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    client.setConfig({ baseUrl: window.location.origin, fetch });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const view = (isOpen: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <Toaster>
+          {isOpen ? (
+            <ImportProfileDialog
+              open={true}
+              onClose={vi.fn()}
+              onImported={vi.fn()}
+              onReload={vi.fn()}
+            />
+          ) : null}
+        </Toaster>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(true));
+    fireEvent.change(screen.getByLabelText("Document text"), {
+      target: { value: "kind: aircraft_type\n" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Validate and import" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    rerender(view(false));
+
+    await act(async () => answer(jsonResponse({ message: "no" }, 500)));
+
+    expect(
+      await screen.findByText("Could not import the pasted document. Import it again."),
+    ).toBeInTheDocument();
   });
 });

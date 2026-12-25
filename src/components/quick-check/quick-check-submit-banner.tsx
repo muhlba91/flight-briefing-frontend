@@ -97,7 +97,7 @@ export function QuickCheckSubmitBanner({ activePath }: QuickCheckSubmitBannerPro
   } else {
     heading = `${subject} failed.`;
     detail = submitState.errorMessage ?? "Could not start the quick check. Please try again.";
-    actionLabel = "Retry in Quick Check";
+    actionLabel = "Open Quick Check";
   }
 
   const Icon = submitState.status === "offline_aborted" ? WifiOff : AlertCircle;

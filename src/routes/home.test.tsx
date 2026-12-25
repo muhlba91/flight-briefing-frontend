@@ -128,7 +128,8 @@ describe("HomePage", () => {
         const req = input instanceof Request ? input : new Request(input);
         const url = new URL(req.url, window.location.origin);
         if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [expired, running] });
+        if (url.pathname === "/api/flights")
+          return jsonResponse({ has_more: false, items: [expired, running] });
         await new Promise<void>((resolve) => {
           answerStatus = resolve;
         });
@@ -153,6 +154,7 @@ describe("HomePage", () => {
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
 
     const flights: FlightList = {
+      has_more: false,
       items: [
         {
           id: "00000000-0000-4000-8000-000000000701",
@@ -290,7 +292,7 @@ describe("HomePage", () => {
         const req = input instanceof Request ? input : new Request(input);
         const url = new URL(req.url, window.location.origin);
         if (url.pathname === "/api/me") return jsonResponse(TEST_ME);
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        if (url.pathname === "/api/flights") return jsonResponse({ has_more: false, items: [] });
         return jsonResponse({ message: "not found" }, 404);
       }),
     });
@@ -342,6 +344,7 @@ describe("HomePage", () => {
     let resolveRetry: ((res: Response) => void) | null = null;
 
     const greenFlights: FlightList = {
+      has_more: false,
       items: [
         {
           id: "00000000-0000-4000-8000-000000000701",
@@ -493,6 +496,7 @@ describe("HomePage", () => {
     let retryAborted = false;
 
     const greenFlights: FlightList = {
+      has_more: false,
       items: [
         {
           id: "00000000-0000-4000-8000-000000000701",
@@ -581,6 +585,7 @@ describe("HomePage", () => {
     let flightsCalls = 0;
 
     const flights: FlightList = {
+      has_more: false,
       items: [
         {
           id: "00000000-0000-4000-8000-000000000701",

@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { createFlight, listFlights } from "@/api";
 import {
   ApiRequestError,
+  explainErrorCode,
   extractValidationMessages,
   isApiErrorCode,
   isApiErrorStatus,
@@ -22,8 +23,10 @@ import {
 import { formatFlightTitle } from "@/lib/flights";
 import {
   ACTIVITY_QUERY_KEY,
+  AERODROMES_QUERY_KEY,
   FLIGHTS_QUERY_KEY,
   QUICK_CHECK_DEFAULTS_QUERY_KEY,
+  REGISTRATIONS_QUERY_KEY,
 } from "@/lib/query-keys";
 
 export type QuickCheckSubmitStatus =
@@ -110,7 +113,7 @@ function scheduleOfflineAbortReconnectRefetch(queryClient: QueryClient, requestI
       ...currentState,
       reconnectedAfterOfflineAbort: true,
       errorMessage:
-        "Connection dropped while the quick check was being created, so the result is unknown. Back online: the Recent quick checks list has been refreshed; check the list before retrying.",
+        "Connection dropped while the quick check was being created, so the result is unknown. Back online: check your flights before you try again.",
     });
     const hasActiveFlightsQuery =
       queryClient.getQueryCache().findAll({ queryKey: FLIGHTS_QUERY_KEY, type: "active" }).length >
@@ -196,6 +199,18 @@ export function clearQuickCheckSubmitError(): void {
     clearPendingReconnectListener();
     setState(IDLE_STATE);
   }
+}
+
+// why the server refused to create the flight, where trying the same again does not help
+function describeRefusal(error: unknown, icao: string): string | null {
+  if (isApiErrorStatus(error, 401)) {
+    return "Your session expired, so no flight was created. Sign in again.";
+  }
+  if (isApiErrorCode(error, "aerodrome_not_found")) {
+    return `${icao} is no longer in the reference data, so no flight was created. Choose another aerodrome.`;
+  }
+  const reason = explainErrorCode(error);
+  return reason && `No flight was created. ${reason}`;
 }
 
 export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
@@ -293,7 +308,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
           createdFlightTitle: null,
           errorKind: "timeout",
           errorMessage:
-            "The quick check request timed out, so the result is unknown. The server may still have started it. Check Recent quick checks below before retrying.",
+            "The quick check request timed out, so the result is unknown. The server may still have started it. Check your flights before you try again.",
           reconnectedAfterOfflineAbort: false,
         });
         void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
@@ -324,7 +339,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
           createdFlightTitle: null,
           errorKind: "offline",
           errorMessage:
-            "Connection dropped while the quick check was being created, so the result is unknown. The server may already have created it. Check Recent quick checks once back online before retrying.",
+            "Connection dropped while the quick check was being created, so the result is unknown. The server may already have created it. Check your flights once back online before you try again.",
           reconnectedAfterOfflineAbort: false,
         });
         scheduleOfflineAbortReconnectRefetch(input.queryClient, requestId);
@@ -340,12 +355,21 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
           createdFlightTitle: null,
           errorKind: "error",
           errorMessage:
-            "The server did not answer, so the quick check may have been created. Check Recent quick checks below before retrying.",
+            "The server did not answer, so the quick check may have been created. Check your flights before you try again.",
           reconnectedAfterOfflineAbort: false,
         });
         void input.queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
         void input.queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
         return;
+      }
+
+      const refusal = describeRefusal(error, normalizedIcao);
+      // the pickers must not offer what is gone
+      if (isApiErrorCode(error, "aerodrome_not_found")) {
+        void input.queryClient.invalidateQueries({ queryKey: AERODROMES_QUERY_KEY });
+      } else if (isApiErrorCode(error, "registration_not_found")) {
+        void input.queryClient.invalidateQueries({ queryKey: REGISTRATIONS_QUERY_KEY });
+        void input.queryClient.invalidateQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY });
       }
 
       const retryAfter = error instanceof ApiRequestError ? error.retryAfterSeconds : null;
@@ -359,7 +383,7 @@ export function startQuickCheckSubmit(input: StartQuickCheckSubmitInput): void {
         errorKind: "error",
         errorMessage: isBusy
           ? `The briefing server is busy, so no flight was created. Try again ${retryAfter ? `in ${retryAfter} s` : "later"}.`
-          : "Could not start the quick check. Please try again.",
+          : (refusal ?? "Could not start the quick check. Please try again."),
         reconnectedAfterOfflineAbort: false,
       });
     }

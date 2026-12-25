@@ -24,9 +24,14 @@ import {
   ApiRequestError,
   currentSession,
   endSession,
+  explainErrorCode,
   isApiErrorCode,
   isApiErrorStatus,
+  isGone,
   isNotSentError,
+  isUnanswered,
+  noLongerExists,
+  sessionExpiredFailure,
   toServerTimeMs,
   unwrapAccepted,
   unwrapApiResult,
@@ -852,27 +857,83 @@ export async function cancelBriefingRun(
   return status;
 }
 
-// a refused session, a full queue and an offline abort leave nothing to read
+// a refused session, a full queue, missing reference data and an offline abort leave nothing to read
 export function isNothingToRead(error: unknown): boolean {
   return (
     isOfflineNetworkFailure(error) ||
     isApiErrorStatus(error, 401) ||
-    isApiErrorCode(error, "briefing_queue_full")
+    isApiErrorCode(error, "briefing_queue_full") ||
+    isApiErrorCode(error, "reference_data_missing")
   );
 }
 
-export function cancelFailureMessage(error: unknown): string {
-  return isNotSentError(error)
-    ? "The app is offline, so the check was not canceled and is still running."
-    : "Could not cancel the check. It may still be running.";
+export function cancelFailureMessage(error: unknown, name: string): string {
+  if (isNotSentError(error)) {
+    return `The app is offline, so the check of ${name} was not canceled and is still running.`;
+  }
+  if (isApiErrorStatus(error, 401)) {
+    return sessionExpiredFailure(`The check of ${name}`, "canceled", "cancel");
+  }
+  if (isApiErrorStatus(error, 404)) {
+    return `The check of ${name} was not canceled, as it no longer exists.`;
+  }
+  return `Could not cancel the check of ${name}. ${explainErrorCode(error) ?? "It may still be running."}`;
+}
+
+// whether asking for a refresh again can help
+export function canRetryRefresh(error: unknown): boolean {
+  return !(
+    isGone(error) ||
+    isApiErrorCode(error, "account_not_allowed") ||
+    isApiErrorCode(error, "csrf_rejected")
+  );
+}
+
+// the error of a run whose aerodrome left the reference data. New reference data can bring it back, so
+// a refresh stays possible, but it is not offered as a retry of this failure
+export function isAerodromeGone(job: BriefingJob | null | undefined): boolean {
+  return isFailedRun(job) && job?.error_code === "aerodrome_not_found";
+}
+
+export function goneAerodromeMessage(aerodrome: string | null | undefined): string {
+  const name = aerodrome ? `Aerodrome ${aerodrome}` : "The aerodrome";
+  return `${name} is no longer in the reference data, so this flight cannot be checked.`;
 }
 
 export function refreshFailureMessage(error: unknown): string {
-  if (!(error instanceof ApiRequestError && error.code === "briefing_queue_full")) {
-    return RUN_FAILED_MESSAGE;
+  if (error instanceof ApiRequestError && error.code === "briefing_queue_full") {
+    const wait = error.retryAfterSeconds ? `in ${error.retryAfterSeconds} s` : "later";
+    return `The briefing server is busy. Try again ${wait}.`;
   }
-  const wait = error.retryAfterSeconds ? `in ${error.retryAfterSeconds} s` : "later";
-  return `The briefing server is busy. Try again ${wait}.`;
+  if (isGone(error)) {
+    return noLongerExists("This flight");
+  }
+  if (isNotSentError(error)) {
+    return "The app is offline, so no check was started.";
+  }
+  if (isUnanswered(error)) {
+    return "The server did not answer as expected, so a check may have started.";
+  }
+  return explainErrorCode(error) ?? RUN_FAILED_MESSAGE;
+}
+
+// for a refresh which fails when its page is gone
+export function lateRefreshFailureMessage(error: unknown, name: string): string {
+  if (isApiErrorStatus(error, 401)) {
+    return `Could not refresh ${name}, as your session expired. Sign in again and refresh it again.`;
+  }
+  if (isGone(error)) {
+    return noLongerExists(name);
+  }
+  if (isApiErrorCode(error, "refresh_cooldown")) {
+    const seconds = error instanceof ApiRequestError ? error.retryAfterSeconds : null;
+    return `${name} was checked just now. Try again ${seconds ? `in ${seconds} s` : "later"}.`;
+  }
+  if (isUnanswered(error)) {
+    return `A check of ${name} may have started. Open the flight to see.`;
+  }
+  const reason = refreshFailureMessage(error);
+  return `Could not refresh ${name}. ${reason === RUN_FAILED_MESSAGE ? "Open the flight to try again." : reason}`;
 }
 
 // the only way to ask for a refresh. A request which does not get through never changes a rating:

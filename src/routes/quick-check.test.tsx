@@ -1,4 +1,4 @@
-import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -27,10 +27,11 @@ import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-ba
 import { AuthProvider } from "@/lib/auth";
 import { getFlightFailureState, recordFlightOnlineFailure } from "@/lib/briefing-trust";
 import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY, QUICK_CHECK_DEFAULTS_QUERY_KEY } from "@/lib/query-keys";
-import { getQuickCheckSubmitState } from "@/lib/quick-check-submit";
+import { getQuickCheckSubmitState, startQuickCheckSubmit } from "@/lib/quick-check-submit";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { QuickCheckPage } from "@/routes/quick-check";
+import { setOnline } from "@/test/online";
 import { accepted, makeRun } from "@/test/runs";
 
 function makeMe(timeDisplay: "utc" | "local" = "utc"): MeResponse {
@@ -236,6 +237,7 @@ function makeDefaults(overrides?: Partial<QuickCheckDefaults>): QuickCheckDefaul
 }
 
 const SAMPLE_FLIGHTS: FlightList = {
+  has_more: false,
   items: [
     {
       id: "00000000-0000-4000-8000-000000000701",
@@ -360,15 +362,6 @@ function renderAppAtQuickCheck() {
   return { ...view, queryClient, testRouter };
 }
 
-function setOnline(online: boolean) {
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value: online,
-  });
-  onlineManager.setOnline(online);
-  window.dispatchEvent(new Event(online ? "online" : "offline"));
-}
-
 afterEach(() => {
   vi.useRealTimers();
   setOnline(true);
@@ -416,7 +409,8 @@ describe("QuickCheckPage", () => {
         const req = input instanceof Request ? input : new Request(input);
         const url = new URL(req.url, window.location.origin);
         if (url.pathname === "/api/me") return jsonResponse(makeMe());
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [expired, running] });
+        if (url.pathname === "/api/flights")
+          return jsonResponse({ has_more: false, items: [expired, running] });
         await new Promise<void>((resolve) => {
           answerStatus = resolve;
         });
@@ -451,7 +445,7 @@ describe("QuickCheckPage", () => {
           return jsonResponse(makeRegistrations());
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        if (url.pathname === "/api/flights") return jsonResponse({ has_more: false, items: [] });
         return jsonResponse({ message: "not found" }, 404);
       }),
     });
@@ -485,7 +479,7 @@ describe("QuickCheckPage", () => {
           return jsonResponse(makeRegistrations());
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        if (url.pathname === "/api/flights") return jsonResponse({ has_more: false, items: [] });
         return jsonResponse({ message: "not found" }, 404);
       }),
     });
@@ -538,7 +532,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           createCsrfToken = req.headers.get("X-CSRF-Token");
@@ -626,7 +620,10 @@ describe("QuickCheckPage", () => {
         if (url.pathname.startsWith("/api/flights/") && req.method === "DELETE") {
           deleteCsrfToken = req.headers.get("X-CSRF-Token");
           deletedFlightId = url.pathname.split("/").pop() ?? null;
-          flights = { items: flights.items.filter((item) => item.id !== deletedFlightId) };
+          flights = {
+            has_more: false,
+            items: flights.items.filter((item) => item.id !== deletedFlightId),
+          };
           return new Response(null, { status: 204 });
         }
         return jsonResponse({ message: "not found" }, 404);
@@ -772,7 +769,7 @@ describe("QuickCheckPage", () => {
           return jsonResponse(makeRegistrations());
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        if (url.pathname === "/api/flights") return jsonResponse({ has_more: false, items: [] });
         return jsonResponse({ message: "not found" }, 404);
       }),
     });
@@ -846,6 +843,7 @@ describe("QuickCheckPage", () => {
     let failFlights = false;
 
     const greenFlights: FlightList = {
+      has_more: false,
       items: [
         {
           id: "00000000-0000-4000-8000-000000000701",
@@ -945,7 +943,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           createCalls += 1;
@@ -1003,7 +1001,7 @@ describe("QuickCheckPage", () => {
           return jsonResponse(makeRegistrations());
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        if (url.pathname === "/api/flights") return jsonResponse({ has_more: false, items: [] });
         return jsonResponse({ message: "not found" }, 404);
       }),
     });
@@ -1053,7 +1051,7 @@ describe("QuickCheckPage", () => {
           return jsonResponse(makeRegistrations());
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
-        if (url.pathname === "/api/flights") return jsonResponse({ items: [] });
+        if (url.pathname === "/api/flights") return jsonResponse({ has_more: false, items: [] });
         return jsonResponse({ message: "not found" }, 404);
       }),
     });
@@ -1117,7 +1115,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           submittedBody = JSON.parse(await req.text());
@@ -1176,7 +1174,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           submittedBody = JSON.parse(await req.text());
@@ -1232,7 +1230,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           submittedBody = JSON.parse(await req.text());
@@ -1306,7 +1304,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -1412,7 +1410,7 @@ describe("QuickCheckPage", () => {
 
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(/timed out, so the result is unknown/i);
-    expect(alert).toHaveTextContent(/Recent quick checks/i);
+    expect(alert).toHaveTextContent(/check your flights/i);
     expect(alert.textContent).not.toBe("Request timed out.");
     expect(flightsGetCalls).toBeGreaterThan(flightsBeforeSubmit);
     expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
@@ -1436,7 +1434,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           return jsonResponse({ message: "upstream exploded" }, 500);
@@ -1481,7 +1479,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           postCalls += 1;
@@ -1554,7 +1552,7 @@ describe("QuickCheckPage", () => {
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
           flightsGetCalls += 1;
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === `/api/flights/${created.id}` && req.method === "GET") {
           return jsonResponse(created);
@@ -1634,7 +1632,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === `/api/flights/${created.id}` && req.method === "GET") {
           return jsonResponse(created);
@@ -1686,7 +1684,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           return await new Promise<Response>((_, reject) => {
@@ -1803,7 +1801,7 @@ describe("QuickCheckPage", () => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(/connection dropped/i);
       expect(alert).toHaveTextContent(/may (still|already) have created/i);
-      expect(alert).toHaveTextContent(/Recent quick checks/i);
+      expect(alert).toHaveTextContent(/check your flights/i);
     });
 
     // Browser comes back online -> automatically refetches flights list and updates alert wording
@@ -1815,7 +1813,7 @@ describe("QuickCheckPage", () => {
       expect(flightsGetCalls).toBeGreaterThan(flightsBeforeOffline);
       expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "Connection dropped while the quick check was being created, so the result is unknown. Back online: the Recent quick checks list has been refreshed; check the list before retrying.",
+        "Connection dropped while the quick check was being created, so the result is unknown. Back online: check your flights before you try again.",
       );
     });
   });
@@ -1871,7 +1869,7 @@ describe("QuickCheckPage", () => {
           }
           if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
           if (url.pathname === "/api/flights" && req.method === "GET") {
-            return jsonResponse({ items: [] });
+            return jsonResponse({ has_more: false, items: [] });
           }
           if (url.pathname === "/api/flights" && req.method === "POST") {
             return await new Promise<Response>((resolve) => {
@@ -1938,7 +1936,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           return await new Promise<Response>((_, reject) => {
@@ -2076,7 +2074,7 @@ describe("QuickCheckPage", () => {
   });
 
   const unanswered =
-    "The server did not answer, so the quick check may have been created. Check Recent quick checks below before retrying.";
+    "The server did not answer, so the quick check may have been created. Check your flights before you try again.";
   test.each<[string, number | null, object, string]>([
     [
       "503 of a full queue",
@@ -2105,7 +2103,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights") {
           if (status === null) {
@@ -2144,14 +2142,14 @@ describe("QuickCheckPage", () => {
           return jsonResponse(makeRegistrations());
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
-        return jsonResponse({ items: [] });
+        return jsonResponse({ has_more: false, items: [] });
       }),
     });
     renderQuickCheck();
     await userEvent.click(await screen.findByRole("button", { name: "LZA1" }));
 
     // offline before the browser has said so
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    setOnline(false, { notify: false });
     await userEvent.click(screen.getByRole("button", { name: "Run quick check" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -2180,7 +2178,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           postAttempt += 1;
@@ -2263,7 +2261,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           createSignals.push(req.signal);
@@ -2337,7 +2335,7 @@ describe("QuickCheckPage", () => {
         }
         if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
         if (url.pathname === "/api/flights" && req.method === "GET") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         if (url.pathname === "/api/flights" && req.method === "POST") {
           createSignals.push(req.signal);
@@ -2444,5 +2442,114 @@ describe("QuickCheckPage", () => {
     });
     expect(createSignals[2]?.aborted).toBe(true);
     expect(getQuickCheckSubmitState().status).toBe("idle");
+  });
+
+  test.each([
+    ["/api/aircraft/types", "Could not load the aircraft types."],
+    ["/api/aerodromes/LZA1", "Could not load the runways of LZA1."],
+  ])("says when %s cannot be read", async (failing, message) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === failing) return jsonResponse({ message: "boom" }, 500);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (pathname === "/api/aircraft/registrations") return jsonResponse(makeRegistrations());
+        if (pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    renderQuickCheck();
+    await userEvent.click(await screen.findByRole("button", { name: "LZA1" }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  test.each([
+    [401, undefined, "Your session expired, so no flight was created. Sign in again."],
+    [404, "aerodrome_not_found", /LZA1 is no longer in the reference data/],
+    [404, "registration_not_found", /aircraft no longer exists/],
+    [503, "reference_data_missing", /^No flight was created\. .*reference data/],
+  ])("says why a create answered with %s %s failed", async (status, code, message) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({ message: "no", code }, status)),
+    });
+
+    startQuickCheckSubmit({
+      targetAerodrome: "LZA1",
+      etdUtc: "2026-12-26T10:00:00Z",
+      etdBeforeMin: 15,
+      etdAfterMin: 60,
+      registrationId: null,
+      queryClient: new QueryClient(),
+    });
+
+    await vi.waitFor(() => expect(getQuickCheckSubmitState().status).toBe("failed"));
+    expect(getQuickCheckSubmitState().errorMessage).toMatch(message);
+    expect(getQuickCheckSubmitState().errorMessage).not.toMatch(/try again/i);
+  });
+
+  test("says when the aircraft types shown could not be read again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fails = false;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === "/api/aircraft/types") {
+          return fails ? jsonResponse({ message: "boom" }, 500) : jsonResponse(SAMPLE_TYPES);
+        }
+        if (pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (pathname === "/api/aircraft/registrations") return jsonResponse(makeRegistrations());
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    const { queryClient } = renderQuickCheck();
+    await screen.findByRole("button", { name: "LZA1" });
+
+    fails = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ["aircraft-types"] }));
+
+    expect(await screen.findByText("Could not update the aircraft types.")).toBeInTheDocument();
+  });
+
+  test("says when the aerodromes shown could not be read again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fails = false;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === "/api/aerodromes") {
+          return fails
+            ? jsonResponse({ message: "boom" }, 500)
+            : jsonResponse(makeAerodromes("ok"));
+        }
+        if (pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (pathname === "/api/aircraft/registrations") return jsonResponse(makeRegistrations());
+        if (pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    const { queryClient } = renderQuickCheck();
+    await screen.findByRole("button", { name: "LZA1" });
+
+    fails = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ["aerodromes"] }));
+
+    expect(await screen.findByText("Could not update the aerodromes.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "LZA1" })).toBeInTheDocument();
   });
 });

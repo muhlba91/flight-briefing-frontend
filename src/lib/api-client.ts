@@ -22,6 +22,7 @@ let serverOffsetMs = 0;
 let session = 0;
 const requestSessions = new WeakMap<Request, number>();
 const unauthorizedListeners = new Set<() => void>();
+const refusalListeners = new Set<() => void>();
 
 const VALID_IMPORT_KINDS = new Set<ImportKind>([
   "pilot",
@@ -101,6 +102,13 @@ export function subscribeUnauthorized(listener: () => void): () => void {
   unauthorizedListeners.add(listener);
   return () => {
     unauthorizedListeners.delete(listener);
+  };
+}
+
+export function subscribeAccountRefused(listener: () => void): () => void {
+  refusalListeners.add(listener);
+  return () => {
+    refusalListeners.delete(listener);
   };
 }
 
@@ -309,6 +317,26 @@ export function configureApiClient(): void {
     }
     return response;
   });
+
+  // the error one, as it gets the body already read
+  client.interceptors.error.use((error, response, request) => {
+    if (
+      response?.status === 403 &&
+      isRecord(error) &&
+      error.code === "account_not_allowed" &&
+      request &&
+      requestSessions.get(request) === session
+    ) {
+      const resolved = resolveSameOriginApiUrl(request.url);
+      // the answer about the session itself is read where it was asked for
+      if (resolved && resolved.pathname !== "/api/me") {
+        for (const listener of refusalListeners) {
+          listener();
+        }
+      }
+    }
+    return error;
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -424,31 +452,113 @@ export function isApiErrorCode(error: unknown, code: ErrorCode): boolean {
   return error instanceof ApiRequestError && error.code === code;
 }
 
-// sent, but dropped, timed out or given up by a gateway: whether the server did what was asked is
-// unknown. A gateway's 503 has no code, a refusal of the backend has one
+// sent, but dropped, timed out, given up by a gateway or answered in an unexpected way: whether the
+// server did what was asked is unknown. A gateway's 408 or 503 has no code, one of the backend has one
 export function isUnanswered(error: unknown): boolean {
   if (isNotSentError(error)) {
     return false;
   }
-  return error instanceof ApiRequestError && error.status === 503
-    ? error.code === null
-    : [null, 0, 502, 504].includes(getApiErrorStatus(error));
+  const status = getApiErrorStatus(error);
+  if (status === 408 || status === 503) {
+    return error instanceof ApiRequestError && error.code === null;
+  }
+  return status === null || [0, 502, 504].includes(status) || (status >= 200 && status < 300);
 }
+
+// a 404 without a code: what was asked for is gone, not something which it refers to
+export function isGone(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 404 && error.code === null;
+}
+
+export function noLongerExists(subject: string, consequence?: string): string {
+  return consequence
+    ? `${subject} no longer exists, so ${consequence}.`
+    : `${subject} no longer exists.`;
+}
+
+export function sessionExpiredFailure(subject: string, done: string, redo: string): string {
+  return `${subject} was not ${done}, as your session expired. Sign in again and ${redo} it again.`;
+}
+
+// why the server rejected what was entered, as a sentence; null for any other failure
+export function rejectionReason(error: unknown): string | null {
+  if (!isApiErrorStatus(error, 422)) {
+    return null;
+  }
+  const reason =
+    extractValidationMessages(error)
+      .map((item) => item.message)
+      .join(" ") || extractErrorMessage(error, "The server rejected it.");
+  return /[.!?]$/.test(reason) ? reason : `${reason}.`;
+}
+
+// reasons and remedies, whatever was asked for: the caller says what did not happen
+const CODE_MESSAGES: Partial<Record<ErrorCode, string>> = {
+  account_not_allowed:
+    "Your account is no longer allowed to use this app. Contact the administrator.",
+  csrf_rejected: "The security token of this page is no longer valid. Reload the page.",
+  request_timeout: "Sending the request took too long. Check your connection and try again.",
+  reference_data_missing: "The server has no aerodrome reference data. Contact the administrator.",
+  aerodrome_not_found: "The aerodrome is no longer in the reference data.",
+  registration_not_found: "The aircraft no longer exists. Choose another one.",
+  aircraft_type_not_found: "The aircraft type no longer exists. Choose another one.",
+  snapshot_not_found: "This briefing no longer exists.",
+};
+
+export function explainErrorCode(error: unknown): string | null {
+  return error instanceof ApiRequestError && error.code
+    ? (CODE_MESSAGES[error.code] ?? null)
+    : null;
+}
+
+// the backend and gateways send these where they have no sentence
+const STATUS_TEXTS = new Set([
+  "Bad Request",
+  "Unauthorized",
+  "Forbidden",
+  "Not Found",
+  "Method Not Allowed",
+  "Request Timeout",
+  "Conflict",
+  "Request Entity Too Large",
+  "Unsupported Media Type",
+  "Unprocessable Entity",
+  "Too Many Requests",
+  "Internal Server Error",
+  "Not Implemented",
+  "Bad Gateway",
+  "Service Unavailable",
+  "Gateway Timeout",
+]);
 
 export function saveFailureMessage(error: unknown, fallback: string): string {
-  return isUnanswered(error)
-    ? "The server did not answer, so the change may have been made. Reload the page to check before you try again."
-    : extractErrorMessage(error, fallback);
+  if (isUnanswered(error)) {
+    return "The server did not answer, so the change may have been made. Reload the page to check before you try again.";
+  }
+  if (isApiErrorStatus(error, 401)) {
+    return "Your session expired, so nothing was changed. Sign in again, then try again.";
+  }
+  const explained = explainErrorCode(error);
+  return explained ? `${fallback} ${explained}` : extractErrorMessage(error, fallback);
 }
 
+// only a sentence of the app or of the backend is shown, never a status text or a browser's error
 export function extractErrorMessage(error: unknown, fallback = "Request failed."): string {
-  if (error instanceof ApiRequestError) {
-    return error.message || fallback;
+  const cause = error instanceof ApiRequestError ? error.payload : error;
+  if (cause instanceof NotSentError) {
+    return cause.message;
   }
-  if (error instanceof Error) {
-    return error.message || fallback;
+  const explained = explainErrorCode(error);
+  if (explained) {
+    return explained;
   }
-  return fallback;
+  if (!(error instanceof ApiRequestError) || cause instanceof Error || !isRecord(cause)) {
+    return fallback;
+  }
+  const { message } = cause;
+  return typeof message === "string" && message.trim() && !STATUS_TEXTS.has(message)
+    ? message
+    : fallback;
 }
 
 export function unwrapApiResult<TData>(result: {

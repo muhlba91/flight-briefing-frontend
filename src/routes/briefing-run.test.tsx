@@ -1,4 +1,4 @@
-import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -26,6 +26,7 @@ import {
 import { createQueryClient } from "@/lib/query";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { setOnline } from "@/test/online";
 import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
@@ -157,7 +158,7 @@ function open(
         return handled;
       }
       if (url.pathname === "/api/flights") {
-        return jsonResponse({ items: [summary(flight)] });
+        return jsonResponse({ has_more: false, items: [summary(flight)] });
       }
       if (url.pathname === `/api/flights/${FLIGHT_ID}`) {
         return jsonResponse(flight);
@@ -547,7 +548,7 @@ describe("the flight list", () => {
           return statusResponse(makeRun("failed"), null, '"2"', false, 2);
         }
         return path === "/api/flights" && done
-          ? jsonResponse({ items: [summary(detail(makeRun("failed"), null))] })
+          ? jsonResponse({ has_more: false, items: [summary(detail(makeRun("failed"), null))] })
           : undefined;
       },
       "/",
@@ -593,7 +594,7 @@ function serve(initial: FlightDetail, path: string, handler?: Handler) {
         return handled;
       }
       if (requestPath === "/api/flights") {
-        return jsonResponse({ items: [summary(server.flight)] });
+        return jsonResponse({ has_more: false, items: [summary(server.flight)] });
       }
       if (requestPath === API_PATH) {
         return jsonResponse(server.flight);
@@ -829,7 +830,7 @@ describe("an answer with a lower sequence", () => {
           return answerLate(statusResponse(outdated().briefing_job, SNAPSHOT_ID, '"1"', false, 1));
         }
         if (isLate && source === "list" && requestPath === "/api/flights") {
-          return answerLate(jsonResponse({ items: [summary(outdated())] }));
+          return answerLate(jsonResponse({ has_more: false, items: [summary(outdated())] }));
         }
         if (isLate && source === "detail" && requestPath === API_PATH) {
           return answerLate(jsonResponse(outdated()));
@@ -964,7 +965,9 @@ describe("a read which was pending while a newer briefing was reported", () => {
       }),
     );
     await act(async () =>
-      pending.resolve(jsonResponse({ items: [summary(detail(null, greenSnapshot()))] })),
+      pending.resolve(
+        jsonResponse({ has_more: false, items: [summary(detail(null, greenSnapshot()))] }),
+      ),
     );
 
     await expectRed();
@@ -1288,12 +1291,6 @@ describe("a run whose limit passed before it was looked at", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
-
-function setOnline(online: boolean) {
-  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
-  onlineManager.setOnline(online);
-  window.dispatchEvent(new Event(online ? "online" : "offline"));
-}
 
 // unmounted first, so that reconnecting does not let a view report into the next test
 function reconnectUnmounted() {
@@ -1912,7 +1909,7 @@ function serverAhead(flight: FlightDetail, aheadMs: number, path: string) {
       return undefined;
     }
     if (requestPath === "/api/flights") {
-      return jsonResponse({ items: [summary(flight)] }, 200, headers());
+      return jsonResponse({ has_more: false, items: [summary(flight)] }, 200, headers());
     }
     return requestPath === API_PATH ? jsonResponse(flight, 200, headers()) : undefined;
   });
@@ -1954,7 +1951,7 @@ describe("a device clock behind the server", () => {
       flight,
       (_request, path) =>
         path === "/api/flights"
-          ? jsonResponse({ items: [item] }, 200, {
+          ? jsonResponse({ has_more: false, items: [item] }, 200, {
               Date: new Date(Date.now() + MINUTE_MS).toUTCString(),
             })
           : undefined,
