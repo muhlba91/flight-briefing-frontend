@@ -18,3 +18,12 @@ describe("resolveAuthErrorMessage", () => {
     expect(resolveAuthErrorMessage("")).toBeNull();
   });
 });
+
+describe("the login errors of the server", () => {
+  test.each([
+    ["account_not_allowed", /account is not allowed/i],
+    ["rate_limited", /too many sign-in attempts/i],
+  ])("has its own text for %s", (code, text) => {
+    expect(resolveAuthErrorMessage(code)).toMatch(text);
+  });
+});

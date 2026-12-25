@@ -305,6 +305,7 @@ export function QuickCheckPage() {
 
       <RecentQuickChecks
         flights={recentQuickChecks}
+        hasMore={Boolean(flightsQuery.data?.has_more)}
         deviceNow={deviceNow}
         timeDisplay={timeDisplay}
         getCachedDetail={getCachedDetail}

@@ -1,15 +1,17 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { FlightDetail } from "@/api";
 import { getSettings, type MeResponse, patchSettings } from "@/api";
 import { client } from "@/api/client.gen";
-import { getCsrfToken, setCsrfToken } from "@/lib/api-client";
+import { Toaster } from "@/components/ui/toast";
+import { getCsrfToken, setCsrfToken, unwrapApiResult } from "@/lib/api-client";
 import { AuthProvider, buildLoginUrl, SessionExpiredBanner, useAuth } from "@/lib/auth";
 import { nextReadNumber, receiveFlight } from "@/lib/briefing-runs";
 import { getFlightFailureState, recordFlightOnlineFailure } from "@/lib/briefing-trust";
 import { db } from "@/lib/db";
+import { showErrorToast } from "@/lib/error-toast";
 import { ThemeProvider } from "@/lib/theme";
 
 const TEST_ME: MeResponse = {
@@ -54,6 +56,12 @@ function createTestQueryClient(): QueryClient {
   });
 }
 
+function Recorder({ seen }: { seen: string[] }) {
+  const auth = useAuth();
+  seen.push(`${auth.status} ${auth.user?.id}`);
+  return null;
+}
+
 function AuthProbe() {
   const auth = useAuth();
   return (
@@ -91,6 +99,14 @@ function AuthProbe() {
       </button>
     </div>
   );
+}
+
+function FailedRead() {
+  const query = useQuery({
+    queryKey: ["failed-read"],
+    queryFn: async () => unwrapApiResult(await getSettings()),
+  });
+  return <p data-testid="read">{query.status}</p>;
 }
 
 describe("buildLoginUrl", () => {
@@ -236,7 +252,9 @@ describe("AuthProvider", () => {
     await waitFor(() => {
       expect(screen.getByTestId("auth-status")).toHaveTextContent("error");
     });
-    expect(screen.getByTestId("auth-error")).toHaveTextContent("service unavailable");
+    expect(screen.getByTestId("auth-error")).toHaveTextContent(
+      "Could not reach the briefing server.",
+    );
 
     fail = false;
     await user.click(screen.getByRole("button", { name: "Trigger refresh" }));
@@ -280,6 +298,141 @@ describe("AuthProvider", () => {
     expect(screen.getByTestId("auth-email")).toHaveTextContent("pilot@example.test");
     expect(screen.getByText(/Your session expired/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  test("notices on focus that the user signed in again in another tab", async () => {
+    let signedIn = true;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        return url.pathname === "/api/me" && signedIn
+          ? jsonResponse(TEST_ME)
+          : jsonResponse({ message: "unauthorized" }, 401);
+      }),
+    });
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AuthProvider>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    const status = () => screen.getByTestId("auth-status");
+    await waitFor(() => expect(status()).toHaveTextContent("authenticated"));
+    signedIn = false;
+    await getSettings();
+    await waitFor(() => expect(status()).toHaveTextContent("session-expired"));
+
+    signedIn = true;
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => expect(status()).toHaveTextContent("authenticated"));
+  });
+
+  test("reads a failed query again once the same user has signed in again", async () => {
+    let signedIn = true;
+    let fails = true;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        if (!signedIn) {
+          return jsonResponse({ message: "unauthorized" }, 401);
+        }
+        if (url.pathname === "/api/me") {
+          return jsonResponse(TEST_ME);
+        }
+        return fails ? jsonResponse({ message: "boom" }, 500) : jsonResponse({});
+      }),
+    });
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AuthProvider>
+          <AuthProbe />
+          <FailedRead />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    const status = () => screen.getByTestId("auth-status");
+    await waitFor(() => expect(screen.getByTestId("read")).toHaveTextContent("error"));
+    signedIn = false;
+    await getSettings();
+    await waitFor(() => expect(status()).toHaveTextContent("session-expired"));
+
+    signedIn = true;
+    fails = false;
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => expect(screen.getByTestId("read")).toHaveTextContent("success"));
+  });
+
+  test("ends the session when a read says that the account is not allowed, with one check", async () => {
+    let isAllowed = true;
+    let checks = 0;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        if (url.pathname === "/api/me") {
+          checks += 1;
+        }
+        return isAllowed
+          ? jsonResponse(TEST_ME)
+          : jsonResponse({ message: "Forbidden", code: "account_not_allowed" }, 403);
+      }),
+    });
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AuthProvider>
+          <AuthProbe />
+          <Toaster>{null}</Toaster>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    const status = () => screen.getByTestId("auth-status");
+    await waitFor(() => expect(status()).toHaveTextContent("authenticated"));
+
+    showErrorToast("save:a", "Could not save OE-TST1.");
+    expect(await screen.findByText("Could not save OE-TST1.")).toBeInTheDocument();
+
+    isAllowed = false;
+    await Promise.all([getSettings(), getSettings()]);
+
+    await waitFor(() => expect(status()).toHaveTextContent("error"));
+    expect(screen.getByTestId("auth-error")).toHaveTextContent(/not allowed|no longer allowed/i);
+    await waitFor(() => expect(screen.queryByText("Could not save OE-TST1.")).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(checks).toBe(2);
+  });
+
+  test("never shows the data of the refused user to the one who signs in next", async () => {
+    let me = () => jsonResponse(TEST_ME);
+    client.setConfig({ baseUrl: window.location.origin, fetch: vi.fn(async () => me()) });
+    const queryClient = createTestQueryClient();
+    const seen: string[] = [];
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AuthProbe />
+          <Recorder seen={seen} />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    const status = () => screen.getByTestId("auth-status");
+    await waitFor(() => expect(status()).toHaveTextContent("authenticated"));
+    queryClient.setQueryData(["flights"], ["of the first user"]);
+    me = () => jsonResponse({ message: "no", code: "account_not_allowed" }, 403);
+    await userEvent.click(screen.getByRole("button", { name: "Trigger refresh" }));
+    await waitFor(() => expect(status()).toHaveTextContent("error"));
+    seen.length = 0;
+
+    me = () => jsonResponse({ ...TEST_ME, user_id: "another" });
+    await userEvent.click(screen.getByRole("button", { name: "Trigger refresh" }));
+    await waitFor(() => expect(status()).toHaveTextContent("authenticated"));
+
+    expect(seen).not.toContain(`authenticated ${TEST_ME.user_id}`);
+    expect(queryClient.getQueryData(["flights"])).toBeUndefined();
   });
 
   test("logout sends POST /api/auth/logout with CSRF header, clears caches, and reports serverRevoked", async () => {

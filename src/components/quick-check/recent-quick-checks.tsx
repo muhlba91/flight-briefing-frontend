@@ -10,6 +10,8 @@ import { formatDataAge, type TimeDisplay } from "@/lib/time";
 
 export interface RecentQuickChecksProps {
   flights: readonly FlightSummary[];
+  // the list of flights holds only the newest ones
+  hasMore?: boolean;
   deviceNow: Date;
   timeDisplay: TimeDisplay;
   getCachedDetail: (flightId: string) => FlightDetail | undefined;
@@ -36,6 +38,7 @@ function tryFormatCachedAge(timestampMs: number | undefined, deviceNow: Date): s
 
 export function RecentQuickChecks({
   flights,
+  hasMore = false,
   deviceNow,
   timeDisplay,
   getCachedDetail,
@@ -80,7 +83,7 @@ export function RecentQuickChecks({
     }
   }, [isRefetching, listTrust.bannerMode]);
 
-  if (flights.length === 0 && listTrust.bannerMode !== "refresh_failed") {
+  if (flights.length === 0 && !hasMore && listTrust.bannerMode !== "refresh_failed") {
     return null;
   }
 
@@ -149,8 +152,8 @@ export function RecentQuickChecks({
           <span>
             {listTrust.hasPriorOnlineFailure
               ? listTrust.asOfLabel
-                ? `Offline, as of ${listTrust.asOfLabel}. Last refresh failed; showing cached quick checks as stale until you reconnect.`
-                : "Offline. Last refresh failed; showing cached quick checks as stale until you reconnect."
+                ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached quick checks are shown as stale until you reconnect.`
+                : "Offline. The last load of the list failed, so cached quick checks are shown as stale until you reconnect."
               : listTrust.asOfLabel
                 ? `Offline, as of ${listTrust.asOfLabel}. Showing cached quick checks with live device clock.`
                 : "Offline. Showing cached quick checks with live device clock."}
@@ -174,6 +177,10 @@ export function RecentQuickChecks({
             />
           ))}
         </ul>
+      ) : null}
+
+      {hasMore ? (
+        <p className="text-xs text-muted-foreground">Older quick checks are not shown.</p>
       ) : null}
     </section>
   );

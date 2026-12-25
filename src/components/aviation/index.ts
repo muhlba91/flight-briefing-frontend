@@ -1,9 +1,6 @@
+export { OFFICIAL_BRIEFING_URL } from "@/components/official-briefing-link";
 export { AerodromeBlock, type AerodromeBlockProps } from "./aerodrome-block";
-export {
-  BeforeYouGoCard,
-  type BeforeYouGoCardProps,
-  OFFICIAL_BRIEFING_URL,
-} from "./before-you-go-card";
+export { BeforeYouGoCard, type BeforeYouGoCardProps } from "./before-you-go-card";
 export { BriefingSkeleton, type BriefingSkeletonProps } from "./briefing-skeleton";
 export { CeilingSkyLines, type CeilingSkyLinesProps } from "./ceiling-sky-lines";
 export { RatingCountChips, type RatingCountChipsProps } from "./count-chips";

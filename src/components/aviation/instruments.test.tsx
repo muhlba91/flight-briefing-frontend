@@ -2,7 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
-import { BeforeYouGoCard, OFFICIAL_BRIEFING_URL } from "./before-you-go-card";
+import { OFFICIAL_BRIEFING_URL } from "@/components/official-briefing-link";
+import { BeforeYouGoCard } from "./before-you-go-card";
 import { CeilingSkyLines } from "./ceiling-sky-lines";
 import { CrosswindScale } from "./crosswind-scale";
 import { DaylightRow } from "./daylight-row";

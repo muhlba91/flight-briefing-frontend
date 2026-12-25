@@ -1,10 +1,9 @@
 import { cn } from "cn";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 
+import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { Button } from "@/components/ui/button";
 import { formatDataAge } from "@/lib/time";
-
-export const OFFICIAL_BRIEFING_URL = "https://www.austrocontrol.at/flugwetter";
 
 export interface BeforeYouGoCardProps {
   oldestInputAt?: string | null;
@@ -101,15 +100,7 @@ export function BeforeYouGoCard({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <a
-          href={OFFICIAL_BRIEFING_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-sm font-semibold text-primary transition-colors visited:text-primary hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring active:text-primary"
-        >
-          <span>Austro Control Flugwetter</span>
-          <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
-        </a>
+        <OfficialBriefingLink />
 
         {onRefresh ? (
           <Button
