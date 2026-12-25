@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plane,
+  Route,
   Settings,
   Sun,
 } from "lucide-react";
@@ -21,12 +22,14 @@ import { type ThemePreference, useOptionalTheme } from "@/lib/theme";
 export const ADVISORY_NOTICE =
   "Advisory only. This tool does not replace the official Austro Control briefing (MET, AIS/NOTAM) and never makes a go/no-go decision. Final responsibility rests with the pilot-in-command.";
 
-export type AppNavIconName = "flights" | "quick-check" | "activity" | "profiles" | "settings";
+export type AppNavIconName =
+  "flights" | "quick-check" | "new-route" | "activity" | "profiles" | "settings";
 
 export interface AppNavItem {
   id: string;
   label: string;
   shortLabel?: string;
+  sidebarOnly?: boolean;
   href: string;
   icon: AppNavIconName | ComponentType<{ className?: string }>;
   group?: string;
@@ -72,6 +75,15 @@ export const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
     icon: "quick-check",
     group: "flights",
   },
+  {
+    id: "new-route",
+    label: "New Route",
+    href: "/new-route",
+    icon: "new-route",
+    group: "flights",
+    // the phone bar has no room; Flights has a button there
+    sidebarOnly: true,
+  },
   { id: "activity", label: "Activity", href: "/activity", icon: "activity", group: "flights" },
   {
     id: "profiles",
@@ -87,6 +99,7 @@ export const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
 const BUILTIN_ICONS: Record<AppNavIconName, ComponentType<{ className?: string }>> = {
   flights: Plane,
   "quick-check": Compass,
+  "new-route": Route,
   activity: Activity,
   profiles: Gauge,
   settings: Settings,
@@ -372,7 +385,7 @@ export function AppShell({
           aria-label="Mobile navigation"
           className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-1 border-t border-border bg-card px-2 pt-1.5 pb-safe md:hidden"
         >
-          {navItems.map((item) => renderItem(item, "bottom"))}
+          {navItems.filter((item) => !item.sidebarOnly).map((item) => renderItem(item, "bottom"))}
         </nav>
       </div>
     </div>

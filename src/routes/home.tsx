@@ -7,6 +7,7 @@ import {
   Compass,
   Gauge,
   RefreshCw,
+  Route,
   Settings,
   WifiOff,
 } from "lucide-react";
@@ -216,13 +217,22 @@ export function HomePage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold tracking-tight">Flights</h1>
 
-        <Link
-          to="/quick-check"
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <Compass className="size-4" aria-hidden="true" />
-          <span>New quick check</span>
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="/quick-check"
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Compass className="size-4" aria-hidden="true" />
+            <span>New quick check</span>
+          </Link>
+          <Link
+            to="/new-route"
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Route className="size-4" aria-hidden="true" />
+            <span>New route</span>
+          </Link>
+        </div>
       </header>
 
       {auth.hasUnverifiedAircraft ? (
