@@ -569,6 +569,100 @@ describe("the limit and the aborts while the body is read", () => {
     }
   });
 
+  test.each([
+    ["takes a late answer to a read as a timeout", "get", undefined],
+    ["keeps a late answer to a save, but not its time", "put", 200],
+  ] as const)("%s", async (_, method, status) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const sent = Date.parse("2026-12-26T09:00:00Z");
+      vi.setSystemTime(sent);
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async () => {
+          // the device slept, so that the timer of the request has not fired
+          vi.setSystemTime(sent + 600_000);
+          return new Response("{}", { headers: { Date: new Date(sent).toUTCString() } });
+        }),
+      });
+
+      const result = await client[method]({ url: "/api/settings" });
+
+      expect(result.response?.status).toBe(status);
+      expect(isTimeoutError(result.error)).toBe(status === undefined);
+      expect(toServerTimeMs(0)).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // the device clock can be set back, and the elapsed one can stand still while the device sleeps
+  test.each([
+    ["a read by the device clock", "get", "device"],
+    ["a read by the elapsed time", "get", "elapsed"],
+    ["a save by the elapsed time", "put", "elapsed"],
+  ] as const)("finds %s late", async (_, method, clock) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let sleptMs = 0;
+    const now = performance.now.bind(performance);
+    const elapsed = vi.spyOn(performance, "now").mockImplementation(() => now() + sleptMs);
+    try {
+      const sent = Date.parse("2026-12-26T09:00:00Z");
+      vi.setSystemTime(sent);
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async () => {
+          if (clock === "device") {
+            vi.setSystemTime(sent + 600_000);
+          } else {
+            sleptMs = 600_000;
+          }
+          return new Response("{}", { headers: { Date: new Date(sent).toUTCString() } });
+        }),
+      });
+
+      const result = await client[method]({ url: "/api/settings" });
+
+      expect(isTimeoutError(result.error)).toBe(method === "get");
+      expect(toServerTimeMs(0)).toBe(0);
+    } finally {
+      elapsed.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  test("takes a read whose body ends late as a timeout and ends the request", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let signal: AbortSignal | undefined;
+      // not pulled before the body is read
+      const body = new ReadableStream(
+        {
+          pull(controller) {
+            vi.setSystemTime(Date.now() + 600_000);
+            controller.enqueue(new TextEncoder().encode("{}"));
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async (input: RequestInfo | URL) => {
+          signal = (input as Request).signal;
+          return new Response(body);
+        }),
+      });
+
+      const result = await client.get({ url: "/api/settings" });
+
+      expect(isTimeoutError(result.error)).toBe(true);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("does not send a save while offline, but still reads", async () => {
     const mockFetch = vi.fn(async () => new Response("{}", { status: 200 }));
     client.setConfig({ baseUrl: window.location.origin, fetch: mockFetch });

@@ -244,10 +244,37 @@ export function configureApiClient(): void {
           throw new NotSentError();
         }
 
+        const sentAtMs = Date.now();
+        const sentAt = performance.now();
+        // either clock can be the only one to show it: the elapsed one may stand still while the
+        // device sleeps, and the device clock can be set back
+        const isLate = () =>
+          hasTimeout && Math.max(Date.now() - sentAtMs, performance.now() - sentAt) > timeoutMs;
+        const giveUp = (): never => {
+          timedOut = true;
+          // also ends the stream of the body
+          controller.abort(timeoutError);
+          throw timeoutError;
+        };
+        // after a sleep an old answer can win the race against the late timer, and its `Date` would
+        // set the server's clock back
+        const takeHeaders = (response: Response) => {
+          if (!isLate()) {
+            return measureServerOffset(response);
+          }
+          // a read is out of date by now, while a save has its result, however late
+          if (isMutatingMethod(request.method)) {
+            return response;
+          }
+          return giveUp();
+        };
         const fetchPromise = Promise.resolve()
           .then(() => baseFetch(input, init))
-          .then(measureServerOffset)
-          .then(readWhole);
+          .then(takeHeaders)
+          .then(readWhole)
+          .then((response) =>
+            isLate() && !isMutatingMethod(request.method) ? giveUp() : response,
+          );
         fetchPromise.catch(() => {
           // prevent unhandled rejection if timeout or offline abort wins the race
         });
