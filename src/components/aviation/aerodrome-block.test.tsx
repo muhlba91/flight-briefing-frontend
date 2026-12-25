@@ -507,3 +507,36 @@ describe("AerodromeBlock", () => {
     );
   });
 });
+
+test("shows no GREEN TAF trend for a ceiling without an end", () => {
+  const ceiling: Finding = {
+    id: "f-cig",
+    kind: "check",
+    check_code: "ceiling",
+    subject: "LZA1",
+    subject_role: "quick_check",
+    rating: "amber",
+    exceeds_red: false,
+    reason: "BKN018",
+    input_ids: [],
+    values: {
+      ceiling_at_field_ft: 1800,
+      ceiling_state: "measured",
+      taf_trend_label: "BECMG",
+      taf_trend_rating: "green",
+    },
+  };
+
+  const { container } = render(
+    <AerodromeBlock
+      icao="LZA1"
+      findings={[ceiling]}
+      inputs={[]}
+      deviceNow={new Date("2026-12-26T09:15:00Z")}
+      onSelectFinding={() => {}}
+    />,
+  );
+
+  const pill = container.querySelector('[data-testid="ceiling-taf-trend-pill"] rect');
+  expect(pill?.getAttribute("fill")).toContain("purple");
+});

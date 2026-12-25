@@ -17,6 +17,7 @@ import {
   type EffectiveRating,
   getEffectiveAutoDirection,
   getEffectiveFindingRating,
+  hasGreenAerodromeWithoutCheck,
   isGreenWithoutCheck,
   isSnapshotClockBehind,
 } from "@/components/aviation/staleness";
@@ -448,7 +449,9 @@ export function resolveFlightTrust({
         effective.isStale,
     );
     const anyFindingStale = evaluated.some(({ effective }) => effective.isStale);
-    const hasNoGreenCheck = isGreenWithoutCheck(snapshot.auto_direction, snapshot.findings);
+    const hasNoGreenCheck =
+      isGreenWithoutCheck(snapshot.auto_direction, snapshot.findings) ||
+      hasGreenAerodromeWithoutCheck(snapshot);
     isStale = anyFindingStale || hasNoGreenCheck;
     greenBlockedByStaleness = anyGreenStale || hasNoGreenCheck;
   } else if (!forceStale && summary) {
@@ -542,7 +545,14 @@ export function resolveEffectiveAutoDirection(
     finding,
     effective: resolveEffectiveFindingRating(finding, deviceNow, trust.forceStale),
   }));
-  return getEffectiveAutoDirection(snapshot.auto_direction, evaluated, trust.forceStale);
+  const direction = getEffectiveAutoDirection(snapshot.auto_direction, evaluated, trust.forceStale);
+  if (!hasGreenAerodromeWithoutCheck(snapshot)) {
+    return direction;
+  }
+  // nothing says how long that GREEN holds: the whole is stale, and only a GREEN changes its rating
+  return direction.rating === "green"
+    ? { rating: "purple", subType: "stale", isStale: true }
+    : { ...direction, isStale: true };
 }
 
 function formatEffectiveRatingLabel(effective: {
@@ -576,9 +586,12 @@ export function resolveEffectiveChangeTo(
   }
 
   if (change.check_code) {
+    // the two ends of a round trip share their code; a finding without a role is of a quick check
     const matched = evaluatedFindings.find(
       ({ finding }) =>
-        finding.subject === change.subject && finding.check_code === change.check_code,
+        finding.subject === change.subject &&
+        (finding.subject_role ?? "quick_check") === (change.subject_role ?? "quick_check") &&
+        finding.check_code === change.check_code,
     );
     if (matched) {
       if (matched.effective.rating !== "green") {
@@ -646,16 +659,13 @@ export function resolveSummaryTrust(
   const degradeGreenToStale = trust.forceStale || Boolean(options?.forceStale);
 
   if (cachedSnapshot) {
-    const evaluated = cachedSnapshot.findings.map((finding) => ({
-      finding,
-      effective: resolveEffectiveFindingRating(finding, deviceNow, degradeGreenToStale),
-    }));
-    const effective = getEffectiveAutoDirection(
-      cachedSnapshot.auto_direction,
-      evaluated,
-      degradeGreenToStale,
+    // as the flight page, so that the two cannot differ
+    const effective = resolveEffectiveAutoDirection(cachedSnapshot, deviceNow, {
+      forceStale: degradeGreenToStale,
+    });
+    const hasExceedsRed = cachedSnapshot.findings.some(
+      (finding) => finding.kind === "check" && finding.exceeds_red,
     );
-    const hasExceedsRed = cachedSnapshot.findings.some((finding) => finding.exceeds_red);
     return {
       trust,
       effective: {

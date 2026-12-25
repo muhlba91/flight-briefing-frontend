@@ -7,7 +7,9 @@ import {
   type BriefingJob,
   type ChangedProfile,
   deleteFlight,
+  type Finding,
   type FlightDetail,
+  type FlightRoute,
   getFlight,
   markFlightBriefed,
   type NotCheckedItem,
@@ -37,6 +39,8 @@ import {
   YourMarkCard,
 } from "@/components/aviation";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
+import { RouteAerodromeLines } from "@/components/route/route-aerodrome-lines";
+import { RouteLegs } from "@/components/route/route-legs";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
@@ -101,10 +105,20 @@ import {
   showErrorToast,
 } from "@/lib/error-toast";
 import { markFlightOpened } from "@/lib/flight-submit";
-import { formatCheckedWindow, formatFlightTitle } from "@/lib/flights";
+import { formatCheckedWindow, formatFlightTitle, placeLabel } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
+import {
+  describeDeciding,
+  endGreens,
+  endTrendGreens,
+  isAlternateDestination,
+  ROLE_LABELS,
+  type RouteAerodromeView,
+  toRouteAerodromeViews,
+  toRouteNotChecked,
+} from "@/lib/route-briefing";
 import { resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import {
   formatAviationDateTime,
@@ -112,6 +126,8 @@ import {
   formatDataAge,
   formatUtcDate,
   type TimeDisplay,
+  tryFormatAviationDateTime,
+  tryFormatAviationTime,
 } from "@/lib/time";
 import { useCooldown } from "@/lib/use-cooldown";
 import { useLateFailure, useWasLeft } from "@/lib/use-dialog-request";
@@ -124,20 +140,54 @@ export interface FlightBriefingPageProps {
 const DEFAULT_BEFORE_MIN = 15;
 const DEFAULT_AFTER_MIN = 60;
 
-function tryFormatAviationTime(iso: string, timeDisplay: TimeDisplay): string {
-  try {
-    return formatAviationTime(iso, timeDisplay);
-  } catch {
-    return iso;
-  }
+function routeNotCheckedBefore(route: FlightRoute, isRunActive: boolean): NotCheckedItem[] {
+  const { alternate, points } = route;
+  const ends = [
+    ["departure", points[0]],
+    ["destination", points.at(-1)],
+    ["alternate", alternate],
+  ] as const;
+  return ends.flatMap(([role, end]): NotCheckedItem[] => {
+    if (!end) {
+      return [];
+    }
+    const scope = ROLE_LABELS[role];
+    const label = placeLabel(end) ?? `the ${role}`;
+    if (role === "alternate" && isAlternateDestination(route)) {
+      return [{ scope, item: label, reason: "not_provided", detail: "Same as the destination" }];
+    }
+    if (!end.reference_data) {
+      const item = end.name && end.icao ? `${label} ${end.name}` : label;
+      return [{ scope, item, reason: "missing", detail: "Not in the aerodrome data" }];
+    }
+    const reason = isRunActive ? "not_yet_available" : "missing";
+    const item = `Weather, wind and daylight at ${label}`;
+    return [{ scope, item, reason, detail: "No briefing yet" }];
+  });
 }
 
-function tryFormatAviationDateTime(iso: string, timeDisplay: TimeDisplay): string {
-  try {
-    return formatAviationDateTime(iso, timeDisplay);
-  } catch {
-    return iso;
+const ROUTE_WEATHER_NOT_CHECKED: NotCheckedItem = {
+  scope: "En route",
+  item: "Weather between the aerodromes",
+  reason: "later_phase",
+  detail: "Not included yet",
+};
+
+const NO_AIRCRAFT_TIMES = "No times: the flight has no aircraft.";
+
+function describeEmptyBlock(
+  { aerodrome, findings }: RouteAerodromeView,
+  hasAircraft: boolean,
+): string | null {
+  if (findings.length > 0) {
+    return null;
   }
+  if (aerodrome.time_utc) {
+    return "There are no checks for this aerodrome. The not checked list says why.";
+  }
+  return hasAircraft
+    ? "No arrival time, so nothing was checked here. Set a cruise speed for the aircraft in Aircraft & Profiles, then refresh."
+    : "No arrival time, so nothing was checked here. The flight has no aircraft.";
 }
 
 // with the date unless it is from today
@@ -457,9 +507,11 @@ function OfflineBriefingBanner({
 
 function FlightBreadcrumb({
   title,
+  isRoute,
   headingRef,
 }: {
   title: string;
+  isRoute: boolean;
   headingRef: Ref<HTMLHeadingElement>;
 }) {
   return (
@@ -471,15 +523,19 @@ function FlightBreadcrumb({
         <ArrowLeft className="size-4" aria-hidden="true" />
         <span>Flights</span>
       </Link>
-      <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">
-        /
-      </span>
-      <Link
-        to="/quick-check"
-        className="hidden min-h-11 shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:inline-flex"
-      >
-        Quick Check
-      </Link>
+      {isRoute ? null : (
+        <>
+          <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">
+            /
+          </span>
+          <Link
+            to="/quick-check"
+            className="hidden min-h-11 shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:inline-flex"
+          >
+            Quick Check
+          </Link>
+        </>
+      )}
       <h1
         ref={headingRef}
         tabIndex={-1}
@@ -768,9 +824,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     onMutate: () => closeErrorToast(deleteFlightToastId(flightId)),
     onSuccess: () => {
       setDeleteDialogOpen(false);
+      const listPath = flightQuery.data?.route ? "/" : "/quick-check";
       forgetFlight(flightId, queryClient);
       if (!wasLeft.current) {
-        void navigate({ to: "/quick-check" });
+        void navigate({ to: listPath });
       }
     },
     onError: (error, name) => {
@@ -1200,12 +1257,13 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             // only now: the page of a forgotten flight would take the message away
             if (isApiErrorStatus(deleteMutation.error, 404)) {
               forgetFlight(flightId, queryClient);
-              void navigate({ to: "/quick-check" });
+              void navigate({ to: flight.route ? "/" : "/quick-check" });
             }
             deleteMutation.reset();
           }
         }}
         flightLabel={flightTitle}
+        isRoute={Boolean(flight.route)}
         isPending={deleteMutation.isPending}
         errorMessage={deleteError}
         isAlreadyDeleted={isApiErrorStatus(deleteMutation.error, 404)}
@@ -1233,8 +1291,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       >
         Your description
       </h2>
-      <p className="font-semibold break-words text-foreground">{flightTitle}</p>
-      <p className="text-sm break-words whitespace-pre-wrap text-muted-foreground">
+      <p className="font-semibold wrap-anywhere text-foreground">{flightTitle}</p>
+      <p className="text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground">
         {flight.description}
       </p>
     </section>
@@ -1260,16 +1318,18 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     );
     const aerodrome = flight.target_aerodrome ?? "the aerodrome";
     const notCheckedWithoutSnapshot: NotCheckedItem[] = [
-      ...[
-        ["Weather", `Weather at ${aerodrome} against your minima`],
-        ["Wind", `Crosswind, tailwind, surface wind and gust spread at ${aerodrome}`],
-        ["Daylight", `Daylight at ${aerodrome}`],
-      ].map(([scope, item]) => ({
-        scope,
-        item,
-        reason: isRunActive ? ("not_yet_available" as const) : ("missing" as const),
-        detail: "No briefing yet",
-      })),
+      ...(flight.route
+        ? routeNotCheckedBefore(flight.route, isRunActive)
+        : [
+            ["Weather", `Weather at ${aerodrome} against your minima`],
+            ["Wind", `Crosswind, tailwind, surface wind and gust spread at ${aerodrome}`],
+            ["Daylight", `Daylight at ${aerodrome}`],
+          ].map(([scope, item]) => ({
+            scope,
+            item,
+            reason: isRunActive ? ("not_yet_available" as const) : ("missing" as const),
+            detail: "No briefing yet",
+          }))),
       ...(seedStatus === "ok"
         ? []
         : [
@@ -1280,17 +1340,25 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               detail: seedStatusBadgeLabel(seedStatus) ?? undefined,
             },
           ]),
+      ...(flight.route ? [ROUTE_WEATHER_NOT_CHECKED] : []),
       ...DEFAULT_LATER_NOT_CHECKED,
     ];
 
     return (
       <div className="flex flex-col gap-4">
-        <header className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0">
-          <FlightBreadcrumb title={flightTitle} headingRef={headingRef} />
+        <header
+          data-slot="flight-header"
+          className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0"
+        >
+          <FlightBreadcrumb
+            title={flightTitle}
+            isRoute={Boolean(flight.route)}
+            headingRef={headingRef}
+          />
 
           <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
             <span className="font-mono text-xs font-semibold text-muted-foreground">
-              {`ETD ${tryFormatAviationTime(flight.etd_utc, "utc")}`}
+              {`ETD ${tryFormatAviationTime(flight.etd_utc, timeDisplay)}`}
             </span>
             {headerActions}
           </div>
@@ -1374,6 +1442,15 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
         {descriptionCard}
 
+        {flight.route ? (
+          <RouteLegs
+            route={flight.route}
+            timeDisplay={timeDisplay}
+            etdUtc={flight.etd_utc}
+            noTimes={flight.registration_id ? undefined : NO_AIRCRAFT_TIMES}
+          />
+        ) : null}
+
         <NotCheckedCard items={notCheckedWithoutSnapshot} timeDisplay={timeDisplay} />
         <BeforeYouGoCard
           deviceNow={deviceNow}
@@ -1401,18 +1478,32 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
   const isClockBehind = baseTrust.isClockBehind;
   const forceStale = baseTrust.forceStale;
-  const checkFindings = snapshot.findings.filter((finding) => finding.kind === "check");
+  // While the flight may not be GREEN, no TAF trend stays GREEN, and on a route no line and no block.
+  // A forced flight ends the other GREENs by itself.
+  const findings = baseTrust.canShowGreen
+    ? snapshot.findings
+    : snapshot.aerodromes && !forceStale
+      ? endGreens(snapshot.findings)
+      : endTrendGreens(snapshot.findings);
+  const checkFindings = findings.filter((finding) => finding.kind === "check");
   const evaluatedFindings = checkFindings.map((finding) => ({
     finding,
     effective: resolveEffectiveFindingRating(finding, deviceNow, forceStale),
   }));
-  const effectiveDirection = resolveEffectiveAutoDirection(snapshot, deviceNow, baseTrust);
+  const effectiveDirection = resolveEffectiveAutoDirection(
+    { ...snapshot, findings },
+    deviceNow,
+    baseTrust,
+  );
   const hasExceedsRed = checkFindings.some((finding) => finding.exceeds_red);
   const sortedChecks = sortFindingsForDisplay(checkFindings, deviceNow, forceStale);
   const isEndedBeforeDeparture = isGreenEndedBeforeDeparture(snapshot, flight.etd_utc, deviceNow);
   // only a passed end makes data old: other causes of a stale GREEN have their own notices
-  const isWeatherStale = checkFindings.some(
-    (finding) => finding.stale_at && resolveEffectiveFindingRating(finding, deviceNow).isStale,
+  const isWeatherStale = snapshot.findings.some(
+    (finding) =>
+      finding.kind === "check" &&
+      finding.stale_at &&
+      resolveEffectiveFindingRating(finding, deviceNow).isStale,
   );
   const decisiveFinding = sortedChecks[0] ?? null;
 
@@ -1440,25 +1531,143 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const targetIcao = flight.target_aerodrome ?? sortedChecks[0]?.subject ?? "";
   const aerodromeName = readString(snapshot.flight_params, "target_aerodrome_name") ?? null;
   const aerodromeFindings = targetIcao
-    ? snapshot.findings.filter((finding) => finding.subject === targetIcao)
-    : snapshot.findings;
-  const displayedBlockFindings =
-    aerodromeFindings.length > 0 ? aerodromeFindings : snapshot.findings;
+    ? findings.filter((finding) => finding.subject === targetIcao)
+    : findings;
+  const displayedBlockFindings = aerodromeFindings.length > 0 ? aerodromeFindings : findings;
 
-  const notCheckedItems =
+  const routeViews = snapshot.aerodromes
+    ? toRouteAerodromeViews(
+        snapshot.aerodromes,
+        findings,
+        deviceNow,
+        forceStale,
+        timeDisplay,
+        flight.etd_utc,
+      )
+    : null;
+  // none may disappear, also one of a role which has no block here
+  const otherFindings = routeViews
+    ? findings.filter(
+        (finding) =>
+          !routeViews.some(
+            (view) => view.direction && view.aerodrome.role === finding.subject_role,
+          ),
+      )
+    : [];
+  const summaryReason = routeViews
+    ? describeDeciding(
+        snapshot.deciding,
+        sortedChecks,
+        snapshot.aerodromes?.find(({ role }) => role === snapshot.deciding?.role)?.rating,
+      )
+    : (decisiveFinding?.reason ?? null);
+
+  const reportedNotChecked =
     snapshot.not_checked.length > 0 ? snapshot.not_checked : DEFAULT_LATER_NOT_CHECKED;
+  const notCheckedItems = snapshot.aerodromes
+    ? toRouteNotChecked(reportedNotChecked, snapshot.aerodromes)
+    : reportedNotChecked;
   const isMarkedForLatest = Boolean(
     flight.briefed_snapshot_id && flight.briefed_snapshot_id === snapshot.id,
   );
   const selectedFinding =
     selectedFindingId !== null
-      ? (snapshot.findings.find((finding) => finding.id === selectedFindingId) ?? null)
+      ? (findings.find((finding) => finding.id === selectedFindingId) ?? null)
       : null;
+
+  const blockProps = {
+    deviceNow,
+    isClockBehind,
+    forceStale,
+    timeDisplay,
+    unverifiedAircraft: hasUnverifiedRef,
+    noAircraft: !flight.registration_id,
+    onSelectFinding: (finding: Finding) => setSelectedFindingId(finding.id),
+    selectedFindingId,
+  };
+  const summary = (
+    <section
+      aria-label="Briefing summary"
+      data-slot="hero-summary"
+      className="flex flex-col gap-3 rounded-xl border border-border-soft bg-card p-4 text-card-foreground shadow-card"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <DirectionChip
+          rating={effectiveDirection.rating}
+          subType={effectiveDirection.subType}
+          hasExceedsRed={hasExceedsRed}
+          variant="hero"
+        />
+        <RatingCountChips
+          findings={findings}
+          deviceNow={deviceNow}
+          isClockBehind={isClockBehind}
+          forceStale={forceStale}
+          notCheckedCount={notCheckedItems.length}
+          notCheckedHref="#not-checked"
+        />
+      </div>
+
+      {summaryReason ? (
+        <p className="text-sm font-medium text-foreground">{summaryReason}</p>
+      ) : null}
+
+      {routeViews ? (
+        <>
+          <p className="text-xs text-muted-foreground">
+            Rated at the aerodromes only. The weather along the route is not checked.
+          </p>
+          <RouteAerodromeLines
+            views={routeViews}
+            hasNoAlternate={Boolean(flight.route && !flight.route.alternate)}
+          />
+        </>
+      ) : null}
+
+      {snapshot.inputs_status.summary ? (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {snapshot.inputs_status.summary}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-soft pt-2.5 font-mono text-xs text-muted-foreground">
+        <span>{`ETD ${etdDateTimeLabel}`}</span>
+        {!routeViews && windowLabel ? <span>{`Window ${windowLabel}`}</span> : null}
+        <span className="inline-flex items-center gap-1.5">
+          <span>{flight.registration ?? "No aircraft selected"}</span>
+          {flight.registration && hasUnverifiedRef ? (
+            <span className="rounded-full border border-dashed border-muted-foreground px-1.5 py-0 font-sans text-[11px] font-semibold text-foreground">
+              unverified
+            </span>
+          ) : null}
+        </span>
+        {seedEdition ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span>{seedEdition}</span>
+            {seedStatusBadge ? (
+              <span className="rounded-full border border-dashed border-muted-foreground bg-surface-subtle px-1.5 py-0 font-sans text-[11px] font-semibold text-foreground">
+                {seedStatusBadge}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+        {fetchAgeLabel ? <span>{fetchAgeLabel}</span> : null}
+        {routeViews ? <span>times in still air</span> : null}
+      </div>
+    </section>
+  );
 
   return (
     <div className="flex flex-col gap-4">
-      <header className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0">
-        <FlightBreadcrumb title={flightTitle} headingRef={headingRef} />
+      <header
+        data-slot="flight-header"
+        className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0"
+      >
+        <FlightBreadcrumb
+          title={flightTitle}
+          isRoute={Boolean(flight.route)}
+          headingRef={headingRef}
+        />
 
         <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
           <DirectionChip
@@ -1678,7 +1887,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               );
               return (
                 <li
-                  key={`${change.subject}-${change.check_code ?? change.label}-${change.from}-${change.to}`}
+                  key={`${change.subject}-${change.subject_role}-${change.check_code ?? change.label}-${change.from}-${change.to}`}
                   className="font-mono text-foreground"
                 >
                   {`${formatChangeLabel(change)}: ${change.from} → ${effectiveTo}`}
@@ -1691,82 +1900,67 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
       {descriptionCard}
 
-      <section
-        aria-label="Briefing summary"
-        data-slot="hero-summary"
-        className="flex flex-col gap-3 rounded-xl border border-border-soft bg-card p-4 text-card-foreground shadow-card"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <DirectionChip
-            rating={effectiveDirection.rating}
-            subType={effectiveDirection.subType}
-            hasExceedsRed={hasExceedsRed}
-            variant="hero"
-          />
-          <RatingCountChips
-            findings={snapshot.findings}
-            deviceNow={deviceNow}
-            isClockBehind={isClockBehind}
-            forceStale={forceStale}
-            notCheckedCount={notCheckedItems.length}
-            notCheckedHref="#not-checked"
-          />
-        </div>
-
-        {decisiveFinding ? (
-          <p className="text-sm font-medium text-foreground">{decisiveFinding.reason}</p>
-        ) : null}
-
-        {snapshot.inputs_status.summary ? (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {snapshot.inputs_status.summary}
-          </p>
-        ) : null}
-
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-soft pt-2.5 font-mono text-xs text-muted-foreground">
-          <span>{`ETD ${etdDateTimeLabel}`}</span>
-          {windowLabel ? <span>{`Window ${windowLabel}`}</span> : null}
-          <span className="inline-flex items-center gap-1.5">
-            <span>{flight.registration ?? "No aircraft selected"}</span>
-            {flight.registration && hasUnverifiedRef ? (
-              <span className="rounded-full border border-dashed border-muted-foreground px-1.5 py-0 font-sans text-[11px] font-semibold text-foreground">
-                unverified
-              </span>
+      {routeViews ? (
+        // one column in this order on narrow screens: summary, blocks, route, not checked
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="flex min-w-0 flex-col gap-4">
+            {summary}
+            {routeViews.map((view) =>
+              view.direction ? (
+                <AerodromeBlock
+                  key={view.aerodrome.role}
+                  id={view.blockId}
+                  roleLabel={ROLE_LABELS[view.aerodrome.role]}
+                  icao={view.subject}
+                  name={view.aerodrome.name}
+                  etaLabel={view.times}
+                  direction={view.direction}
+                  emptyReason={describeEmptyBlock(view, Boolean(flight.registration_id))}
+                  findings={view.findings}
+                  inputs={snapshot.inputs.filter(
+                    (input) => input.subject_role === view.aerodrome.role,
+                  )}
+                  {...blockProps}
+                />
+              ) : null,
+            )}
+            {otherFindings.length > 0 ? (
+              <AerodromeBlock
+                icao="Other checks"
+                findings={otherFindings}
+                inputs={snapshot.inputs}
+                {...blockProps}
+              />
             ) : null}
-          </span>
-          {seedEdition ? (
-            <span className="inline-flex items-center gap-1.5">
-              <span>{seedEdition}</span>
-              {seedStatusBadge ? (
-                <span className="rounded-full border border-dashed border-muted-foreground bg-surface-subtle px-1.5 py-0 font-sans text-[11px] font-semibold text-foreground">
-                  {seedStatusBadge}
-                </span>
-              ) : null}
-            </span>
-          ) : null}
-          {fetchAgeLabel ? <span>{fetchAgeLabel}</span> : null}
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            {flight.route ? (
+              <RouteLegs
+                route={flight.route}
+                timeDisplay={timeDisplay}
+                etdUtc={flight.etd_utc}
+                noTimes={flight.registration_id ? undefined : NO_AIRCRAFT_TIMES}
+              />
+            ) : null}
+            <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} />
+          </div>
         </div>
-      </section>
-
-      {targetIcao ? (
-        <AerodromeBlock
-          icao={targetIcao}
-          name={aerodromeName}
-          etaLabel={windowLabel ? `Window ${windowLabel}` : `ETD ${etdDateTimeLabel}`}
-          findings={displayedBlockFindings}
-          inputs={snapshot.inputs}
-          deviceNow={deviceNow}
-          isClockBehind={isClockBehind}
-          forceStale={forceStale}
-          timeDisplay={timeDisplay}
-          unverifiedAircraft={hasUnverifiedRef}
-          noAircraft={!flight.registration_id}
-          onSelectFinding={(finding) => setSelectedFindingId(finding.id)}
-          selectedFindingId={selectedFindingId}
-        />
-      ) : null}
-
-      <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} />
+      ) : (
+        <>
+          {summary}
+          {targetIcao ? (
+            <AerodromeBlock
+              icao={targetIcao}
+              name={aerodromeName}
+              etaLabel={windowLabel ? `Window ${windowLabel}` : `ETD ${etdDateTimeLabel}`}
+              findings={displayedBlockFindings}
+              inputs={snapshot.inputs}
+              {...blockProps}
+            />
+          ) : null}
+          <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} />
+        </>
+      )}
 
       <BeforeYouGoCard
         oldestInputAt={snapshot.oldest_input_at}

@@ -225,7 +225,9 @@ export const getQuickCheckDefaults = <ThrowOnError extends boolean = false>(opti
 export const listFlights = <ThrowOnError extends boolean = false>(options?: Options<ListFlightsData, ThrowOnError>): RequestResult<ListFlightsResponses, ListFlightsErrors, ThrowOnError> => (options?.client ?? client).get<ListFlightsResponses, ListFlightsErrors, ThrowOnError>({ url: '/api/flights', ...options });
 
 /**
- * Create a single-aerodrome quick-check flight and queue its first briefing run
+ * Create a flight and queue its first briefing run
+ *
+ * Either `target_aerodrome` creates a quick check of one aerodrome, or the route files of SkyDemon create a route flight, which needs an aircraft with a cruise speed. The route is read like by `/api/routes/preview`, with the same error codes. The request body is at most 5 MiB and each file at most 2 MiB.
  */
 export const createFlight = <ThrowOnError extends boolean = false>(options: Options<CreateFlightData, ThrowOnError>): RequestResult<CreateFlightResponses, CreateFlightErrors, ThrowOnError> => (options.client ?? client).post<CreateFlightResponses, CreateFlightErrors, ThrowOnError>({
     url: '/api/flights',
@@ -251,7 +253,7 @@ export const previewRoute = <ThrowOnError extends boolean = false>(options: Opti
 });
 
 /**
- * Delete a flight and all of its briefing snapshots
+ * Delete a flight, all of its briefing snapshots and of a route flight its route and files
  */
 export const deleteFlight = <ThrowOnError extends boolean = false>(options: Options<DeleteFlightData, ThrowOnError>): RequestResult<DeleteFlightResponses, DeleteFlightErrors, ThrowOnError> => (options.client ?? client).delete<DeleteFlightResponses, DeleteFlightErrors, ThrowOnError>({ url: '/api/flights/{id}', ...options });
 

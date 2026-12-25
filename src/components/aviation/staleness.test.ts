@@ -1,9 +1,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 
+import { makeAerodrome, makeRouteFinding, makeRouteSnapshot } from "@/test/route";
+
 import {
   getEffectiveAutoDirection,
   getEffectiveFindingRating,
+  hasGreenAerodromeWithoutCheck,
   isGreenEndedBeforeDeparture,
   isSnapshotClockBehind,
   sortFindingsForDisplay,
@@ -377,5 +380,36 @@ describe("a GREEN direction without a GREEN check", () => {
     const effective = getEffectiveAutoDirection({ rating: "green" }, []);
 
     expect(effective).toEqual({ rating: "purple", subType: "stale", isStale: true });
+  });
+});
+
+describe("an aerodrome of a route rated GREEN without a check", () => {
+  const findings = [makeRouteFinding("departure", "LZA1")];
+  const green = [makeAerodrome("departure"), makeAerodrome("destination")];
+
+  test.each<[string, Parameters<typeof hasGreenAerodromeWithoutCheck>[0], boolean]>([
+    ["one lacks its own", { aerodromes: green, findings }, true],
+    ["each has one", { aerodromes: green.slice(0, 1), findings }, false],
+    ["a quick check", { findings }, false],
+    [
+      "it has no data",
+      { aerodromes: [makeAerodrome("destination", { reference_data: false })], findings },
+      false,
+    ],
+  ])("is found when %s: %s", (_case, snapshot, expected) => {
+    expect(hasGreenAerodromeWithoutCheck(snapshot)).toBe(expected);
+  });
+
+  test("is not one of which only the two hours before departure ended the GREEN", () => {
+    const due = "2026-12-26T08:00:00Z";
+    const snapshot = makeRouteSnapshot({
+      auto_direction: { rating: "green" },
+      findings: [makeRouteFinding("departure", "LZA1", { stale_at: due })],
+    });
+    const at = new Date("2026-12-26T09:00:00Z");
+    const only = { ...snapshot, aerodromes: snapshot.aerodromes?.slice(0, 1) };
+
+    expect(isGreenEndedBeforeDeparture(only, "2026-12-26T10:00:00Z", at)).toBe(true);
+    expect(isGreenEndedBeforeDeparture(snapshot, "2026-12-26T10:00:00Z", at)).toBe(false);
   });
 });

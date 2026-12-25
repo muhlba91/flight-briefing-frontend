@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 
 import type { FlightSummary } from "@/api";
-import { getEffectiveSummaryDirection } from "@/lib/flights";
+import {
+  formatFlightTitle,
+  formatRouteEnds,
+  formatSubject,
+  getEffectiveSummaryDirection,
+} from "@/lib/flights";
 
 function makeSummary(overrides?: Partial<FlightSummary>): FlightSummary {
   return {
@@ -133,5 +138,22 @@ describe("getEffectiveSummaryDirection", () => {
       isStale: true,
       isClockBehind: false,
     });
+  });
+});
+
+describe("route names", () => {
+  test("shows an end without a code by its name, else its coordinates", () => {
+    const departure = { icao: "LZA1", name: "Alpha", lat: 48, lon: 17 };
+
+    expect(formatRouteEnds({ departure, destination: { name: "Meadow", lat: 1, lon: 2 } })).toBe(
+      "LZA1 → Meadow",
+    );
+    expect(formatRouteEnds({ departure, destination: { lat: 46.48, lon: -15.682 } })).toBe(
+      "LZA1 → 46.480 N 15.682 W",
+    );
+    expect(formatRouteEnds({ departure: null, destination: null })).toBeNull();
+    expect(formatFlightTitle({ departure, destination: departure })).toBe("LZA1 → LZA1");
+    expect(formatSubject("-46.4800, 15.6820")).toBe("46.480 S 15.682 E");
+    expect(formatSubject("LZA1")).toBe("LZA1");
   });
 });

@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, STUB_MINIMA, test } from "./fixtures.ts";
+import { overflow } from "./layout.ts";
 
 const PHONE = { width: 375, height: 812 };
 
@@ -30,11 +31,7 @@ async function expectOnScreen(page: Page, targets: Locator[]) {
   for (const target of targets) {
     await target.click({ trial: true });
   }
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    ),
-  ).toBe(0);
+  expect(await overflow(page)).toBe(0);
 }
 
 test("keeps the message of a failed save after a tab change until it is closed", async ({

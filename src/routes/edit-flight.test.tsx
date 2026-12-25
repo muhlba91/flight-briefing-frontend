@@ -214,9 +214,7 @@ describe("the edit dialog of a flight", () => {
     type(field(), "𝔸".repeat(limit + 1));
     expect(saveButton()).toBeDisabled();
     expect(field()).toBeInvalid();
-    expect(field()).toHaveAccessibleDescription(
-      `${limit + 1} of ${limit} characters. Shorten it to save.`,
-    );
+    expect(field()).toHaveAccessibleDescription(`${limit + 1} of ${limit} characters. Shorten it.`);
   });
 
   test("keeps a stored name beyond the limit valid while it is unchanged", async () => {

@@ -78,6 +78,34 @@ export function formatAviationDateTime(value: DateInput, display: TimeDisplay = 
   return `${day} ${month} ${formatAviationTime(date, display)}`;
 }
 
+// a time which cannot be parsed is shown as it came
+export function tryFormatAviationTime(iso: string, display: TimeDisplay): string {
+  try {
+    return formatAviationTime(iso, display);
+  } catch {
+    return iso;
+  }
+}
+
+export function tryFormatAviationDateTime(iso: string, display: TimeDisplay): string {
+  try {
+    return formatAviationDateTime(iso, display);
+  } catch {
+    return iso;
+  }
+}
+
+// short, with the date only for a time of another UTC day than the departure
+export function tryFormatFlightTime(
+  iso: string,
+  etdUtc: string | null | undefined,
+  display: TimeDisplay,
+): string {
+  return etdUtc && tryFormatUtcDate(iso) !== tryFormatUtcDate(etdUtc)
+    ? tryFormatAviationDateTime(iso, display)
+    : tryFormatAviationTime(iso, display);
+}
+
 export function formatDaylightEventTime(
   iso: string | null | undefined,
   mode: "morning" | "evening",
@@ -98,6 +126,14 @@ export function formatUtcDate(value: DateInput): string {
   const date = toDate(value);
   const year = String(date.getUTCFullYear()).padStart(4, "0");
   return `${year}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
+export function tryFormatUtcDate(iso: string): string {
+  try {
+    return formatUtcDate(iso);
+  } catch {
+    return iso;
+  }
 }
 
 export function splitIsoToUtcDateAndTime(iso: string): { date: string; time: string } | null {

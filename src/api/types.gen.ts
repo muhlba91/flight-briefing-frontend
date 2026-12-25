@@ -164,6 +164,27 @@ export type RouteWarning = {
     message: string;
 };
 
+export type RouteEnd = {
+    icao?: string | null;
+    name?: string | null;
+    lat: number;
+    lon: number;
+};
+
+/**
+ * The stored route with still air times of the current aircraft data. A briefing keeps the times it used in its `aerodromes`.
+ */
+export type FlightRoute = {
+    name: string;
+    /**
+     * departure, points along the route and destination
+     */
+    points: Array<RoutePoint>;
+    legs: Array<RouteLeg>;
+    totals: RouteTotals;
+    alternate?: RouteAlternate | null;
+};
+
 export type RoutePreview = {
     name: string;
     /**
@@ -786,7 +807,7 @@ export type Direction = {
 };
 
 /**
- * what the aerodrome of a finding is to the flight
+ * what an aerodrome is to the flight, of findings, inputs, unchecked items, changes and the aerodromes of a route
  */
 export type SubjectRole = 'quick_check' | 'departure' | 'destination' | 'alternate';
 
@@ -823,6 +844,10 @@ export type SnapshotInput = {
     id: string;
     source: string;
     subject: string;
+    /**
+     * what the aerodrome of `subject` is to the flight; null in older briefings
+     */
+    subject_role?: SubjectRole | null;
     station_icao?: string | null;
     station_category?: StationCategory;
     status: InputStatus;
@@ -842,6 +867,14 @@ export type SnapshotInput = {
 
 export type NotCheckedItem = {
     item: string;
+    /**
+     * the aerodrome of the item, its coordinates without a code; null for the whole flight and in older briefings
+     */
+    subject?: string | null;
+    /**
+     * what the aerodrome of `subject` is to the flight; null without `subject`
+     */
+    subject_role?: SubjectRole | null;
     reason: NotCheckedReason;
     scope?: string | null;
     detail?: string | null;
@@ -877,12 +910,48 @@ export type InputsStatus = {
     summary: string;
 };
 
+/**
+ * an aerodrome of a route briefing with the times it used
+ */
+export type SnapshotAerodrome = {
+    role: SubjectRole;
+    /**
+     * ICAO code, or coordinates of an aerodrome without one
+     */
+    subject: string;
+    name?: string | null;
+    reference_data: boolean;
+    /**
+     * ETD of the departure, else still air arrival time; null without one
+     */
+    time_utc?: string | null;
+    window_start?: string | null;
+    window_end?: string | null;
+    rating: Direction;
+};
+
+/**
+ * the aerodrome which sets the overall rating
+ */
+export type DecidingAerodrome = {
+    role: SubjectRole;
+    subject: string;
+};
+
 export type BriefingSnapshotDetail = {
     id: string;
     created_at: string;
     trigger: SnapshotTrigger;
     overall: Direction;
     auto_direction: Direction;
+    /**
+     * departure, destination and alternate of a route briefing; missing for a quick check. An alternate which is the destination is not rated again and is left out
+     */
+    aerodromes?: Array<SnapshotAerodrome>;
+    /**
+     * the aerodrome which sets the overall rating of a route briefing; null for a quick check
+     */
+    deciding?: DecidingAerodrome | null;
     inputs_status: InputsStatus;
     flight_params?: {
         [key: string]: unknown;
@@ -899,6 +968,10 @@ export type BriefingSnapshotDetail = {
 
 export type SnapshotChangeItem = {
     subject: string;
+    /**
+     * what the aerodrome of `subject` is to the flight; null for a change of the flight
+     */
+    subject_role?: SubjectRole | null;
     check_code?: string | null;
     label: string;
     from: string;
@@ -978,6 +1051,14 @@ export type BriefingJobFlight = {
     id: string;
     title: string | null;
     target_aerodrome: string | null;
+    /**
+     * departure of a route flight, null for a quick check
+     */
+    departure: RouteEnd | null;
+    /**
+     * destination of a route flight, null for a quick check
+     */
+    destination: RouteEnd | null;
     etd_utc: string;
 };
 
@@ -1005,6 +1086,14 @@ export type FlightSummary = {
     title?: string | null;
     route_id?: string | null;
     target_aerodrome?: string | null;
+    /**
+     * departure of a route flight, null for a quick check
+     */
+    departure?: RouteEnd | null;
+    /**
+     * destination of a route flight, null for a quick check
+     */
+    destination?: RouteEnd | null;
     etd_utc: string;
     etd_before_min?: number | null;
     etd_after_min?: number | null;
@@ -1060,6 +1149,18 @@ export type FlightDetail = {
     description?: string | null;
     route_id?: string | null;
     target_aerodrome?: string | null;
+    /**
+     * departure of a route flight, null for a quick check
+     */
+    departure?: RouteEnd | null;
+    /**
+     * destination of a route flight, null for a quick check
+     */
+    destination?: RouteEnd | null;
+    /**
+     * the route of a route flight, also before its first briefing; null for a quick check
+     */
+    route?: FlightRoute | null;
     etd_utc: string;
     etd_before_min?: number | null;
     etd_after_min?: number | null;
@@ -1106,15 +1207,27 @@ export type QuickCheckDefaults = {
 
 export type CreateFlightRequest = {
     /**
-     * 4-character ICAO code of the target aerodrome in the active reference seed
+     * 4-character ICAO code of the target aerodrome in the active reference seed, of a quick check; missing for a route flight
      */
-    target_aerodrome: string;
+    target_aerodrome?: string;
+    /**
+     * content of the SkyDemon `.flightplan` file of a route flight; with it `registration_id` is required and `target_aerodrome` is refused
+     */
+    flightplan_xml?: string | null;
+    /**
+     * content of the `.gpx` file of the same route, which adds names and codes
+     */
+    gpx_xml?: string | null;
+    /**
+     * the alternate of a route flight, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate. A quick check takes no code
+     */
+    alternate_icao?: string | null;
     etd_utc: string;
     etd_before_min?: number | null;
     etd_after_min?: number | null;
     registration_id?: string | null;
     /**
-     * one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. Control and text direction characters are refused, and a text without a visible character counts as empty
+     * one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in `LOAV → LOLW`, or `LOAV local` for a round trip. Control and text direction characters are refused, and a text without a visible character counts as empty
      */
     title?: string | null;
     /**
@@ -2276,6 +2389,10 @@ export type CreateFlightErrors = {
      * the request failed
      */
     404: Error;
+    /**
+     * the request failed
+     */
+    413: Error;
     /**
      * validation or plausibility rules failed
      */

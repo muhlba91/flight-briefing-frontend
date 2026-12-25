@@ -26,6 +26,8 @@ function detail(overrides?: Partial<FlightDetail>): FlightDetail {
     title: "Old name",
     description: "Old note",
     target_aerodrome: "LZA1",
+    departure: null,
+    destination: null,
     etd_utc: "2026-12-26T12:00:00Z",
     keep: false,
     briefing_job: null,
@@ -50,7 +52,14 @@ const list = (): FlightList => ({ has_more: false, items: [summary(), summary({ 
 const activity = (): BriefingJobList => ({
   has_more: false,
   items: [FLIGHT_ID, OTHER_ID].map((id) => ({
-    flight: { id, title: "Old name", target_aerodrome: "LZA1", etd_utc: "2026-12-26T12:00:00Z" },
+    flight: {
+      id,
+      title: "Old name",
+      target_aerodrome: "LZA1",
+      departure: null,
+      destination: null,
+      etd_utc: "2026-12-26T12:00:00Z",
+    },
     job: makeRun("succeeded"),
     attempt: 1,
     retain_until: null,

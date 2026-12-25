@@ -24,10 +24,12 @@ import {
   resolveEffectiveSummaryDirection,
   resolveFlightTrust,
   resolveListTrust,
+  resolveSummaryTrust,
   stopFlightRetrying,
   stopListRetrying,
   toFlightReport,
 } from "@/lib/briefing-trust";
+import { makeRouteFinding, makeRouteFlight, makeRouteSnapshot } from "@/test/route";
 import { makeRun } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
@@ -506,5 +508,52 @@ describe("a listed GREEN without an end", () => {
 
     expect(trust.isStale).toBe(true);
     expect(trust.canShowGreen).toBe(false);
+  });
+});
+
+describe("a route with a GREEN aerodrome without a check", () => {
+  const NOW = new Date("2026-12-26T09:15:00Z");
+  const snapshot = (rating: "green" | "amber") =>
+    makeRouteSnapshot({
+      overall: { rating },
+      auto_direction: { rating },
+      findings: [makeRouteFinding("departure", "LZA1"), makeRouteFinding("alternate", "LZC3")],
+    });
+
+  test.each<["green" | "amber", string]>([
+    ["green", "purple"],
+    ["amber", "amber"],
+  ])("is stale when rated %s, and shown %s", (rating, shown) => {
+    const direction = resolveEffectiveAutoDirection(snapshot(rating), NOW, { forceStale: false });
+
+    expect(direction).toMatchObject({ rating: shown, isStale: true });
+  });
+
+  test("turns no change since the mark GREEN", () => {
+    const direction = resolveEffectiveAutoDirection(snapshot("amber"), NOW, { forceStale: false });
+    const change = { subject: "LZB2", label: "Destination", from: "AMBER", to: "GREEN" };
+
+    expect(resolveEffectiveChangeTo(change, direction, [], false)).toBe("PURPLE · stale");
+  });
+
+  test("has a stale row, which looks at checks only for a value beyond RED", () => {
+    const note = makeRouteFinding("departure", "LZA1", { kind: "note", exceeds_red: true });
+    const amber = snapshot("amber");
+    const flight = makeRouteFlight({
+      latest_snapshot: { ...amber, findings: [...amber.findings, note] },
+    });
+
+    const { effective } = resolveSummaryTrust(
+      {
+        ...flight,
+        has_exceeds_red: false,
+        latest_snapshot_id: amber.id,
+        auto_direction: { rating: "amber" },
+      },
+      NOW,
+      { cachedDetail: flight },
+    );
+
+    expect(effective).toMatchObject({ rating: "amber", isStale: true, hasExceedsRed: false });
   });
 });
