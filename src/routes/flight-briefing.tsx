@@ -41,12 +41,15 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
   ApiRequestError,
+  explainErrorCode,
   getApiErrorStatus,
   isApiErrorCode,
   isApiErrorStatus,
+  isGone,
   isNotSentError,
   isTimeoutError,
   isUnanswered,
+  noLongerExists,
   toServerTimeMs,
   unwrapApiResult,
 } from "@/lib/api-client";
@@ -54,9 +57,13 @@ import { useAuth } from "@/lib/auth";
 import {
   cancelBriefingRun,
   cancelFailureMessage,
+  canRetryRefresh,
   forgetFlight,
+  goneAerodromeMessage,
   inSession,
+  isAerodromeGone,
   isResultUnknown,
+  lateRefreshFailureMessage,
   nextReadNumber,
   readFlightLists,
   receiveFlight,
@@ -83,6 +90,13 @@ import {
   stopFlightRetrying,
   useFlightFailureState,
 } from "@/lib/briefing-trust";
+import {
+  cancelToastId,
+  closeErrorToast,
+  deleteFlightToastId,
+  refreshToastId,
+  showErrorToast,
+} from "@/lib/error-toast";
 import { formatCheckedWindow, formatFlightTitle } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
@@ -191,6 +205,7 @@ function RefetchErrorBanner({
   isBlocked,
   isFetchFailure,
   refusal,
+  canRetry,
   onRetry,
 }: {
   bannerRef?: Ref<HTMLDivElement>;
@@ -202,8 +217,9 @@ function RefetchErrorBanner({
   isBlocked: boolean;
   // the flight could not be read, whatever its last refresh did
   isFetchFailure: boolean;
-  // why the server refused the refresh
   refusal: string | null;
+  // whether trying again can help
+  canRetry: boolean;
   onRetry: () => void;
 }) {
   const cachedAge = tryFormatDataAge(cachedTimestamp, deviceNow);
@@ -236,15 +252,17 @@ function RefetchErrorBanner({
           </p>
         </div>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={isRetrying || isOffline || isBlocked}
-        onClick={onRetry}
-        className="min-h-11 shrink-0 bg-background text-foreground"
-      >
-        {isRetrying ? "Retrying..." : "Retry"}
-      </Button>
+      {canRetry ? (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isRetrying || isOffline || isBlocked}
+          onClick={onRetry}
+          className="min-h-11 shrink-0 bg-background text-foreground"
+        >
+          {isRetrying ? "Retrying..." : "Retry"}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -292,7 +310,11 @@ function describeChangedProfiles(changed: readonly ChangedProfile[]): string {
   return `${subject} changed after this briefing.`;
 }
 
-function firstRunNotice(job: BriefingJob | null, unknown: boolean) {
+function firstRunNotice(
+  job: BriefingJob | null,
+  unknown: boolean,
+  aerodrome: string | null | undefined,
+) {
   if (isActiveRun(job)) {
     return unknown
       ? {
@@ -307,7 +329,11 @@ function firstRunNotice(job: BriefingJob | null, unknown: boolean) {
   if (isFailedRun(job)) {
     return {
       title: "Could not check",
-      detail: "The check did not finish. No briefing was created for this flight.",
+      detail: `${
+        job?.error_code === "aerodrome_not_found"
+          ? goneAerodromeMessage(aerodrome)
+          : "The check did not finish."
+      } No briefing was created for this flight.`,
     };
   }
   if (job?.state === "succeeded") {
@@ -406,37 +432,41 @@ function describeMarkFailure(action: "mark" | "unmark", error: unknown) {
   const [doing, done, verb] =
     action === "mark" ? ["Saving", "saved", "save"] : ["Removing", "removed", "remove"];
   const subject = `${doing.toLowerCase()} your briefing mark`;
-  const title = `Could not ${verb} your briefing mark.`;
+  const failure = `Could not ${verb} your briefing mark.`;
   if (isNotSentError(error)) {
     const message = `The app is offline, so your briefing mark was not ${done}.`;
-    return { title, message, isResultUnknown: false };
+    return { message, isResultUnknown: false };
   }
   if (isTimeoutError(error)) {
     return {
-      title: `${doing} your briefing mark timed out.`,
       message: `${doing} your briefing mark took longer than 30 seconds, so the result is unknown. Check whether it was ${done} or try again.`,
       isResultUnknown: true,
     };
   }
   if (isOfflineNetworkFailure(error)) {
     return {
-      title: `Connection dropped while ${subject}.`,
       message: `Connection dropped while ${subject}, so the result is unknown. Check once back online before trying again.`,
       isResultUnknown: true,
     };
   }
   if (isUnanswered(error)) {
     return {
-      title: `${doing} your briefing mark got no answer.`,
       message: `The server did not answer, so your briefing mark may have been ${done}. Check whether it was ${done} before you try again.`,
       isResultUnknown: true,
     };
   }
-  const message =
-    action === "mark" && isApiErrorCode(error, "no_snapshot")
-      ? "This flight has no briefing to mark yet."
-      : `${title} Please try again.`;
-  return { title, message, isResultUnknown: false };
+  let message = `${failure} Please try again.`;
+  const reason = explainErrorCode(error);
+  if (isApiErrorStatus(error, 401)) {
+    message = `Your session expired, so your briefing mark was not ${done}. Sign in again.`;
+  } else if (isGone(error)) {
+    message = noLongerExists("This flight", `your briefing mark was not ${done}`);
+  } else if (action === "mark" && isApiErrorCode(error, "no_snapshot")) {
+    message = "This flight has no briefing to mark yet.";
+  } else if (reason) {
+    message = `${failure} ${reason}`;
+  }
+  return { message, isResultUnknown: false };
 }
 
 function FlightBriefing({ flightId }: { flightId: string }) {
@@ -449,9 +479,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
   const { cooldown, startCooldown, clearCooldown } = useCooldown();
   // why the last refresh request did not get through, and what was known then
-  const [failedRequest, setFailedRequest] = useState<{ message: string; known: string } | null>(
-    null,
-  );
+  const [failedRequest, setFailedRequest] = useState<{
+    message: string;
+    known: string;
+    canRetry: boolean;
+  } | null>(null);
   const [followedJobId, setFollowedJobId] = useState<string | null>(null);
   const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
@@ -463,7 +495,6 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     message: string;
     // whether the mark may have changed all the same
     isResultUnknown: boolean;
-    toastId: string | null;
   } | null>(null);
 
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -475,14 +506,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const requestNoticeRef = useRef<HTMLDivElement | null>(null);
   const cooldownNoticeRef = useRef<HTMLDivElement | null>(null);
   const followedRunRef = useRef<string | null>(null);
-  const markToastIdRef = useRef<string | null>(null);
-
-  const dismissMarkToast = () => {
-    if (markToastIdRef.current) {
-      toast.close(markToastIdRef.current);
-      markToastIdRef.current = null;
-    }
-  };
+  const wasLeft = useWasLeft();
+  const reportLateFailure = useLateFailure();
+  const markToastId = `mark:${flightId}`;
 
   const timeDisplay: TimeDisplay = auth.settings?.time_display ?? "utc";
   const isSessionExpired = auth.status === "session-expired";
@@ -538,8 +564,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   });
 
   const refreshMutation = useMutation({
-    mutationFn: async () => requestRefresh(flightId, queryClient),
+    // the name is for a late failure, when the page may hold no flight
+    mutationFn: async (_name: string) => requestRefresh(flightId, queryClient),
     onMutate: () => {
+      closeErrorToast(refreshToastId(flightId));
       clearCooldown();
       setFollowedJobId(null);
       setFailedRequest(null);
@@ -549,24 +577,35 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     onSuccess: ({ flight: accepted, already_running: alreadyRunning }) => {
       setFollowedJobId(alreadyRunning ? (accepted.briefing_job?.id ?? null) : null);
     },
-    onError: (error, _variables, context) => {
+    onError: (error, name, context) => {
+      const describe = () => lateRefreshFailureMessage(error, name);
+      if (reportLateFailure(refreshToastId(flightId), error, describe)) {
+        return;
+      }
       if (error instanceof ApiRequestError && error.code === "refresh_cooldown") {
         startCooldown(error.retryAfterSeconds);
-      } else if (!isOfflineNetworkFailure(error) && !isApiErrorStatus(error, 401)) {
-        // offline and signed out have their own banners
+      } else if (!isNotSentError(error) && !isApiErrorStatus(error, 401)) {
+        // offline and signed out have their own banners; a sent request may have started a check
         const known = context?.known ?? knownState;
-        setFailedRequest({ message: refreshFailureMessage(error), known });
+        setFailedRequest({
+          message: refreshFailureMessage(error),
+          known,
+          canRetry: canRetryRefresh(error),
+        });
       }
     },
   });
 
   const cancelMutation = useMutation({
-    mutationFn: async (jobId: string) => cancelBriefingRun(flightId, jobId, queryClient),
-    onError: (error) => {
+    mutationFn: async ({ jobId }: { jobId: string; name: string }) =>
+      cancelBriefingRun(flightId, jobId, queryClient),
+    onMutate: () => closeErrorToast(cancelToastId(flightId)),
+    onError: (error, { name }) => {
       console.error("failed to cancel the weather check:", error);
-      // a 401 is said by the session banner
-      if (!isApiErrorStatus(error, 401)) {
-        toast.add({ title: cancelFailureMessage(error), type: "error" });
+      // on the page, the session banner says a 401
+      const isSaidByBanner = isApiErrorStatus(error, 401) && !wasLeft.current;
+      if (!isSaidByBanner && !(error instanceof SessionEndedError)) {
+        showErrorToast(cancelToastId(flightId), cancelFailureMessage(error, name));
       }
       // nothing is pending anymore which could move the focus later
       userActionRef.current = null;
@@ -576,71 +615,69 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     },
   });
 
-  const showMarkError = (action: "mark" | "unmark", error: unknown) => {
-    const { title, message, isResultUnknown } = describeMarkFailure(action, error);
-    dismissMarkToast();
-    const toastId = toast.add({ title, type: "error" });
-    markToastIdRef.current = toastId;
-    setMarkError({ action, message, isResultUnknown, toastId });
+  const showMarkError = (action: "mark" | "unmark", name: string, error: unknown) => {
+    const { message, isResultUnknown } = describeMarkFailure(action, error);
+    // shown once: here, or as a message when the page was left
+    if (wasLeft.current) {
+      reportLateFailure(markToastId, error, () => `${name}: ${message}`);
+    } else {
+      setMarkError({ action, message, isResultUnknown });
+    }
     // offline there is nothing to read
     const isReadDue = isResultUnknown && !isOfflineNetworkFailure(error);
-    if (isReadDue || isApiErrorCode(error, "no_snapshot")) {
+    const isOutdated = (["no_snapshot", "snapshot_not_found"] as const).some((code) =>
+      isApiErrorCode(error, code),
+    );
+    if (isReadDue || isOutdated || isGone(error)) {
       void queryClient.refetchQueries({ queryKey: flightDetailQueryKey(flightId) });
     }
   };
+  const startMark = () => {
+    closeErrorToast(markToastId);
+    setMarkError(null);
+    return { readNumber: nextReadNumber() };
+  };
 
   const markMutation = useMutation({
-    mutationFn: async (snapshotId: string) =>
+    mutationFn: async ({ snapshotId }: { snapshotId: string; name: string }) =>
       unwrapApiResult(
         await inSession(
           markFlightBriefed({ path: { id: flightId }, body: { snapshot_id: snapshotId } }),
         ),
       ),
-    onMutate: () => {
-      dismissMarkToast();
-      setMarkError(null);
-      return { readNumber: nextReadNumber() };
-    },
+    onMutate: startMark,
     onSuccess: (updated, _variables, { readNumber }) => {
-      dismissMarkToast();
       setMarkError(null);
       storeFlight(updated, readNumber);
       void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
-    onError: (error) => {
+    onError: (error, { name }) => {
       if (error instanceof SessionEndedError) {
         return;
       }
       console.error("Failed to save briefing mark:", error);
-      showMarkError("mark", error);
+      showMarkError("mark", name, error);
     },
   });
 
   const unmarkMutation = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (_name: string) =>
       unwrapApiResult(await inSession(unmarkFlightBriefed({ path: { id: flightId } }))),
-    onMutate: () => {
-      dismissMarkToast();
-      setMarkError(null);
-      return { readNumber: nextReadNumber() };
-    },
+    onMutate: startMark,
     onSuccess: (updated, _variables, { readNumber }) => {
-      dismissMarkToast();
       setMarkError(null);
       storeFlight(updated, readNumber);
       void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
     },
-    onError: (error) => {
+    onError: (error, name) => {
       if (error instanceof SessionEndedError) {
         return;
       }
       console.error("Failed to clear briefing mark:", error);
-      showMarkError("unmark", error);
+      showMarkError("unmark", name, error);
     },
   });
 
-  const wasLeft = useWasLeft();
-  const reportLateFailure = useLateFailure();
   const deleteMutation = useMutation({
     // the name is for a late failure, when the page may hold no flight
     mutationFn: async (_name: string) => {
@@ -649,6 +686,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         unwrapApiResult(result);
       }
     },
+    onMutate: () => closeErrorToast(deleteFlightToastId(flightId)),
     onSuccess: () => {
       setDeleteDialogOpen(false);
       forgetFlight(flightId, queryClient);
@@ -662,17 +700,19 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         return;
       }
       console.error("Failed to delete flight:", error);
-      const isGone = isApiErrorStatus(error, 404);
-      if (isGone) {
+      const isDeleted = isApiErrorStatus(error, 404);
+      if (isDeleted) {
         removeFromLists(flightId, queryClient);
         // the page may be left without closing the dialog, which forgets the flight
         void queryClient.invalidateQueries({ queryKey: flightDetailQueryKey(flightId) });
       }
-      if (isGone || isUnanswered(error)) {
+      if (isDeleted || isUnanswered(error)) {
         readFlightLists(queryClient);
       }
-      reportLateFailure(error, () => lateDeleteFailureMessage(error, name));
-      if (wasLeft.current && isGone) {
+      reportLateFailure(deleteFlightToastId(flightId), error, () =>
+        lateDeleteFailureMessage(error, name),
+      );
+      if (wasLeft.current && isDeleted) {
         forgetFlight(flightId, queryClient);
       }
     },
@@ -744,34 +784,15 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         : flightQuery.data && !flightQuery.data.briefed_snapshot_id),
   );
 
-  // closes this flight's toast when the page leaves it
-  useEffect(
-    () => () => {
-      if (markToastIdRef.current) {
-        toast.close(markToastIdRef.current);
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    if (markErrorResolved && markError?.toastId) {
-      toast.close(markError.toastId);
-      if (markToastIdRef.current === markError.toastId) {
-        markToastIdRef.current = null;
-      }
-    }
-  }, [markError, markErrorResolved]);
-
   const handleManualRefresh = () => {
     userActionRef.current = "refresh";
-    refreshMutation.mutate();
+    refreshMutation.mutate(formatFlightTitle(flightQuery.data ?? {}));
   };
 
   const handleRetryRefresh = () => {
     userActionRef.current = "retry";
     if (baseTrust.failureSource === "refresh") {
-      refreshMutation.mutate();
+      refreshMutation.mutate(formatFlightTitle(flightQuery.data ?? {}));
     } else {
       markFlightRetrying(flightId);
       void flightQuery.refetch({ cancelRefetch: true });
@@ -781,7 +802,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const handleCancel = () => {
     if (job) {
       userActionRef.current = "cancel";
-      cancelMutation.mutate(job.id);
+      cancelMutation.mutate({ jobId: job.id, name: formatFlightTitle(flightQuery.data ?? {}) });
     }
   };
 
@@ -1017,11 +1038,17 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   // a failed read and a refused refresh are two causes, each with its own notice
   const isFetchFailure = baseTrust.failureSource === "fetch";
   const isReadFailed = baseTrust.bannerMode === "refresh_failed" && isFetchFailure;
-  // otherwise a banner which says more takes the place of the request's own notice
+  // the request's own notice shows unless a banner says more; the offline banner does not say what
+  // became of a request
   const isRequestNoticeShown =
-    requestFailure !== null && (baseTrust.bannerMode === "none" || isReadFailed);
+    requestFailure !== null &&
+    (baseTrust.bannerMode === "none" || baseTrust.bannerMode === "offline" || isReadFailed);
   const refusal = requestFailure !== RUN_FAILED_MESSAGE ? requestFailure : null;
-  const bannerRefusal = isReadFailed ? null : refusal;
+  const isAerodromeMissing = isAerodromeGone(job);
+  const goneRefusal = isAerodromeMissing ? goneAerodromeMessage(flight.target_aerodrome) : null;
+  const bannerRefusal = isReadFailed ? null : (refusal ?? goneRefusal);
+  const canRetryRequest = requestFailure === null || Boolean(failedRequest?.canRetry);
+  const canRefresh = canRetryRequest && !isAerodromeMissing;
   // the seconds stay outside the live region, so that they are not read out one by one
   const cooldownNotice = cooldown ? (
     <RunNotice
@@ -1084,6 +1111,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         isPending={deleteMutation.isPending}
         errorMessage={deleteError}
         isAlreadyDeleted={isApiErrorStatus(deleteMutation.error, 404)}
+        isSessionExpired={isSessionExpired}
         onConfirm={() => deleteMutation.mutate(flightTitle)}
       />
       <EditFlightDialog
@@ -1121,7 +1149,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       ? { title: "Checking weather", detail: "Starting the check." }
       : baseTrust.isOutdated
         ? { title: "Check finished", detail: "Loading the briefing..." }
-        : firstRunNotice(job, isUnknown);
+        : firstRunNotice(job, isUnknown, flight.target_aerodrome);
     const runAction = (
       <Button
         type="button"
@@ -1129,7 +1157,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         onClick={handleManualRefresh}
         className="min-h-11 px-4 font-semibold"
       >
-        {job?.state === "canceled" || !job ? "Check weather" : "Try again"}
+        {job?.state === "canceled" || !job || isAerodromeGone(job) ? "Check weather" : "Try again"}
       </Button>
     );
     const aerodrome = flight.target_aerodrome ?? "the aerodrome";
@@ -1230,7 +1258,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
                 {isUnknown ? checkStatusButton : null}
                 {cancelButton}
               </>
-            ) : job?.state === "succeeded" ? null : (
+            ) : job?.state === "succeeded" || !canRetryRequest ? null : (
               runAction
             )
           }
@@ -1266,10 +1294,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const hasExceedsRed = checkFindings.some((finding) => finding.exceeds_red);
   const sortedChecks = sortFindingsForDisplay(checkFindings, deviceNow, forceStale);
   const isEndedBeforeDeparture = isGreenEndedBeforeDeparture(snapshot, flight.etd_utc, deviceNow);
-  // changed profiles say nothing about the age of the weather data
-  const isWeatherStale = baseTrust.isForcedByProfilesOnly
-    ? checkFindings.some((finding) => resolveEffectiveFindingRating(finding, deviceNow).isStale)
-    : effectiveDirection.isStale;
+  // only a passed end makes data old: other causes of a stale GREEN have their own notices
+  const isWeatherStale = checkFindings.some(
+    (finding) => finding.stale_at && resolveEffectiveFindingRating(finding, deviceNow).isStale,
+  );
   const decisiveFinding = sortedChecks[0] ?? null;
 
   const hasUnverifiedRef = snapshot.references.some((ref) => ref.unverified);
@@ -1432,6 +1460,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             baseTrust.failureSource === "refresh" && (isCoolingDown || baseTrust.isOutdated)
           }
           refusal={bannerRefusal}
+          canRetry={isFetchFailure || canRefresh}
           onRetry={handleRetryRefresh}
         />
       ) : null}
@@ -1444,18 +1473,20 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           title={RUN_FAILED_MESSAGE}
           detail={refusal}
           actions={
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isRefreshBlocked}
-              onClick={() => {
-                userActionRef.current = "retry";
-                refreshMutation.mutate();
-              }}
-              className="min-h-11 bg-background px-4 font-semibold text-foreground"
-            >
-              Retry
-            </Button>
+            canRetryRequest ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isRefreshBlocked}
+                onClick={() => {
+                  userActionRef.current = "retry";
+                  refreshMutation.mutate(flightTitle);
+                }}
+                className="min-h-11 bg-background px-4 font-semibold text-foreground"
+              >
+                Retry
+              </Button>
+            ) : null
           }
         />
       ) : null}
@@ -1658,8 +1689,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         isSlowPending={isMarkSlow}
         errorMessage={markError && !markErrorResolved ? markError.message : null}
         timeDisplay={timeDisplay}
-        onMark={() => markMutation.mutate(snapshot.id)}
-        onUnmark={() => unmarkMutation.mutate()}
+        onMark={() => markMutation.mutate({ snapshotId: snapshot.id, name: flightTitle })}
+        onUnmark={() => unmarkMutation.mutate(flightTitle)}
       />
 
       <FindingDetailDrawer

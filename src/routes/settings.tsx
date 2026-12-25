@@ -24,6 +24,7 @@ import {
   type Units,
   type WindUnit,
 } from "@/api";
+import { LockedFields } from "@/components/locked-fields";
 import { isRegistrationEffectiveUnverified } from "@/components/profiles/aircraft-status";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
@@ -45,11 +46,16 @@ import {
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import {
+  explainErrorCode,
   extractErrorMessage,
   extractValidationMessages,
+  isApiErrorStatus,
+  isUnanswered,
+  rejectionReason,
   saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { closeErrorToast } from "@/lib/error-toast";
 import { parseStrictInteger } from "@/lib/numbers";
 import {
   AIRCRAFT_TYPES_QUERY_KEY,
@@ -60,6 +66,7 @@ import {
 } from "@/lib/query-keys";
 import { useOptionalTheme } from "@/lib/theme";
 import { formatAviationTime } from "@/lib/time";
+import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 const NONE_AIRCRAFT_VALUE = "__none__";
@@ -166,6 +173,22 @@ function groupPinsByAerodrome(pins: readonly StationPin[]): Array<[string, Stati
   return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
 }
 
+const TOAST_ID = "save:settings";
+
+function lateFailureMessage(error: unknown): string {
+  if (isUnanswered(error)) {
+    return "Your settings may have been saved. Check them before you save again.";
+  }
+  if (isApiErrorStatus(error, 401)) {
+    return "Your settings were not saved, as your session expired. Sign in again and save them again.";
+  }
+  const rejected = rejectionReason(error);
+  if (rejected) {
+    return `Your settings were not saved. ${rejected} Correct them and save again.`;
+  }
+  return `Your settings were not saved. ${explainErrorCode(error) ?? "Open Settings and save them again."}`;
+}
+
 export function SettingsPage() {
   const queryClient = useQueryClient();
   const themeController = useOptionalTheme();
@@ -194,8 +217,10 @@ export function SettingsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  const reportLateFailure = useLateFailure();
   const saveMutation = useSessionMutation<Settings, SettingsPatch>({
     mutationFn: async (patch) => unwrapApiResult(await patchSettings({ body: patch })),
+    onMutate: () => closeErrorToast(TOAST_ID),
     onSuccess: (updated) => {
       setEditedDraft(null);
       setFormError(null);
@@ -207,6 +232,13 @@ export function SettingsPage() {
       toast.add({ title: "Settings saved" });
     },
     onError: (error) => {
+      if (isUnanswered(error)) {
+        void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
+      } else if (explainErrorCode(error)) {
+        void queryClient.invalidateQueries({ queryKey: REGISTRATIONS_QUERY_KEY });
+      }
+      reportLateFailure(TOAST_ID, error, () => lateFailureMessage(error));
       setSavedNotice(false);
       setFormError(saveFailureMessage(error, "Could not save settings."));
     },
@@ -352,416 +384,427 @@ export function SettingsPage() {
       ) : null}
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
-        <section
-          aria-label="Profile and appearance"
-          className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
-        >
-          <h2 className="mb-4 text-base font-bold tracking-tight">Display & Time</h2>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="settings-display-name">Display name</FieldLabel>
-              <Input
-                id="settings-display-name"
-                type="text"
-                value={draft.displayName}
-                onChange={(event) => {
-                  updateDraft((prev) => ({ ...prev, displayName: event.target.value }));
-                }}
-                placeholder="Pilot name shown in the navigation sidebar"
-                className="min-h-11"
-              />
-            </Field>
-
-            <FieldSet className="gap-2">
-              <FieldLegend variant="label">Theme</FieldLegend>
-              <div className="grid grid-cols-3 gap-2">
-                {THEME_OPTIONS.map((option) => {
-                  const selected = draft.theme === option.value;
-                  return (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant={selected ? "default" : "outline"}
-                      aria-pressed={selected}
-                      onClick={() => handleThemeChange(option.value)}
-                      className="min-h-11"
-                    >
-                      {option.label}
-                    </Button>
-                  );
-                })}
-              </div>
-              <FieldDescription>
-                Switches immediately on this device and persists when saved.
-              </FieldDescription>
-            </FieldSet>
-
-            <FieldSet className="gap-2">
-              <FieldLegend variant="label">Time display</FieldLegend>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {TIME_DISPLAY_OPTIONS.map((option) => {
-                  const selected = draft.timeDisplay === option.value;
-                  return (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant={selected ? "default" : "outline"}
-                      aria-pressed={selected}
-                      onClick={() => {
-                        updateDraft((prev) => ({ ...prev, timeDisplay: option.value }));
-                      }}
-                      className="min-h-11"
-                    >
-                      {option.label}
-                    </Button>
-                  );
-                })}
-              </div>
-              <div className="mt-1 flex items-center gap-2 rounded-lg border border-border bg-surface-subtle px-3 py-2 text-xs text-muted-foreground">
-                <Clock className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Preview:</span>
-                <span
-                  data-testid="time-display-preview"
-                  className="font-mono font-semibold text-foreground tabular-nums"
-                >
-                  {formatAviationTime(TIME_PREVIEW_INSTANT, draft.timeDisplay)}
-                </span>
-              </div>
-            </FieldSet>
-          </FieldGroup>
-        </section>
-
-        <section
-          aria-label="Units"
-          className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
-        >
-          <h2 className="mb-4 text-base font-bold tracking-tight">Units</h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <Field>
-              <FieldLabel htmlFor="unit-distance">Distance</FieldLabel>
-              <Select
-                items={DISTANCE_OPTIONS}
-                value={draft.units.distance}
-                onValueChange={(value) => {
-                  const match = DISTANCE_OPTIONS.find((item) => item.value === value);
-                  if (!match) return;
-                  updateDraft((prev) => ({
-                    ...prev,
-                    units: { ...prev.units, distance: match.value },
-                  }));
-                }}
-              >
-                <SelectTrigger id="unit-distance" className="min-h-11 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {DISTANCE_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value} className="min-h-11">
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="unit-altitude">Altitude</FieldLabel>
-              <Select
-                items={ALTITUDE_OPTIONS}
-                value={draft.units.altitude}
-                onValueChange={(value) => {
-                  const match = ALTITUDE_OPTIONS.find((item) => item.value === value);
-                  if (!match) return;
-                  updateDraft((prev) => ({
-                    ...prev,
-                    units: { ...prev.units, altitude: match.value },
-                  }));
-                }}
-              >
-                <SelectTrigger id="unit-altitude" className="min-h-11 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ALTITUDE_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value} className="min-h-11">
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="unit-wind">Wind</FieldLabel>
-              <Select
-                items={WIND_OPTIONS}
-                value={draft.units.wind}
-                onValueChange={(value) => {
-                  const match = WIND_OPTIONS.find((item) => item.value === value);
-                  if (!match) return;
-                  updateDraft((prev) => ({ ...prev, units: { ...prev.units, wind: match.value } }));
-                }}
-              >
-                <SelectTrigger id="unit-wind" className="min-h-11 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {WIND_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value} className="min-h-11">
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="unit-mass">Mass</FieldLabel>
-              <Select
-                items={MASS_OPTIONS}
-                value={draft.units.mass}
-                onValueChange={(value) => {
-                  const match = MASS_OPTIONS.find((item) => item.value === value);
-                  if (!match) return;
-                  updateDraft((prev) => ({ ...prev, units: { ...prev.units, mass: match.value } }));
-                }}
-              >
-                <SelectTrigger id="unit-mass" className="min-h-11 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MASS_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value} className="min-h-11">
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="unit-fuel">Fuel</FieldLabel>
-              <Select
-                items={FUEL_OPTIONS}
-                value={draft.units.fuel}
-                onValueChange={(value) => {
-                  const match = FUEL_OPTIONS.find((item) => item.value === value);
-                  if (!match) return;
-                  updateDraft((prev) => ({ ...prev, units: { ...prev.units, fuel: match.value } }));
-                }}
-              >
-                <SelectTrigger id="unit-fuel" className="min-h-11 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {FUEL_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value} className="min-h-11">
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="unit-temperature">Temperature</FieldLabel>
-              <Select
-                items={TEMPERATURE_OPTIONS}
-                value={draft.units.temperature}
-                onValueChange={(value) => {
-                  const match = TEMPERATURE_OPTIONS.find((item) => item.value === value);
-                  if (!match) return;
-                  updateDraft((prev) => ({
-                    ...prev,
-                    units: { ...prev.units, temperature: match.value },
-                  }));
-                }}
-              >
-                <SelectTrigger id="unit-temperature" className="min-h-11 w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {TEMPERATURE_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value} className="min-h-11">
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          </div>
-        </section>
-
-        <section
-          aria-label="Departure window and preferred aircraft"
-          className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
-        >
-          <h2 className="mb-4 text-base font-bold tracking-tight">
-            Flight Defaults & Preferred Aircraft
-          </h2>
-          <FieldGroup>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <LockedFields isLocked={saveMutation.isPending}>
+          <section
+            aria-label="Profile and appearance"
+            className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
+          >
+            <h2 className="mb-4 text-base font-bold tracking-tight">Display & Time</h2>
+            <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="etd-before-min">Window before ETD (minutes)</FieldLabel>
+                <FieldLabel htmlFor="settings-display-name">Display name</FieldLabel>
                 <Input
-                  id="etd-before-min"
-                  type="number"
-                  min={0}
-                  step={1}
-                  inputMode="numeric"
-                  value={draft.etdBeforeMin}
+                  id="settings-display-name"
+                  type="text"
+                  value={draft.displayName}
                   onChange={(event) => {
-                    updateDraft((prev) => ({ ...prev, etdBeforeMin: event.target.value }));
+                    updateDraft((prev) => ({ ...prev, displayName: event.target.value }));
                   }}
-                  placeholder="Default (blank)"
-                  className="min-h-11 font-mono tabular-nums"
+                  placeholder="Pilot name shown in the navigation sidebar"
+                  className="min-h-11"
                 />
               </Field>
 
-              <Field>
-                <FieldLabel htmlFor="etd-after-min">Window after ETD (minutes)</FieldLabel>
-                <Input
-                  id="etd-after-min"
-                  type="number"
-                  min={0}
-                  step={1}
-                  inputMode="numeric"
-                  value={draft.etdAfterMin}
-                  onChange={(event) => {
-                    updateDraft((prev) => ({ ...prev, etdAfterMin: event.target.value }));
-                  }}
-                  placeholder="Default (blank)"
-                  className="min-h-11 font-mono tabular-nums"
-                />
-              </Field>
-            </div>
-
-            <Field>
-              <FieldLabel htmlFor="preferred-aircraft">
-                <Star className="size-4 text-star" aria-hidden="true" />
-                <span>Preferred aircraft</span>
-              </FieldLabel>
-              {registrationsQuery.isError && !registrationsQuery.data ? (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-                >
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      {extractErrorMessage(
-                        registrationsQuery.error,
-                        "Could not load aircraft registrations.",
-                      )}
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void registrationsQuery.refetch()}
-                    className="min-h-11"
-                  >
-                    Retry
-                  </Button>
+              <FieldSet className="gap-2">
+                <FieldLegend variant="label">Theme</FieldLegend>
+                <div className="grid grid-cols-3 gap-2">
+                  {THEME_OPTIONS.map((option) => {
+                    const selected = draft.theme === option.value;
+                    return (
+                      <Button
+                        key={option.value}
+                        type="button"
+                        variant={selected ? "default" : "outline"}
+                        aria-pressed={selected}
+                        onClick={() => handleThemeChange(option.value)}
+                        className="min-h-11"
+                      >
+                        {option.label}
+                      </Button>
+                    );
+                  })}
                 </div>
-              ) : (
+                <FieldDescription>
+                  Switches immediately on this device and persists when saved.
+                </FieldDescription>
+              </FieldSet>
+
+              <FieldSet className="gap-2">
+                <FieldLegend variant="label">Time display</FieldLegend>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {TIME_DISPLAY_OPTIONS.map((option) => {
+                    const selected = draft.timeDisplay === option.value;
+                    return (
+                      <Button
+                        key={option.value}
+                        type="button"
+                        variant={selected ? "default" : "outline"}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          updateDraft((prev) => ({ ...prev, timeDisplay: option.value }));
+                        }}
+                        className="min-h-11"
+                      >
+                        {option.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+                <div className="mt-1 flex items-center gap-2 rounded-lg border border-border bg-surface-subtle px-3 py-2 text-xs text-muted-foreground">
+                  <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Preview:</span>
+                  <span
+                    data-testid="time-display-preview"
+                    className="font-mono font-semibold text-foreground tabular-nums"
+                  >
+                    {formatAviationTime(TIME_PREVIEW_INSTANT, draft.timeDisplay)}
+                  </span>
+                </div>
+              </FieldSet>
+            </FieldGroup>
+          </section>
+
+          <section
+            aria-label="Units"
+            className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
+          >
+            <h2 className="mb-4 text-base font-bold tracking-tight">Units</h2>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <Field>
+                <FieldLabel htmlFor="unit-distance">Distance</FieldLabel>
                 <Select
-                  items={aircraftItems}
-                  value={draft.preferredRegistrationId}
+                  items={DISTANCE_OPTIONS}
+                  value={draft.units.distance}
                   onValueChange={(value) => {
-                    if (typeof value !== "string") return;
-                    updateDraft((prev) => ({ ...prev, preferredRegistrationId: value }));
+                    const match = DISTANCE_OPTIONS.find((item) => item.value === value);
+                    if (!match) return;
+                    updateDraft((prev) => ({
+                      ...prev,
+                      units: { ...prev.units, distance: match.value },
+                    }));
                   }}
                 >
-                  <SelectTrigger id="preferred-aircraft" className="min-h-11 w-full">
+                  <SelectTrigger id="unit-distance" className="min-h-11 w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {aircraftItems.map((option) => (
+                    {DISTANCE_OPTIONS.map((option) => (
                       <SelectItem key={option.value} value={option.value} className="min-h-11">
                         {option.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-              )}
-              {typesQuery.isError && !typesQuery.data ? (
-                <ReadFailedNotice
-                  subject="aircraft types"
-                  hasData={false}
-                  isRetrying={typesQuery.isFetching}
-                  onRetry={() => void typesQuery.refetch()}
-                />
-              ) : null}
-              {(registrationsQuery.isError && registrationsQuery.data) ||
-              (typesQuery.isError && typesQuery.data) ? (
-                <ReadFailedNotice
-                  subject="aircraft list"
-                  isRetrying={registrationsQuery.isFetching || typesQuery.isFetching}
-                  onRetry={() => {
-                    void registrationsQuery.refetch();
-                    void typesQuery.refetch();
-                  }}
-                />
-              ) : null}
-              <FieldDescription>
-                Pre-fills new flights and quick checks with your starred active registration,
-                falling back to the most recently used active aircraft.
-              </FieldDescription>
-              {registrationsQuery.data?.preferred_inactive ? (
-                <p
-                  role="status"
-                  className="rounded-lg border border-dashed border-info-border bg-info-bg px-3 py-2 text-xs text-foreground"
-                >
-                  Your previously preferred registration is inactive; flight pickers currently fall
-                  back to the most recently used active aircraft.
-                </p>
-              ) : null}
-            </Field>
-          </FieldGroup>
-        </section>
+              </Field>
 
-        {formError ? (
-          <div
-            role="alert"
-            className="flex flex-col gap-1.5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-          >
-            <div className="flex items-center gap-2 font-semibold">
-              <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-              <span>{formError}</span>
+              <Field>
+                <FieldLabel htmlFor="unit-altitude">Altitude</FieldLabel>
+                <Select
+                  items={ALTITUDE_OPTIONS}
+                  value={draft.units.altitude}
+                  onValueChange={(value) => {
+                    const match = ALTITUDE_OPTIONS.find((item) => item.value === value);
+                    if (!match) return;
+                    updateDraft((prev) => ({
+                      ...prev,
+                      units: { ...prev.units, altitude: match.value },
+                    }));
+                  }}
+                >
+                  <SelectTrigger id="unit-altitude" className="min-h-11 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ALTITUDE_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="min-h-11">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="unit-wind">Wind</FieldLabel>
+                <Select
+                  items={WIND_OPTIONS}
+                  value={draft.units.wind}
+                  onValueChange={(value) => {
+                    const match = WIND_OPTIONS.find((item) => item.value === value);
+                    if (!match) return;
+                    updateDraft((prev) => ({
+                      ...prev,
+                      units: { ...prev.units, wind: match.value },
+                    }));
+                  }}
+                >
+                  <SelectTrigger id="unit-wind" className="min-h-11 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {WIND_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="min-h-11">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="unit-mass">Mass</FieldLabel>
+                <Select
+                  items={MASS_OPTIONS}
+                  value={draft.units.mass}
+                  onValueChange={(value) => {
+                    const match = MASS_OPTIONS.find((item) => item.value === value);
+                    if (!match) return;
+                    updateDraft((prev) => ({
+                      ...prev,
+                      units: { ...prev.units, mass: match.value },
+                    }));
+                  }}
+                >
+                  <SelectTrigger id="unit-mass" className="min-h-11 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MASS_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="min-h-11">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="unit-fuel">Fuel</FieldLabel>
+                <Select
+                  items={FUEL_OPTIONS}
+                  value={draft.units.fuel}
+                  onValueChange={(value) => {
+                    const match = FUEL_OPTIONS.find((item) => item.value === value);
+                    if (!match) return;
+                    updateDraft((prev) => ({
+                      ...prev,
+                      units: { ...prev.units, fuel: match.value },
+                    }));
+                  }}
+                >
+                  <SelectTrigger id="unit-fuel" className="min-h-11 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FUEL_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="min-h-11">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="unit-temperature">Temperature</FieldLabel>
+                <Select
+                  items={TEMPERATURE_OPTIONS}
+                  value={draft.units.temperature}
+                  onValueChange={(value) => {
+                    const match = TEMPERATURE_OPTIONS.find((item) => item.value === value);
+                    if (!match) return;
+                    updateDraft((prev) => ({
+                      ...prev,
+                      units: { ...prev.units, temperature: match.value },
+                    }));
+                  }}
+                >
+                  <SelectTrigger id="unit-temperature" className="min-h-11 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TEMPERATURE_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="min-h-11">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
             </div>
-            {validationMessages.length > 0 ? (
-              <ul className="list-disc pl-6 text-xs">
-                {validationMessages.map((msg, index) => (
-                  <li key={`${msg.code}-${msg.field ?? index}`}>
-                    {msg.field ? `${msg.field}: ` : ""}
-                    {msg.message}
-                  </li>
-                ))}
-              </ul>
+          </section>
+
+          <section
+            aria-label="Departure window and preferred aircraft"
+            className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
+          >
+            <h2 className="mb-4 text-base font-bold tracking-tight">
+              Flight Defaults & Preferred Aircraft
+            </h2>
+            <FieldGroup>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="etd-before-min">Window before ETD (minutes)</FieldLabel>
+                  <Input
+                    id="etd-before-min"
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    value={draft.etdBeforeMin}
+                    onChange={(event) => {
+                      updateDraft((prev) => ({ ...prev, etdBeforeMin: event.target.value }));
+                    }}
+                    placeholder="Default (blank)"
+                    className="min-h-11 font-mono tabular-nums"
+                  />
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="etd-after-min">Window after ETD (minutes)</FieldLabel>
+                  <Input
+                    id="etd-after-min"
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    value={draft.etdAfterMin}
+                    onChange={(event) => {
+                      updateDraft((prev) => ({ ...prev, etdAfterMin: event.target.value }));
+                    }}
+                    placeholder="Default (blank)"
+                    className="min-h-11 font-mono tabular-nums"
+                  />
+                </Field>
+              </div>
+
+              <Field>
+                <FieldLabel htmlFor="preferred-aircraft">
+                  <Star className="size-4 text-star" aria-hidden="true" />
+                  <span>Preferred aircraft</span>
+                </FieldLabel>
+                {registrationsQuery.isError && !registrationsQuery.data ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                  >
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        {extractErrorMessage(
+                          registrationsQuery.error,
+                          "Could not load aircraft registrations.",
+                        )}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void registrationsQuery.refetch()}
+                      className="min-h-11"
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : (
+                  <Select
+                    items={aircraftItems}
+                    value={draft.preferredRegistrationId}
+                    onValueChange={(value) => {
+                      if (typeof value !== "string") return;
+                      updateDraft((prev) => ({ ...prev, preferredRegistrationId: value }));
+                    }}
+                  >
+                    <SelectTrigger id="preferred-aircraft" className="min-h-11 w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {aircraftItems.map((option) => (
+                        <SelectItem key={option.value} value={option.value} className="min-h-11">
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {typesQuery.isError && !typesQuery.data ? (
+                  <ReadFailedNotice
+                    subject="aircraft types"
+                    hasData={false}
+                    isRetrying={typesQuery.isFetching}
+                    onRetry={() => void typesQuery.refetch()}
+                  />
+                ) : null}
+                {(registrationsQuery.isError && registrationsQuery.data) ||
+                (typesQuery.isError && typesQuery.data) ? (
+                  <ReadFailedNotice
+                    subject="aircraft list"
+                    isRetrying={registrationsQuery.isFetching || typesQuery.isFetching}
+                    onRetry={() => {
+                      void registrationsQuery.refetch();
+                      void typesQuery.refetch();
+                    }}
+                  />
+                ) : null}
+                <FieldDescription>
+                  Pre-fills new flights and quick checks with your starred active registration,
+                  falling back to the most recently used active aircraft.
+                </FieldDescription>
+                {registrationsQuery.data?.preferred_inactive ? (
+                  <p
+                    role="status"
+                    className="rounded-lg border border-dashed border-info-border bg-info-bg px-3 py-2 text-xs text-foreground"
+                  >
+                    Your previously preferred registration is inactive; flight pickers currently
+                    fall back to the most recently used active aircraft.
+                  </p>
+                ) : null}
+              </Field>
+            </FieldGroup>
+          </section>
+
+          {formError ? (
+            <div
+              role="alert"
+              className="flex flex-col gap-1.5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                <span>{formError}</span>
+              </div>
+              {validationMessages.length > 0 ? (
+                <ul className="list-disc pl-6 text-xs">
+                  {validationMessages.map((msg, index) => (
+                    <li key={`${msg.code}-${msg.field ?? index}`}>
+                      {msg.field ? `${msg.field}: ` : ""}
+                      {msg.message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              disabled={saveMutation.isPending}
+              className="min-h-11 gap-2 px-5 font-semibold"
+            >
+              <Save className="size-4" aria-hidden="true" />
+              <span>{saveMutation.isPending ? "Saving..." : "Save settings"}</span>
+            </Button>
+            {savedNotice ? (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground"
+              >
+                <Check className="size-4 text-primary" aria-hidden="true" />
+                <span>Saved</span>
+              </span>
             ) : null}
           </div>
-        ) : null}
-
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            type="submit"
-            disabled={saveMutation.isPending}
-            className="min-h-11 gap-2 px-5 font-semibold"
-          >
-            <Save className="size-4" aria-hidden="true" />
-            <span>{saveMutation.isPending ? "Saving..." : "Save settings"}</span>
-          </Button>
-          {savedNotice ? (
-            <span
-              role="status"
-              className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground"
-            >
-              <Check className="size-4 text-primary" aria-hidden="true" />
-              <span>Saved</span>
-            </span>
-          ) : null}
-        </div>
+        </LockedFields>
       </form>
 
       <section
@@ -800,9 +843,12 @@ export function SettingsPage() {
             Loading station pins...
           </p>
         ) : pinsQuery.isError && !pinsQuery.data ? (
-          <p role="alert" className="text-sm text-destructive">
-            {extractErrorMessage(pinsQuery.error, "Could not load station pins.")}
-          </p>
+          <ReadFailedNotice
+            subject="station pins"
+            hasData={false}
+            isRetrying={pinsQuery.isFetching}
+            onRetry={() => void pinsQuery.refetch()}
+          />
         ) : groupedPins.length === 0 ? (
           <p className="text-sm text-muted-foreground">No station pins configured yet.</p>
         ) : (

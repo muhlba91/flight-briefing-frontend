@@ -17,9 +17,9 @@ export type Error = {
 };
 
 /**
- * Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet.
+ * Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet. `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist. `reference_data_missing`: no reference data is loaded, nothing was created or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
  */
-export type ErrorCode = 'refresh_cooldown' | 'rate_limited' | 'briefing_queue_full' | 'stale_revision' | 'duplicate_aircraft_type_code' | 'duplicate_registration' | 'revision_not_confirmable' | 'aircraft_type_in_use' | 'no_snapshot';
+export type ErrorCode = 'refresh_cooldown' | 'rate_limited' | 'briefing_queue_full' | 'stale_revision' | 'duplicate_aircraft_type_code' | 'duplicate_registration' | 'revision_not_confirmable' | 'aircraft_type_in_use' | 'no_snapshot' | 'aerodrome_not_found' | 'registration_not_found' | 'aircraft_type_not_found' | 'snapshot_not_found' | 'reference_data_missing' | 'request_timeout' | 'csrf_rejected' | 'account_not_allowed';
 
 export type MessageSeverity = 'error' | 'warning';
 
@@ -28,6 +28,175 @@ export type PlausibilityMessage = {
     code: string;
     field?: string | null;
     message: string;
+};
+
+export type RoutePreviewRequest = {
+    /**
+     * content of the SkyDemon `.flightplan` file
+     */
+    flightplan_xml: string;
+    /**
+     * content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
+     */
+    gpx_xml?: string | null;
+    /**
+     * the aircraft of the times, instead of the one of the file; `null` keeps the one of the file
+     */
+    registration_id?: string | null;
+    /**
+     * the departure time, instead of the one of the file; `null` keeps the one of the file
+     */
+    etd_utc?: string | null;
+    /**
+     * the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate
+     */
+    alternate_icao?: string | null;
+};
+
+export type RoutePointKind = 'aerodrome' | 'reporting_point' | 'town' | 'unknown';
+
+/**
+ * `fl` is a flight level, with `altitude_ft` as its number times 100
+ */
+export type RouteAltitudeRef = 'amsl' | 'fl';
+
+export type RouteTasSource = 'cruise_profile' | 'cruise_profile_clamped' | 'aircraft_cruise_default';
+
+export type RouteAircraftSource = 'requested' | 'flightplan' | 'preferred' | 'last_used';
+
+export type RouteWarningCode = 'missing_etd' | 'etd_in_past' | 'unmatched_registration' | 'no_aircraft' | 'aircraft_unverified' | 'cruise_profile_fallback' | 'altitude_outside_cruise_table' | 'no_cruise_speed' | 'unknown_aerodrome' | 'aerodrome_code_mismatch' | 'alternate_equals_destination' | 'invalid_name' | 'reference_data_not_current' | 'ambiguous_aerodrome';
+
+export type RoutePoint = {
+    /**
+     * 0 for the departure
+     */
+    seq: number;
+    name?: string | null;
+    /**
+     * designator of the `.gpx` file
+     */
+    code?: string | null;
+    /**
+     * aerodrome code of the reference data; a departure or destination without data keeps the code which the `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+     */
+    icao?: string | null;
+    lat: number;
+    lon: number;
+    kind: RoutePointKind;
+    /**
+     * the point is an aerodrome of the reference data
+     */
+    reference_data: boolean;
+};
+
+export type RouteAlternate = {
+    name?: string | null;
+    /**
+     * the chosen code, else the aerodrome code of the reference data; without data the code which the `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+     */
+    icao?: string | null;
+    /**
+     * null when only the code is known
+     */
+    lat?: number | null;
+    /**
+     * null when only the code is known
+     */
+    lon?: number | null;
+    reference_data: boolean;
+};
+
+export type RouteLeg = {
+    /**
+     * 1 for the first leg; the leg runs from point `seq - 1` to point `seq`
+     */
+    seq: number;
+    altitude_ft: number;
+    altitude_ref: RouteAltitudeRef;
+    /**
+     * great circle distance, not rounded
+     */
+    distance_nm: number;
+    /**
+     * initial true course
+     */
+    course_deg: number;
+    tas_kt?: number | null;
+    tas_source?: RouteTasSource | null;
+    /**
+     * still air time, not rounded
+     */
+    ete_min?: number | null;
+};
+
+export type RouteTotals = {
+    /**
+     * departure to destination, not rounded
+     */
+    distance_nm: number;
+    /**
+     * still air time, rounded up to whole minutes
+     */
+    ete_min?: number | null;
+    eta_utc?: string | null;
+    /**
+     * wind is not included
+     */
+    eta_basis: 'still_air';
+    /**
+     * destination to alternate
+     */
+    alternate_distance_nm?: number | null;
+    alternate_ete_min?: number | null;
+    alternate_eta_utc?: string | null;
+};
+
+export type RouteAircraft = {
+    registration_id: string;
+    registration: string;
+    type_code: string;
+    source: RouteAircraftSource;
+    unverified: boolean;
+};
+
+export type RouteWarning = {
+    code: RouteWarningCode;
+    message: string;
+};
+
+export type RoutePreview = {
+    name: string;
+    /**
+     * the name is the one of the `.gpx` file, not built from departure and destination
+     */
+    name_from_file: boolean;
+    /**
+     * departure, points along the route and destination
+     */
+    points: Array<RoutePoint>;
+    legs: Array<RouteLeg>;
+    totals: RouteTotals;
+    departure: RoutePoint;
+    destination: RoutePoint;
+    alternate?: RouteAlternate | null;
+    /**
+     * the departure time of the arrival times
+     */
+    etd_utc?: string | null;
+    /**
+     * departure time of the file
+     */
+    file_etd_utc?: string | null;
+    /**
+     * aircraft of the file
+     */
+    file_registration?: string | null;
+    /**
+     * cruise setting of the file
+     */
+    file_cruise_setting?: string | null;
+    aircraft?: RouteAircraft | null;
+    warnings: Array<RouteWarning>;
 };
 
 export type ValidationError = {
@@ -85,10 +254,16 @@ export type Settings = {
 };
 
 export type SettingsPatch = {
+    /**
+     * `null` or an empty text removes it, a missing field stays as it is
+     */
     display_name?: string | null;
     units?: Units;
     time_display?: TimeDisplay;
     theme?: Theme;
+    /**
+     * `null` removes it, a missing field stays as it is
+     */
     etd_default_rule?: EtdDefaultRule | null;
     preferred_registration_id?: string | null;
     clear_preferred_registration?: boolean;
@@ -655,6 +830,9 @@ export type SnapshotInput = {
     valid_from?: string | null;
     valid_to?: string | null;
     fetched_at?: string | null;
+    /**
+     * with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
+     */
     expected_at?: string | null;
     distance_nm?: number | null;
     bearing_deg?: number | null;
@@ -685,6 +863,9 @@ export type InputsStatusMissingItem = {
     subject: string;
     source: string;
     status: InputStatus;
+    /**
+     * with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
+     */
     expected_at?: string | null;
     substitute?: string | null;
 };
@@ -774,6 +955,10 @@ export type BriefingStatus = {
 
 export type BriefingJobList = {
     items: Array<BriefingJobListItem>;
+    /**
+     * true when older entries exist beyond `limit`
+     */
+    has_more: boolean;
 };
 
 export type BriefingJobListItem = {
@@ -862,6 +1047,10 @@ export type FlightSummary = {
 
 export type FlightList = {
     items: Array<FlightSummary>;
+    /**
+     * true when older entries exist beyond `limit`
+     */
+    has_more: boolean;
 };
 
 export type FlightDetail = {
@@ -999,10 +1188,6 @@ export type AuthLoginErrors = {
      */
     422: ValidationError;
     /**
-     * too many requests
-     */
-    429: Error;
-    /**
      * the request failed
      */
     default: Error;
@@ -1036,10 +1221,6 @@ export type AuthCallbackErrors = {
      * validation or plausibility rules failed
      */
     422: ValidationError;
-    /**
-     * too many requests
-     */
-    429: Error;
     /**
      * the request failed
      */
@@ -2042,7 +2223,7 @@ export type ListFlightsData = {
     path?: never;
     query?: {
         /**
-         * Maximum number of flights to return (1 to 200, default 50)
+         * Maximum number of flights to return (1 to 200, default 50); values outside this range return 422
          */
         limit?: number;
     };
@@ -2100,7 +2281,7 @@ export type CreateFlightErrors = {
      */
     422: ValidationError;
     /**
-     * the queue of briefing runs is full, nothing was created or queued
+     * nothing was created or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
      */
     503: Error;
     /**
@@ -2119,6 +2300,51 @@ export type CreateFlightResponses = {
 };
 
 export type CreateFlightResponse = CreateFlightResponses[keyof CreateFlightResponses];
+
+export type PreviewRouteData = {
+    body: RoutePreviewRequest;
+    path?: never;
+    query?: never;
+    url: '/api/routes/preview';
+};
+
+export type PreviewRouteErrors = {
+    /**
+     * the request failed
+     */
+    400: Error;
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * the request failed
+     */
+    413: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type PreviewRouteError = PreviewRouteErrors[keyof PreviewRouteErrors];
+
+export type PreviewRouteResponses = {
+    /**
+     * the route with its distances and times
+     */
+    200: RoutePreview;
+};
+
+export type PreviewRouteResponse = PreviewRouteResponses[keyof PreviewRouteResponses];
 
 export type DeleteFlightData = {
     body?: never;
@@ -2268,7 +2494,7 @@ export type RefreshFlightErrors = {
      */
     429: Error;
     /**
-     * the queue of briefing runs is full, nothing was created or queued
+     * nothing was created or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
      */
     503: Error;
     /**
@@ -2378,7 +2604,7 @@ export type ListBriefingJobsData = {
     path?: never;
     query?: {
         /**
-         * Maximum number of runs to return (1 to 200, default 50)
+         * Maximum number of runs to return (1 to 200, default 50); values outside this range return 422
          */
         limit?: number;
     };

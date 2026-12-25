@@ -27,11 +27,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  explainErrorCode,
   isApiErrorCode,
+  isApiErrorStatus,
+  isGone,
   isUnanswered,
+  noLongerExists,
   saveFailureMessage,
+  sessionExpiredFailure,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { closeErrorToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
@@ -215,9 +221,15 @@ function lateFailureMessage(error: unknown, name: string): string {
   if (isUnanswered(error)) {
     return `${name} may have been confirmed. Check its status in your aircraft list.`;
   }
+  if (isApiErrorStatus(error, 401)) {
+    return sessionExpiredFailure(name, "confirmed", "confirm");
+  }
+  if (isGone(error)) {
+    return noLongerExists(name, "it was not confirmed");
+  }
   return isApiErrorCode(error, "revision_not_confirmable")
     ? `${name} was not confirmed, as the revision was already confirmed or replaced. Review the latest one.`
-    : `Could not confirm ${name}. Review it again to confirm it.`;
+    : `Could not confirm ${name}. ${explainErrorCode(error) ?? "Review it again to confirm it."}`;
 }
 
 function ConfirmAircraftDialogBody({
@@ -237,6 +249,7 @@ function ConfirmAircraftDialogBody({
   const [isConflict, setIsConflict] = useState(false);
 
   const reportLateFailure = useLateFailure();
+  const toastId = `confirm:${target.item.id}`;
   const confirmMutation = useSessionMutation<
     AircraftTypeDetail | RegistrationDetail,
     ConfirmTarget
@@ -262,17 +275,24 @@ function ConfirmAircraftDialogBody({
       onConfirmed();
       onClose();
     },
+    onMutate: () => closeErrorToast(toastId),
     onError: (error) => {
       const name = target.kind === "type" ? target.item.code : target.item.registration;
-      if (reportLateFailure(error, () => lateFailureMessage(error, name))) {
+      const gone = isGone(error);
+      if (gone || isUnanswered(error)) {
+        onReload();
+      }
+      if (reportLateFailure(toastId, error, () => lateFailureMessage(error, name))) {
         return;
       }
       const conflict = isApiErrorCode(error, "revision_not_confirmable");
-      setIsConflict(conflict);
+      setIsConflict(conflict || gone);
       setConfirmError(
-        conflict
-          ? "This revision was already confirmed or replaced. Reload and review the latest revision."
-          : saveFailureMessage(error, "Could not confirm revision."),
+        gone
+          ? noLongerExists(name, "it was not confirmed")
+          : conflict
+            ? "This revision was already confirmed or replaced. Reload and review the latest revision."
+            : saveFailureMessage(error, "Could not confirm revision."),
       );
     },
   });

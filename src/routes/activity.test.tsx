@@ -1,4 +1,4 @@
-import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   type BriefingJob,
   type BriefingJobListItem,
+  type Finding,
   type FlightDetail,
   type FlightSummary,
   getFlight,
@@ -30,6 +31,7 @@ import {
 } from "@/lib/quick-check-submit";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { setOnline } from "@/test/online";
 import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
 // the codes which the backend sends with a refused refresh
@@ -85,6 +87,22 @@ function run(state: BriefingJob["state"], id: string, overrides?: Partial<Briefi
   return makeRun(state, { id, ...overrides });
 }
 
+function greenCheck(staleAt: string): Finding {
+  return {
+    id: "f-vis",
+    kind: "check",
+    check_code: "visibility",
+    subject: "LZA1",
+    subject_role: "quick_check",
+    rating: "green",
+    basis: "legal",
+    exceeds_red: false,
+    reason: "Visibility 10 km",
+    stale_at: staleAt,
+    input_ids: [],
+  };
+}
+
 function greenFlight(): FlightDetail {
   return {
     id: FLIGHT_ID,
@@ -111,7 +129,7 @@ function greenFlight(): FlightDetail {
       computed: {},
       oldest_input_at: fromNow(-2),
       inputs: [],
-      findings: [],
+      findings: [greenCheck(fromNow(600))],
       not_checked: [],
       references: [],
     },
@@ -164,10 +182,10 @@ function open(items: () => BriefingJobListItem[], handler?: Handler, path = "/ac
         return jsonResponse(ME);
       }
       if (url.pathname === "/api/briefing-jobs") {
-        return jsonResponse({ items: items() });
+        return jsonResponse({ has_more: false, items: items() });
       }
       if (url.pathname === "/api/flights") {
-        return jsonResponse({ items: [summary(flight)] });
+        return jsonResponse({ has_more: false, items: [summary(flight)] });
       }
       if (url.pathname === `/api/flights/${FLIGHT_ID}`) {
         return jsonResponse(flight);
@@ -214,12 +232,6 @@ function greens(container: HTMLElement): number {
     container.querySelectorAll('[data-rating="green"]').length +
     screen.queryAllByText(/(● |\b\d+ )GREEN\b/).length
   );
-}
-
-function setOnline(online: boolean) {
-  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
-  onlineManager.setOnline(online);
-  window.dispatchEvent(new Event(online ? "online" : "offline"));
 }
 
 afterEach(() => {
@@ -273,7 +285,10 @@ describe("the activity list", () => {
   });
 
   test.each([
-    ["aerodrome_not_found", "The aerodrome is not in the current reference data."],
+    [
+      "aerodrome_not_found",
+      "The aerodrome is no longer in the reference data, so this flight cannot be checked.",
+    ],
     ["inputs_changed", "The flight or its reference data changed during the check."],
     ["internal_error", "The check stopped because of an internal error."],
     ["lease_expired", "The check stopped responding and was given up."],
@@ -342,7 +357,7 @@ describe("the activity list", () => {
 
     await act(() => saveFlightTexts(FLIGHT_ID, { title: "Evening hop" }, view.queryClient));
     const before = item(run("succeeded", "a01"));
-    await act(async () => answer(jsonResponse({ items: [before] })));
+    await act(async () => answer(jsonResponse({ has_more: false, items: [before] })));
 
     expect((await rows())[0]).toHaveTextContent("Evening hop");
   });
@@ -361,7 +376,7 @@ describe("the activity list", () => {
 
     expect(await screen.findByText("Loading activity...")).toBeInTheDocument();
     await waitFor(() => {
-      answer(jsonResponse({ items: [] }));
+      answer(jsonResponse({ has_more: false, items: [] }));
       expect(screen.getByText("No recent checks")).toBeInTheDocument();
     });
   });
@@ -640,8 +655,10 @@ describe("retry", () => {
     await view.user.click(within(first).getByRole("button", { name: "Retry" }));
     await view.user.click(await screen.findByRole("button", { name: "Start check" }));
 
+    // the dialog stays open until the server answers
+    expect(await screen.findByRole("button", { name: "Starting..." })).toBeDisabled();
     await waitFor(() => {
-      const buttons = screen.getAllByRole("button", { name: "Retry" });
+      const buttons = screen.getAllByRole("button", { name: "Retry", hidden: true });
       expect(buttons).toHaveLength(2);
       for (const button of buttons) {
         expect(button).toBeDisabled();
@@ -750,7 +767,7 @@ describe("retry", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  test("does not degrade a request which went offline", async () => {
+  test("says that a check may have started when the connection drops, without degrading", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const view = open(failed, (_request, path) =>
       path === REFRESH_PATH ? new Promise<Response>(() => {}) : undefined,
@@ -763,9 +780,24 @@ describe("retry", () => {
     act(() => setOnline(true));
     await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
 
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText(/a check may have started/)).toBeInTheDocument();
     await view.goTo("/");
     await waitFor(() => expect(greens(view.container)).toBeGreaterThan(0));
+  });
+
+  test("leaves a retry which was never sent to the offline banner", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = open(failed);
+    await view.user.click(await screen.findByRole("button", { name: "Retry" }));
+    const start = await screen.findByRole("button", { name: "Start check" });
+
+    // offline before the browser has said so
+    setOnline(false, { notify: false });
+    await view.user.click(start);
+    await waitFor(() => expect(view.queryClient.isMutating()).toBe(0));
+
+    expect(view.posts).toEqual([]);
+    expect(screen.queryByText("Could not start the check")).not.toBeInTheDocument();
   });
 });
 
@@ -961,21 +993,7 @@ describe("a refresh request which does not get through", () => {
   }
 
   function expire(view: View) {
-    const findings = [
-      {
-        id: "f-vis",
-        kind: "check",
-        check_code: "visibility",
-        subject: "LZA1",
-        subject_role: "quick_check",
-        rating: "green",
-        basis: "legal",
-        exceeds_red: false,
-        reason: "Visibility 10 km",
-        stale_at: fromNow(-1),
-        input_ids: [],
-      },
-    ];
+    const findings = [greenCheck(fromNow(-1))];
     Object.assign(view.flight, { latest_snapshot: { ...view.flight.latest_snapshot, findings } });
   }
 
@@ -1279,7 +1297,7 @@ describe("offline", () => {
       () => [],
       (_request, path) =>
         path === "/api/briefing-jobs"
-          ? jsonResponse({ items: [] }, 200, { Date: date.toUTCString() })
+          ? jsonResponse({ has_more: false, items: [] }, 200, { Date: date.toUTCString() })
           : undefined,
     );
     await screen.findByText("No recent checks");
@@ -1415,6 +1433,7 @@ describe("a run which ends while only the activity list is shown", () => {
       id: "00000000-0000-4000-8000-000000000802",
       overall: { rating: "red" },
       auto_direction: { rating: "red" },
+      findings: [],
     },
   });
 
@@ -1521,7 +1540,7 @@ describe("a run which ends while only the activity list is shown", () => {
       () => [item(run(state, "j2")), item(run(state, "j3"), { id: OTHER_ID })],
       (_request, path) =>
         path === listPath
-          ? jsonResponse({ items: [summary(view.flight), summary(other)] })
+          ? jsonResponse({ has_more: false, items: [summary(view.flight), summary(other)] })
           : undefined,
     );
     Object.assign(view.flight, { briefing_job: run("queued", "j2") });
@@ -1705,15 +1724,21 @@ describe("a request which leaves nothing to read", () => {
     await waitFor(() => expect(view.queryClient.isMutating()).toBe(0));
 
     expect(view.reads).toHaveLength(1);
-    if (action === "Retry" && name !== "a 503") {
+    if (action === "Retry" && name === "a 401") {
       expect(screen.queryByText("Could not start the check")).not.toBeInTheDocument();
+    }
+    if (action === "Retry" && name === "an offline abort") {
+      // it was sent before the connection dropped
+      expect(screen.getByText(/a check may have started/)).toBeInTheDocument();
     }
     if (action === "Cancel" && name === "a 401") {
       expect(toast()).not.toBeInTheDocument();
     } else if (action === "Cancel") {
       // it was sent before the connection dropped
       expect(
-        await screen.findByText("Could not cancel the check. It may still be running."),
+        await screen.findByText(
+          "Could not cancel the check of Quick check: LZA1. It may still be running.",
+        ),
       ).toBeInTheDocument();
     }
   });
@@ -1724,12 +1749,12 @@ test("says that a cancel made offline was not sent", async () => {
   const view = open(() => [item(run("running", "j1"))]);
   const cancel = await screen.findByRole("button", { name: "Cancel" });
   // the browser is offline before the page has noticed it
-  Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+  setOnline(false, { notify: false });
   await view.user.click(cancel);
 
   expect(
     await screen.findByText(
-      "The app is offline, so the check was not canceled and is still running.",
+      "The app is offline, so the check of Quick check: LZA1 was not canceled and is still running.",
     ),
   ).toBeInTheDocument();
 });
@@ -1890,7 +1915,12 @@ describe("where a notice leaves the focus", () => {
     await waitFor(() => expect(view.posts).toEqual([REFRESH_PATH]));
     items = newer();
     await poll(view);
-    await waitFor(async () => expect(await rows()).toHaveLength(2));
+    // the open dialog hides the list from queries by role
+    await waitFor(() =>
+      expect(
+        screen.getByRole("list", { name: "Recent checks", hidden: true }).children,
+      ).toHaveLength(2),
+    );
 
     await act(async () => release());
 
@@ -1915,7 +1945,12 @@ describe("where a notice leaves the focus", () => {
     await waitFor(() => expect(view.posts).toEqual([REFRESH_PATH]));
     items = newer();
     await poll(view);
-    await waitFor(async () => expect(await rows()).toHaveLength(2));
+    // the open dialog hides the list from queries by role
+    await waitFor(() =>
+      expect(
+        screen.getByRole("list", { name: "Recent checks", hidden: true }).children,
+      ).toHaveLength(2),
+    );
 
     await act(async () => release());
     await waitFor(() => expect(view.queryClient.isMutating()).toBe(0));
@@ -2058,7 +2093,9 @@ describe("a run which Activity saw end", () => {
             request.signal.addEventListener("abort", () => reject(request.signal.reason));
           });
         }
-        return options?.isUnlisted && path === listPath ? jsonResponse({ items: [] }) : undefined;
+        return options?.isUnlisted && path === listPath
+          ? jsonResponse({ has_more: false, items: [] })
+          : undefined;
       },
       page,
     );
@@ -2218,7 +2255,9 @@ describe("a run which Activity saw end", () => {
     server.isHeld = false;
 
     await answer((path) =>
-      jsonResponse(path === listPath ? { items: [summary(view.flight)] } : view.flight),
+      jsonResponse(
+        path === listPath ? { has_more: false, items: [summary(view.flight)] } : view.flight,
+      ),
     );
 
     for (const path of [page, "/"]) {
@@ -2265,7 +2304,9 @@ describe("a run which Activity saw end", () => {
     server.isHeld = true;
     await end("failed");
 
-    await answer((path) => jsonResponse(path === listPath ? { items: [summary(old)] } : old));
+    await answer((path) =>
+      jsonResponse(path === listPath ? { has_more: false, items: [summary(old)] } : old),
+    );
     server.isHeld = false;
 
     await view.goTo(page);
@@ -2621,5 +2662,106 @@ describe("an answer which comes after another user signed in", () => {
     await view.user.click(await screen.findByRole("button", { name: /^Delete Quick/ }));
     expect(screen.getByRole("dialog")).not.toHaveTextContent("Could not delete");
     expect(errors).not.toHaveBeenCalled();
+  });
+});
+
+describe("what a retry and the list tell", () => {
+  const failed = () => [item(run("failed", "j1", { error_code: "internal_error" }))];
+
+  test.each([
+    ["a 500", 500, {}, "Could not refresh Quick check: LZA1. Open the flight to try again."],
+    [
+      "a cooldown",
+      409,
+      { code: "refresh_cooldown" },
+      "Quick check: LZA1 was checked just now. Try again in 40 s.",
+    ],
+    [
+      "no answer",
+      504,
+      {},
+      "A check of Quick check: LZA1 may have started. Open the flight to see.",
+    ],
+    ["a flight which is gone", 404, {}, "Quick check: LZA1 no longer exists."],
+    [
+      "a full queue",
+      503,
+      { code: "briefing_queue_full" },
+      "Could not refresh Quick check: LZA1. The briefing server is busy. Try again in 40 s.",
+    ],
+  ])(
+    "says of a late retry answered with %s what became of it",
+    async (_name, status, body, text) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let answer: (response: Response) => void = () => {};
+      const view = open(failed, (_request, path) =>
+        path === REFRESH_PATH
+          ? new Promise<Response>((resolve) => {
+              answer = resolve;
+            })
+          : undefined,
+      );
+      await retry(view);
+      await waitFor(() => expect(view.posts).toHaveLength(1));
+      await view.goTo("/settings");
+
+      await act(async () =>
+        answer(
+          new Response(JSON.stringify({ message: "boom", ...body }), {
+            status,
+            headers: { "Content-Type": "application/json", "Retry-After": "40" },
+          }),
+        ),
+      );
+
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    },
+  );
+
+  test("offers no retry when the aerodrome left the reference data", async () => {
+    open(() => [item(run("failed", "j1", { error_code: "aerodrome_not_found" }))]);
+
+    await rows();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  test("tells when older checks are not shown", async () => {
+    open(failed, (_request, path) =>
+      path === "/api/briefing-jobs" ? jsonResponse({ has_more: true, items: failed() }) : undefined,
+    );
+
+    await rows();
+    expect(screen.getByText("Older checks are not shown.")).toBeInTheDocument();
+  });
+});
+
+describe("a cancel or retry which fails after the page was left", () => {
+  test.each([
+    ["Retry", "failed", /Could not refresh Quick check: LZA1, as your session expired/],
+    ["Cancel", "running", /was not canceled, as your session expired/],
+  ] as const)("reports an expired session for %s", async (action, state, message) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let answer: (response: Response) => void = () => {};
+    const view = open(
+      () => [item(run(state, "j1"))],
+      (request) =>
+        request.method === "POST"
+          ? new Promise<Response>((resolve) => {
+              answer = resolve;
+            })
+          : undefined,
+    );
+    await rows();
+    if (action === "Retry") {
+      await retry(view);
+    } else {
+      await view.user.click(screen.getByRole("button", { name: "Cancel" }));
+    }
+    await waitFor(() => expect(view.posts).toHaveLength(1));
+    await view.goTo("/settings");
+
+    await act(async () => answer(jsonResponse({ message: "unauthorized" }, 401)));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 });

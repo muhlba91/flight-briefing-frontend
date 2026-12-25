@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { client } from "@/api/client.gen";
 import {
   ApiRequestError,
+  configureApiClient,
   DEFAULT_REQUEST_TIMEOUT_MS,
   endSession,
   isImportResponse,
@@ -14,6 +15,7 @@ import {
   resolveSameOriginApiUrl,
   setCsrfToken,
   setRequestTimeoutMs,
+  subscribeAccountRefused,
   subscribeUnauthorized,
   toServerTimeMs,
   unwrapAccepted,
@@ -24,6 +26,7 @@ import {
   resetQuickCheckSubmit,
   startQuickCheckSubmit,
 } from "@/lib/quick-check-submit";
+import { setOnline } from "@/test/online";
 
 const isCallerAbort = (listener: unknown) =>
   typeof listener === "function" && listener.name === "onCallerAbort";
@@ -128,6 +131,45 @@ describe("api-client interceptors", () => {
     }
   });
 
+  test.each([
+    ["account_not_allowed", false, 1],
+    ["csrf_rejected", false, 0],
+    ["account_not_allowed", true, 0],
+  ])("hears of a refused change: %s, of an earlier session %s", async (code, isLate, calls) => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeAccountRefused(listener);
+    let answer: (response: Response) => void = () => {};
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    });
+    configureApiClient();
+
+    try {
+      const sent = client.post({ url: "/api/flights" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (isLate) {
+        endSession();
+      }
+      answer(
+        new Response(JSON.stringify({ message: "no", code }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await sent;
+
+      expect(listener).toHaveBeenCalledTimes(calls);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   test("ignores a late 401 of an earlier session", async () => {
     const listener = vi.fn();
     const unsubscribe = subscribeUnauthorized(listener);
@@ -153,7 +195,7 @@ describe("api-client interceptors", () => {
   });
 
   test("leaves no abort listener behind for a save which is not sent offline", async () => {
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    setOnline(false, { notify: false });
     const added = vi.spyOn(AbortSignal.prototype, "addEventListener");
     const removed = vi.spyOn(AbortSignal.prototype, "removeEventListener");
     const fetch = vi.fn();
@@ -167,7 +209,7 @@ describe("api-client interceptors", () => {
     } finally {
       added.mockRestore();
       removed.mockRestore();
-      Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+      setOnline(true, { notify: false });
     }
   });
 
@@ -380,7 +422,7 @@ describe("an accepted create or refresh", () => {
     }
   });
 
-  test("fails a quick check which was answered with 200", async () => {
+  test("cannot tell the result of a quick check which was answered with 200", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     client.setConfig({
       baseUrl: window.location.origin,
@@ -396,7 +438,7 @@ describe("an accepted create or refresh", () => {
       queryClient: new QueryClient(),
     });
 
-    await vi.waitFor(() => expect(getQuickCheckSubmitState().status).toBe("failed"));
+    await vi.waitFor(() => expect(getQuickCheckSubmitState().status).toBe("unanswered"));
     resetQuickCheckSubmit();
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
     vi.restoreAllMocks();
@@ -405,7 +447,7 @@ describe("an accepted create or refresh", () => {
 
 describe("the limit and the aborts while the body is read", () => {
   afterEach(() => {
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    setOnline(true, { notify: false });
     resetRequestTimeoutMs();
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
     vi.restoreAllMocks();
@@ -530,7 +572,7 @@ describe("the limit and the aborts while the body is read", () => {
   test("does not send a save while offline, but still reads", async () => {
     const mockFetch = vi.fn(async () => new Response("{}", { status: 200 }));
     client.setConfig({ baseUrl: window.location.origin, fetch: mockFetch });
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    setOnline(false, { notify: false });
 
     const saved = await client.put({ url: "/api/profiles/pilot", body: {} });
     expect(mockFetch).not.toHaveBeenCalled();

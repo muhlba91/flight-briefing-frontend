@@ -45,9 +45,10 @@ function summary(overrides?: Partial<FlightSummary>): FlightSummary {
   return { ...flight, has_exceeds_red: false, ...overrides };
 }
 
-const list = (): FlightList => ({ items: [summary(), summary({ id: OTHER_ID })] });
+const list = (): FlightList => ({ has_more: false, items: [summary(), summary({ id: OTHER_ID })] });
 
 const activity = (): BriefingJobList => ({
+  has_more: false,
   items: [FLIGHT_ID, OTHER_ID].map((id) => ({
     flight: { id, title: "Old name", target_aerodrome: "LZA1", etd_utc: "2026-12-26T12:00:00Z" },
     job: makeRun("succeeded"),

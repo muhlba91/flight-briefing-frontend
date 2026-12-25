@@ -24,6 +24,7 @@ import {
   recordFlightOnlineFailure,
 } from "@/lib/briefing-trust";
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
+import { setOnline } from "@/test/online";
 import { jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
@@ -34,11 +35,6 @@ type Reply = () => Response;
 let requests: Array<{ atMs: number; ifNoneMatch: string | null }>;
 let reply: Reply;
 let startedMs: number;
-
-function setOnline(online: boolean) {
-  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
-  window.dispatchEvent(new Event(online ? "online" : "offline"));
-}
 
 function answer(
   job: BriefingJob,
@@ -573,7 +569,7 @@ describe("the limit of a run", () => {
     const reads = [flightDetailQueryKey(FLIGHT_ID), ["flights"]].map((queryKey) => {
       const queryFn = vi.fn(async () =>
         queryKey.length === 1
-          ? { items: [{ id: FLIGHT_ID, latest_snapshot_id: SNAPSHOT_ID }] }
+          ? { has_more: false, items: [{ id: FLIGHT_ID, latest_snapshot_id: SNAPSHOT_ID }] }
           : answer(job),
       );
       void hook.queryClient.prefetchQuery({ queryKey, queryFn });
@@ -810,9 +806,9 @@ describe("the read after a failed refresh", () => {
     const listFn = () => {
       listReads += 1;
       return listReads === 1
-        ? { items: [] }
-        : new Promise<{ items: never[] }>((resolve) => {
-            endList = () => resolve({ items: [] });
+        ? { has_more: false, items: [] }
+        : new Promise<{ has_more: boolean; items: never[] }>((resolve) => {
+            endList = () => resolve({ has_more: false, items: [] });
           });
     };
     await queryClient.prefetchQuery({ queryKey, queryFn });

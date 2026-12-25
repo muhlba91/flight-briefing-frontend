@@ -11,11 +11,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  explainErrorCode,
   extractErrorMessage,
   isApiErrorStatus,
   isNotSentError,
   isUnanswered,
+  sessionExpiredFailure,
 } from "@/lib/api-client";
+
+const SESSION_EXPIRED_MESSAGE =
+  "Your session expired, so the flight was not deleted. Sign in again to delete it.";
 
 export function deleteFailureMessage(error: unknown): string {
   if (isNotSentError(error)) {
@@ -23,6 +28,13 @@ export function deleteFailureMessage(error: unknown): string {
   }
   if (isApiErrorStatus(error, 404)) {
     return "This flight was already deleted.";
+  }
+  if (isApiErrorStatus(error, 401)) {
+    return SESSION_EXPIRED_MESSAGE;
+  }
+  const reason = explainErrorCode(error);
+  if (reason) {
+    return `Could not delete the flight. ${reason}`;
   }
   return isUnanswered(error)
     ? "The server did not answer, so the flight may have been deleted. Check your flights before you try again."
@@ -34,9 +46,12 @@ export function lateDeleteFailureMessage(error: unknown, name: string): string {
   if (isUnanswered(error)) {
     return `${name} may have been deleted. Check your flights before you try again.`;
   }
+  if (isApiErrorStatus(error, 401)) {
+    return sessionExpiredFailure(name, "deleted", "delete");
+  }
   return isApiErrorStatus(error, 404)
     ? `${name} was already deleted, so it was removed from your lists.`
-    : `Could not delete ${name}. Open the flight to try again.`;
+    : `Could not delete ${name}. ${explainErrorCode(error) ?? "Open the flight to try again."}`;
 }
 
 export interface DeleteFlightDialogProps {
@@ -47,6 +62,8 @@ export interface DeleteFlightDialogProps {
   errorMessage?: string | null;
   // there is nothing left to confirm
   isAlreadyDeleted?: boolean;
+  // then deleting is not possible until the user signs in again
+  isSessionExpired?: boolean;
   onConfirm: () => void;
 }
 
@@ -57,6 +74,7 @@ export function DeleteFlightDialog({
   isPending = false,
   errorMessage = null,
   isAlreadyDeleted = false,
+  isSessionExpired = false,
   onConfirm,
 }: DeleteFlightDialogProps) {
   return (
@@ -79,6 +97,13 @@ export function DeleteFlightDialog({
               : `This permanently deletes ${flightLabel} and all of its saved briefing snapshots.`}
           </DialogDescription>
         </DialogHeader>
+
+        {/* the error of a refused delete says the same */}
+        {isSessionExpired && !isAlreadyDeleted && errorMessage !== SESSION_EXPIRED_MESSAGE ? (
+          <DialogBody>
+            <p className="text-xs text-muted-foreground">Sign in again to delete this flight.</p>
+          </DialogBody>
+        ) : null}
 
         {errorMessage ? (
           <DialogBody>
@@ -111,7 +136,7 @@ export function DeleteFlightDialog({
               <Button
                 type="button"
                 variant="destructive"
-                disabled={isPending}
+                disabled={isPending || isSessionExpired}
                 onClick={onConfirm}
                 className="min-h-11"
               >

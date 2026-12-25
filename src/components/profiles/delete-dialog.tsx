@@ -15,11 +15,16 @@ import {
 } from "@/components/ui/dialog";
 import {
   ApiRequestError,
+  explainErrorCode,
   isAircraftTypeDeleteConflict,
+  isApiErrorCode,
+  isApiErrorStatus,
   isUnanswered,
   saveFailureMessage,
+  sessionExpiredFailure,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { closeErrorToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
@@ -35,28 +40,38 @@ function lateFailureMessage(error: unknown, name: string): string {
   if (isUnanswered(error)) {
     return `${name} may have been deleted. Check your aircraft before you try again.`;
   }
-  return error instanceof ApiRequestError && error.code === "aircraft_type_in_use"
+  if (isApiErrorStatus(error, 401)) {
+    return sessionExpiredFailure(name, "deleted", "delete");
+  }
+  if (isApiErrorStatus(error, 404)) {
+    return `${name} was already deleted.`;
+  }
+  return isApiErrorCode(error, "aircraft_type_in_use")
     ? `Could not delete ${name}, as registrations of it exist. Delete them first.`
-    : `Could not delete ${name}. Check your aircraft and try again.`;
+    : `Could not delete ${name}. ${explainErrorCode(error) ?? "Check your aircraft and try again."}`;
 }
 
 function DeleteAircraftDialogBody({
   target,
   onClose,
   onDeleted,
+  onReload,
   onPendingChange,
 }: {
   target: DeleteTarget;
   onClose: () => void;
   onDeleted: (label: string) => void;
+  onReload: () => void;
   onPendingChange: (pending: boolean) => void;
 }) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [blockingRegistrations, setBlockingRegistrations] = useState<string[]>([]);
+  const [isDeleted, setIsDeleted] = useState(false);
 
   const label = formatTargetName(target);
 
   const reportLateFailure = useLateFailure();
+  const toastId = `delete-aircraft:${target.item.id}`;
   const deleteMutation = useSessionMutation<void, DeleteTarget>({
     changesBriefings: true,
     mutationFn: async (current) => {
@@ -74,14 +89,25 @@ function DeleteAircraftDialogBody({
       onDeleted(label);
       onClose();
     },
+    onMutate: () => closeErrorToast(toastId),
     onError: (error) => {
-      if (reportLateFailure(error, () => lateFailureMessage(error, label))) {
+      const gone = isApiErrorStatus(error, 404);
+      if (gone || isUnanswered(error)) {
+        onReload();
+      }
+      if (reportLateFailure(toastId, error, () => lateFailureMessage(error, label))) {
+        return;
+      }
+      if (gone) {
+        setIsDeleted(true);
+        setBlockingRegistrations([]);
+        setDeleteError(`${label} was already deleted. The list is updated.`);
         return;
       }
       if (
         target.kind === "type" &&
         error instanceof ApiRequestError &&
-        error.code === "aircraft_type_in_use" &&
+        isApiErrorCode(error, "aircraft_type_in_use") &&
         isAircraftTypeDeleteConflict(error.payload)
       ) {
         setDeleteError("Cannot delete this aircraft type while registrations still reference it.");
@@ -138,10 +164,11 @@ function DeleteAircraftDialogBody({
           onClick={onClose}
           className="min-h-11"
         >
-          Cancel
+          {isDeleted ? "Close" : "Cancel"}
         </Button>
         <Button
           type="button"
+          hidden={isDeleted}
           variant="destructive"
           disabled={deleteMutation.isPending}
           onClick={() => deleteMutation.mutate(target)}
@@ -159,10 +186,12 @@ export function DeleteAircraftDialog({
   target,
   onClose,
   onDeleted,
+  onReload,
 }: {
   target: DeleteTarget | null;
   onClose: () => void;
   onDeleted: (label: string) => void;
+  onReload: () => void;
 }) {
   const [isPending, setIsPending] = useState(false);
 
@@ -181,6 +210,7 @@ export function DeleteAircraftDialog({
           target={target}
           onClose={onClose}
           onDeleted={onDeleted}
+          onReload={onReload}
           onPendingChange={setIsPending}
         />
       ) : null}

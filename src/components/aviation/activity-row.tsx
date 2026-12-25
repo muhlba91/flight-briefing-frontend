@@ -21,10 +21,16 @@ import type {
   SnapshotTrigger,
 } from "@/api";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
 import { isApiErrorStatus, toServerTimeMs } from "@/lib/api-client";
-import { cancelBriefingRun, cancelFailureMessage, isNothingToRead } from "@/lib/briefing-runs";
+import {
+  cancelBriefingRun,
+  cancelFailureMessage,
+  goneAerodromeMessage,
+  isNothingToRead,
+  SessionEndedError,
+} from "@/lib/briefing-runs";
 import { isActiveRun } from "@/lib/briefing-trust";
+import { cancelToastId, closeErrorToast, showErrorToast } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { ACTIVITY_QUERY_KEY } from "@/lib/query-keys";
@@ -35,6 +41,7 @@ import {
   formatUtcDate,
   type TimeDisplay,
 } from "@/lib/time";
+import { useWasLeft } from "@/lib/use-dialog-request";
 
 import { StationProgress } from "./run-state";
 
@@ -63,7 +70,7 @@ const TRIGGERS: Record<SnapshotTrigger, string> = {
 };
 
 const ERRORS: Record<BriefingJobErrorCode, string> = {
-  aerodrome_not_found: "The aerodrome is not in the current reference data.",
+  aerodrome_not_found: goneAerodromeMessage(null),
   inputs_changed: "The flight or its reference data changed during the check.",
   internal_error: "The check stopped because of an internal error.",
   lease_expired: "The check stopped responding and was given up.",
@@ -163,9 +170,13 @@ export function ActivityRow({
   const { flight, job, attempt } = item;
   const queryClient = useQueryClient();
   const titleId = runLinkId(job.id);
+  const wasLeft = useWasLeft();
   const cancelMutation = useMutation({
     mutationFn: async () => cancelBriefingRun(flight.id, job.id, queryClient),
-    onMutate: onCancelStart,
+    onMutate: () => {
+      closeErrorToast(cancelToastId(flight.id));
+      onCancelStart();
+    },
     onSuccess: ({ briefing_job: ended }) => {
       // an overdue run times out instead; one which ended on its own is not announced
       if (ended?.id === job.id && (ended.state === "canceled" || ended.state === "expired")) {
@@ -174,9 +185,13 @@ export function ActivityRow({
     },
     onError: (error) => {
       console.error("failed to cancel the weather check:", error);
-      // a 401 is said by the session banner
-      if (!isApiErrorStatus(error, 401)) {
-        toast.add({ title: cancelFailureMessage(error), type: "error" });
+      // on the page, the session banner says a 401
+      const isSaidByBanner = isApiErrorStatus(error, 401) && !wasLeft.current;
+      if (!isSaidByBanner && !(error instanceof SessionEndedError)) {
+        showErrorToast(
+          cancelToastId(flight.id),
+          cancelFailureMessage(error, formatFlightTitle(flight)),
+        );
       }
       // a success reads the list in cancelBriefingRun
       if (!isNothingToRead(error)) {

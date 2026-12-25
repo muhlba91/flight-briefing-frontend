@@ -18,6 +18,7 @@ import {
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { setOnline } from "@/test/online";
 import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
@@ -164,11 +165,6 @@ function open(path = `/flights/${FLIGHT_ID}`) {
     </ThemeProvider>,
   );
   return { queryClient, testRouter };
-}
-
-function setOnline(online: boolean) {
-  Object.defineProperty(window.navigator, "onLine", { configurable: true, value: online });
-  window.dispatchEvent(new Event(online ? "online" : "offline"));
 }
 
 const summaryRegion = () => screen.findByRole("region", { name: "Briefing summary" });
@@ -423,7 +419,11 @@ describe("the reason in the flight list", () => {
     await queryClient.prefetchQuery({
       queryKey: FLIGHTS_QUERY_KEY,
       queryFn: async () =>
-        receiveFlightList(queryClient, { items: [summary(greenFlight())] }, nextReadNumber()),
+        receiveFlightList(
+          queryClient,
+          { has_more: false, items: [summary(greenFlight())] },
+          nextReadNumber(),
+        ),
     });
     await act(() => testRouter.navigate({ to: "/profiles" }));
     setOnline(false);

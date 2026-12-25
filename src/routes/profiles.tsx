@@ -133,7 +133,7 @@ export function ProfilesPage() {
           onReview={() => setConfirmTarget(firstUnverifiedTarget)}
           reviewLabel="Review"
         />
-      ) : auth.hasUnverifiedAircraft ? (
+      ) : auth.hasUnverifiedAircraft && !(hasAircraftData && !aircraftError) ? (
         <div
           role="status"
           className="flex items-center gap-2 rounded-xl border border-dashed border-muted-foreground bg-card px-3 py-2 text-sm"
@@ -201,6 +201,7 @@ export function ProfilesPage() {
               />
 
               <RegistrationsPanel
+                isHidden={activeTab !== "aircraft"}
                 types={types}
                 registrationsData={registrationsQuery.data}
                 onReview={(target) => setConfirmTarget(target)}
@@ -234,11 +235,11 @@ export function ProfilesPage() {
         </TabsContent>
 
         <TabsContent value="minima" keepMounted>
-          <PersonalMinimaPanel timeDisplay={timeDisplay} />
+          <PersonalMinimaPanel timeDisplay={timeDisplay} isHidden={activeTab !== "minima"} />
         </TabsContent>
 
         <TabsContent value="pilot" keepMounted>
-          <PilotProfilePanel timeDisplay={timeDisplay} />
+          <PilotProfilePanel timeDisplay={timeDisplay} isHidden={activeTab !== "pilot"} />
         </TabsContent>
       </Tabs>
 
@@ -255,6 +256,7 @@ export function ProfilesPage() {
       <DeleteAircraftDialog
         target={deleteTarget}
         onClose={() => setDeleteTarget(null)}
+        onReload={invalidateAllProfiles}
         onDeleted={(label) => {
           invalidateAllProfiles();
           toast.add({ title: `Deleted ${label}` });
@@ -289,6 +291,7 @@ export function ProfilesPage() {
       <ImportProfileDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}
+        onReload={invalidateAllProfiles}
         onImported={(response) => {
           setImportWarnings(response.messages ?? []);
           invalidateAllProfiles();

@@ -62,7 +62,7 @@ function serve() {
       if (pathname === "/api/flights") {
         return server.isListHeld
           ? new Promise<Response>(() => {})
-          : jsonResponse({ items: [FLIGHT] });
+          : jsonResponse({ has_more: false, items: [FLIGHT] });
       }
       if (pathname === `/api/flights/${FLIGHT_ID}`) {
         return server.isGone ? jsonResponse({ message: "not found" }, 404) : jsonResponse(FLIGHT);
@@ -80,8 +80,11 @@ function open(path: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  queryClient.setQueryData(FLIGHTS_QUERY_KEY, { items: [FLIGHT] });
-  queryClient.setQueryData(ACTIVITY_QUERY_KEY, { items: [{ id: "job-1", flight: FLIGHT }] });
+  queryClient.setQueryData(FLIGHTS_QUERY_KEY, { has_more: false, items: [FLIGHT] });
+  queryClient.setQueryData(ACTIVITY_QUERY_KEY, {
+    has_more: false,
+    items: [{ id: "job-1", flight: FLIGHT }],
+  });
   const testRouter = createRouter({
     routeTree: router.routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
@@ -249,7 +252,7 @@ describe.each([
     expect(testRouter.state.location.pathname).toBe("/settings");
   });
 
-  test("leaves a 401 after the page was left to the session handling", async () => {
+  test("says after the page was left that the expired session kept the flight", async () => {
     const server = serve();
     let answer = (_response: Response) => {};
     server.answer = () => new Promise<Response>((resolve) => (answer = resolve));
@@ -259,8 +262,25 @@ describe.each([
     await leave(testRouter);
 
     await act(async () => answer(jsonResponse({ message: "unauthorized" }, 401)));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
-    expect(screen.queryByText(new RegExp(`delete ${NAME}`))).toBeNull();
+    expect(
+      await screen.findByText(
+        `${NAME} was not deleted, as your session expired. Sign in again and delete it again.`,
+      ),
+    ).toBeInTheDocument();
   });
+});
+
+test("answers a delete with an expired session without try again", async () => {
+  const server = serve();
+  server.answer = () => jsonResponse({ message: "unauthorized" }, 401);
+  open(`/flights/${FLIGHT_ID}`);
+
+  await confirmDelete();
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete flight" })).toBeDisabled());
+  expect(screen.getByRole("dialog")).toHaveTextContent("Sign in again to delete it.");
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("Sign in again to delete this flight.");
+  expect(screen.getByRole("dialog")).not.toHaveTextContent(/try again/i);
+  expect(server.deletes).toBe(1);
 });

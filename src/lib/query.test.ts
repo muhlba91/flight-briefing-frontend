@@ -65,7 +65,7 @@ describe("attachOnlineReconnectRefetch", () => {
       expect(getListFailureState()?.retrying).toBe(false);
 
       // subscribe an active ["flights"] observer: reconnect marks listFailure retrying
-      queryClient.setQueryData(["flights"], { items: [] });
+      queryClient.setQueryData(["flights"], { has_more: false, items: [] });
       const observer = new QueryObserver(queryClient, {
         queryKey: ["flights"],
         queryFn: async () => ({ items: [] }),

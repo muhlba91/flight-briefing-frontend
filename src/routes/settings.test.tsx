@@ -22,6 +22,7 @@ import {
 } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { SettingsPage } from "@/routes/settings";
+import { setOnline } from "@/test/online";
 
 const INITIAL_SETTINGS: Settings = {
   display_name: "Test Pilot",
@@ -344,7 +345,7 @@ describe("SettingsPage", () => {
           return jsonResponse(inactiveRegs);
         }
         if (url.pathname === "/api/station-pins") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -402,7 +403,7 @@ describe("SettingsPage", () => {
           return jsonResponse(inactiveUnverifiedRegs);
         }
         if (url.pathname === "/api/station-pins") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -438,7 +439,7 @@ describe("SettingsPage", () => {
           return jsonResponse(REGISTRATIONS);
         }
         if (url.pathname === "/api/station-pins") {
-          return jsonResponse({ items: [] });
+          return jsonResponse({ has_more: false, items: [] });
         }
         return jsonResponse({ message: "not found" }, 404);
       }),
@@ -461,7 +462,7 @@ describe("SettingsPage", () => {
 
 describe("SettingsPage requests and reads", () => {
   afterEach(() => {
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    setOnline(true, { notify: false });
     window.dispatchEvent(new Event("online"));
     toast.close();
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
@@ -564,7 +565,7 @@ describe("SettingsPage requests and reads", () => {
     renderSettings(createQueryClient());
     await screen.findByRole("button", { name: "Save settings" });
 
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    setOnline(false, { notify: false });
     act(() => {
       window.dispatchEvent(new Event("offline"));
     });
@@ -573,7 +574,7 @@ describe("SettingsPage requests and reads", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The app is offline, so nothing was changed.",
     );
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    setOnline(true, { notify: false });
     await act(async () => {
       window.dispatchEvent(new Event("online"));
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -605,5 +606,54 @@ describe("SettingsPage requests and reads", () => {
     state.failing.clear();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(title).not.toBeInTheDocument());
+  });
+
+  test.each([
+    [500, "Open Settings and save them again."],
+    [401, "as your session expired. Sign in again and save them again."],
+    [422, "boom. Correct them and save again."],
+  ])(
+    "locks the fields while the settings are saved, and reports a %i after leaving",
+    async (status, message) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      let answer: (response: Response) => void = () => {};
+      stubApi(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      );
+      const { rerender, queryClient } = renderSettings();
+      await save(user);
+      await waitFor(() => expect(screen.getByLabelText("Display name")).toBeDisabled());
+
+      rerender(
+        <ThemeProvider defaultPreference="system">
+          <QueryClientProvider client={queryClient}>
+            <Toaster>{null}</Toaster>
+          </QueryClientProvider>
+        </ThemeProvider>,
+      );
+      await act(async () => answer(jsonResponse({ message: "boom" }, status)));
+
+      await waitFor(() =>
+        expect(document.querySelector('[data-slot="toast"]')).toHaveTextContent(message),
+      );
+    },
+  );
+
+  test("offers Retry when the station pins were never read", async () => {
+    const user = userEvent.setup();
+    const state = stubApi();
+    state.failing.add("/api/station-pins");
+    renderSettings();
+    const title = await screen.findByText("Could not load the station pins.");
+
+    state.failing.clear();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Valley station")).toBeInTheDocument();
+    expect(title).not.toBeInTheDocument();
   });
 });

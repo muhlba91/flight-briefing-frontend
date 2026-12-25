@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 
 import type { FlightDetail, FlightPatch } from "@/api";
+import { LockedFields } from "@/components/locked-fields";
 import { MessageList } from "@/components/profiles/plausibility-messages";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,13 +18,17 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  explainErrorCode,
   extractErrorMessage,
   extractValidationMessages,
   isApiErrorStatus,
   isNotSentError,
   isUnanswered,
+  noLongerExists,
+  rejectionReason,
 } from "@/lib/api-client";
 import { saveFlightTexts } from "@/lib/briefing-runs";
+import { closeErrorToast } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
 import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY } from "@/lib/query-keys";
 import { useLateFailure } from "@/lib/use-dialog-request";
@@ -40,10 +45,14 @@ function saveTextsFailureMessage(error: unknown): string {
     return "The server did not answer, so the changes may have been saved. Save again to be sure.";
   }
   if (isApiErrorStatus(error, 401)) {
-    return "Your session has ended, so nothing was saved.";
+    return "Your session expired, so nothing was saved. Sign in again, then save again.";
   }
   if (isApiErrorStatus(error, 404)) {
-    return "This flight no longer exists, so nothing was saved.";
+    return noLongerExists("This flight", "nothing was saved");
+  }
+  const reason = explainErrorCode(error);
+  if (reason) {
+    return `Could not save the changes. ${reason}`;
   }
   return isApiErrorStatus(error, 422)
     ? "Could not save the changes. Correct the text and save again."
@@ -55,9 +64,16 @@ function lateFailureMessage(error: unknown, name: string): string {
   if (isUnanswered(error)) {
     return `The changes to ${name} may have been saved. Open the flight to check.`;
   }
+  if (isApiErrorStatus(error, 401)) {
+    return `The changes to ${name} were not saved, as your session expired. Sign in again and save them again.`;
+  }
+  const rejected = rejectionReason(error);
+  if (rejected) {
+    return `The changes to ${name} were not saved. ${rejected} Correct them and save again.`;
+  }
   return isApiErrorStatus(error, 404)
-    ? `${name} no longer exists, so nothing was saved.`
-    : `Could not save the changes to ${name}. Open the flight to try again.`;
+    ? noLongerExists(name, "nothing was saved")
+    : `Could not save the changes to ${name}. ${explainErrorCode(error) ?? "Open the flight to try again."}`;
 }
 
 // characters as the backend counts them, not UTF-16 units
@@ -81,8 +97,10 @@ export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditF
   const [unsure, setUnsure] = useState<FlightPatch>({});
   const savedName = useRef("");
   const reportLateFailure = useLateFailure();
+  const toastId = `texts:${flight.id}`;
   const mutation = useSessionMutation<void, FlightPatch>({
     mutationFn: (patch) => saveFlightTexts(flight.id, patch, queryClient),
+    onMutate: () => closeErrorToast(toastId),
     onSuccess: () => {
       setUnsure({});
       onClose();
@@ -96,7 +114,7 @@ export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditF
         void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
         void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
       }
-      reportLateFailure(error, () => lateFailureMessage(error, savedName.current));
+      reportLateFailure(toastId, error, () => lateFailureMessage(error, savedName.current));
     },
   });
 
@@ -194,71 +212,71 @@ function EditFlightForm({
 
   return (
     <form onSubmit={handleSubmit} className="contents">
-      <DialogBody>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="flight-title">Name</FieldLabel>
-            <Input
-              id="flight-title"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              disabled={isPending}
-              aria-invalid={titleLimit.isTooLong}
-              aria-describedby="flight-title-hint"
-              className="min-h-11"
-            />
-            <FieldDescription id="flight-title-hint" aria-live="polite">
-              {titleLimit.hint}
-              {titleLimit.isTooLong
-                ? null
-                : ` Empty: ${formatFlightTitle({ target_aerodrome: flight.target_aerodrome })}`}
-            </FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="flight-description">Description (optional)</FieldLabel>
-            <Textarea
-              id="flight-description"
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              disabled={isPending}
-              aria-invalid={descriptionLimit.isTooLong}
-              aria-describedby="flight-description-hint"
-              className="min-h-24"
-            />
-            <FieldDescription id="flight-description-hint" aria-live="polite">
-              {descriptionLimit.hint}
-            </FieldDescription>
-          </Field>
-          {error ? (
-            <div
-              role="alert"
-              className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            >
-              <p className="font-semibold">{saveTextsFailureMessage(error)}</p>
-              <MessageList messages={extractValidationMessages(error)} />
-            </div>
-          ) : null}
-          {blockedReason ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {blockedReason}
-            </p>
-          ) : null}
-        </FieldGroup>
-      </DialogBody>
-      <DialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={isPending}
-          onClick={onCancel}
-          className="min-h-11"
-        >
-          Cancel
-        </Button>
-        <Button type="submit" disabled={!canSave} className="min-h-11 font-semibold">
-          {isPending ? "Saving..." : "Save"}
-        </Button>
-      </DialogFooter>
+      <LockedFields isLocked={isPending}>
+        <DialogBody>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="flight-title">Name</FieldLabel>
+              <Input
+                id="flight-title"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                aria-invalid={titleLimit.isTooLong}
+                aria-describedby="flight-title-hint"
+                className="min-h-11"
+              />
+              <FieldDescription id="flight-title-hint" aria-live="polite">
+                {titleLimit.hint}
+                {titleLimit.isTooLong
+                  ? null
+                  : ` Empty: ${formatFlightTitle({ target_aerodrome: flight.target_aerodrome })}`}
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="flight-description">Description (optional)</FieldLabel>
+              <Textarea
+                id="flight-description"
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                aria-invalid={descriptionLimit.isTooLong}
+                aria-describedby="flight-description-hint"
+                className="min-h-24"
+              />
+              <FieldDescription id="flight-description-hint" aria-live="polite">
+                {descriptionLimit.hint}
+              </FieldDescription>
+            </Field>
+            {error ? (
+              <div
+                role="alert"
+                className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              >
+                <p className="font-semibold">{saveTextsFailureMessage(error)}</p>
+                <MessageList messages={extractValidationMessages(error)} />
+              </div>
+            ) : null}
+            {blockedReason ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {blockedReason}
+              </p>
+            ) : null}
+          </FieldGroup>
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isPending}
+            onClick={onCancel}
+            className="min-h-11"
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!canSave} className="min-h-11 font-semibold">
+            {isPending ? "Saving..." : "Save"}
+          </Button>
+        </DialogFooter>
+      </LockedFields>
     </form>
   );
 }

@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { AircraftTypeDetail, RegistrationDetail } from "@/api";
+import { client } from "@/api/client.gen";
 import type { ConfirmTarget } from "@/components/profiles/aircraft-status";
 import { ConfirmAircraftDialog } from "@/components/profiles/confirm-dialog";
+import { Toaster, toast } from "@/components/ui/toast";
 
 function renderConfirmDialog(target: ConfirmTarget) {
   const queryClient = new QueryClient({
@@ -267,5 +270,84 @@ describe("ConfirmAircraftDialog", () => {
     expect(footer).not.toBeNull();
     expect(body?.contains(footer)).toBe(false);
     expect(body?.contains(header)).toBe(false);
+  });
+});
+
+describe("a confirmation which fails", () => {
+  afterEach(() => {
+    act(() => toast.close());
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  function open(answer: () => Response | Promise<Response>) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const writes: string[] = [];
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        writes.push((input as Request).url);
+        return answer();
+      }),
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const onReload = vi.fn<() => void>();
+    const view = (isOpen: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <Toaster>
+          {isOpen ? (
+            <ConfirmAircraftDialog
+              target={{ kind: "registration", item: makeRegistration() }}
+              onClose={vi.fn()}
+              onConfirmed={vi.fn()}
+              onReload={onReload}
+            />
+          ) : null}
+        </Toaster>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(true));
+    const confirm = () =>
+      userEvent.click(screen.getByRole("button", { name: "Confirm against POH" }));
+    return { writes, onReload, confirm, leave: () => rerender(view(false)) };
+  }
+
+  const failure = (status: number) =>
+    new Response(JSON.stringify({ message: "no" }), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  test("says that the aircraft no longer exists", async () => {
+    const { confirm, onReload } = open(() => failure(404));
+
+    await confirm();
+
+    expect(
+      await screen.findByText("OE-TST1 no longer exists, so it was not confirmed."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm against POH" })).toBeDisabled();
+    expect(onReload).toHaveBeenCalled();
+  });
+
+  test("is reported after the dialog was left", async () => {
+    let answer: (response: Response) => void = () => {};
+    const view = open(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await view.confirm();
+    await waitFor(() => expect(view.writes).toHaveLength(1));
+    view.leave();
+
+    await act(async () => answer(failure(500)));
+
+    expect(
+      await screen.findByText("Could not confirm OE-TST1. Review it again to confirm it."),
+    ).toBeInTheDocument();
   });
 });

@@ -16,6 +16,7 @@ import {
 } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { setOnline } from "@/test/online";
 import { jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
@@ -133,13 +134,6 @@ function open() {
   return { queryClient, testRouter };
 }
 
-function setOnline(online: boolean, notify = true) {
-  Object.defineProperty(window.navigator, "onLine", { configurable: true, value: online });
-  if (notify) {
-    window.dispatchEvent(new Event(online ? "online" : "offline"));
-  }
-}
-
 const editButton = () => screen.findByRole("button", { name: /^Edit / });
 const dialog = () => screen.queryByRole("dialog", { name: "Edit flight" });
 const nameField = () => screen.getByRole("textbox", { name: "Name" });
@@ -237,6 +231,42 @@ describe("the edit dialog of a flight", () => {
     expect(server.patches).toEqual([{ description: "Note" }]);
   });
 
+  test("gives the focus back to the field after a failed save", async () => {
+    const server = serve();
+    let release: (response: Response) => void = () => {};
+    server.answer = () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    open();
+    const user = await openDialog();
+    await user.clear(nameField());
+    await user.type(nameField(), "Evening hop{Enter}");
+    await waitFor(() => expect(server.patches).toHaveLength(1));
+    await waitFor(() => expect(nameField()).toBeDisabled());
+
+    await act(async () => release(jsonResponse({ message: "no" }, 500)));
+
+    await waitFor(() => expect(nameField()).toBeEnabled());
+    await waitFor(() => expect(nameField()).toHaveFocus());
+  });
+
+  test("says in the dialog that the session expired", async () => {
+    const server = serve();
+    server.answer = () => jsonResponse({ message: "unauthorized" }, 401);
+    open();
+    const user = await openDialog();
+    type(nameField(), "Evening hop");
+
+    await user.click(saveButton());
+
+    expect(
+      await screen.findByText(
+        "Your session expired, so nothing was saved. Sign in again, then save again.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   test.each<[string, Answer, string]>([
     [
       "422",
@@ -329,6 +359,7 @@ describe("the edit dialog of a flight", () => {
     [502, "The changes to Morning hop may have been saved. Open the flight to check."],
     [404, "Morning hop no longer exists, so nothing was saved."],
     [500, "Could not save the changes to Morning hop. Open the flight to try again."],
+    [422, "The changes to Morning hop were not saved. no. Correct them and save again."],
   ])("tells of a %i which comes after the page was left", async (status, message) => {
     const server = serve();
     let release: (response: Response) => void = () => {};
@@ -349,7 +380,7 @@ describe("the edit dialog of a flight", () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
-  test("has no X while a save is pending and leaves a later 401 to the session", async () => {
+  test("has no X while a save is pending and says after the page was left what a 401 lost", async () => {
     const server = serve();
     let release: (response: Response) => void = () => {};
     server.answer = () =>
@@ -367,9 +398,12 @@ describe("the edit dialog of a flight", () => {
 
     await act(() => testRouter.navigate({ to: "/" }));
     await act(async () => release(jsonResponse({ message: "unauthorized" }, 401)));
-    await act(() => vi.advanceTimersByTimeAsync(20));
 
-    expect(screen.queryByText(/save the changes/)).toBeNull();
+    expect(
+      await screen.findByText(
+        "The changes to Morning hop were not saved, as your session expired. Sign in again and save them again.",
+      ),
+    ).toBeInTheDocument();
   });
 
   test("shows no toast for a failure while the dialog is open", async () => {
@@ -433,8 +467,8 @@ describe("the edit dialog of a flight", () => {
       return jsonResponse({ message: "no" }, status);
     };
     const { queryClient, testRouter } = open();
-    queryClient.setQueryData(FLIGHTS_QUERY_KEY, { items: [server.flight] });
-    queryClient.setQueryData(ACTIVITY_QUERY_KEY, { items: [] });
+    queryClient.setQueryData(FLIGHTS_QUERY_KEY, { has_more: false, items: [server.flight] });
+    queryClient.setQueryData(ACTIVITY_QUERY_KEY, { has_more: false, items: [] });
     const user = await openDialog();
     type(nameField(), "Evening hop");
     await user.click(saveButton());
@@ -457,7 +491,7 @@ describe("the edit dialog of a flight", () => {
     type(nameField(), "Evening hop");
 
     // offline before the browser has said so
-    setOnline(false, false);
+    setOnline(false, { notify: false });
     await user.click(saveButton());
 
     expect(await screen.findByRole("alert")).toHaveTextContent(

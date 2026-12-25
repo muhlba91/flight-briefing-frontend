@@ -2,12 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, AlertCircle, WifiOff } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import {
-  type BriefingJobFlight,
-  type BriefingJobList,
-  type BriefingJobListItem,
-  listBriefingJobs,
-} from "@/api";
+import { type BriefingJobList, type BriefingJobListItem, listBriefingJobs } from "@/api";
 import {
   ActivityRow,
   findRunLink,
@@ -28,24 +23,24 @@ import {
 import {
   ApiRequestError,
   isApiErrorStatus,
+  isGone,
+  isNotSentError,
   toServerTimeMs,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import {
+  isAerodromeGone,
   isNothingToRead,
+  lateRefreshFailureMessage,
   nextReadNumber,
   receiveActivity,
   refreshFailureMessage,
   reloadEndedRuns,
   requestRefresh,
 } from "@/lib/briefing-runs";
-import {
-  formatAsOfLabel,
-  isActiveRun,
-  isFailedRun,
-  isOfflineNetworkFailure,
-} from "@/lib/briefing-trust";
+import { formatAsOfLabel, isActiveRun, isFailedRun } from "@/lib/briefing-trust";
+import { closeErrorToast, refreshToastId } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
 import { focusAlertIfSafe, isSafeToMoveFocus } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
@@ -53,6 +48,7 @@ import { LIST_RETRY_DELAY_MS, shouldRetryListQuery } from "@/lib/query";
 import { ACTIVITY_QUERY_KEY } from "@/lib/query-keys";
 import type { TimeDisplay } from "@/lib/time";
 import { useCooldown } from "@/lib/use-cooldown";
+import { useLateFailure } from "@/lib/use-dialog-request";
 
 const LIMIT = 50;
 const POLL_INTERVAL_MS = 5_000;
@@ -76,7 +72,10 @@ function describePlaces(items: readonly BriefingJobListItem[]) {
     const place = {
       item,
       // only the newest run of a flight: a later one has replaced the older ones
-      isRetryable: !seen.has(flight.id) && (isFailedRun(job) || job.state === "canceled"),
+      isRetryable:
+        !seen.has(flight.id) &&
+        !isAerodromeGone(job) &&
+        (isFailedRun(job) || job.state === "canceled"),
       // the backend keeps the last failed or expired run until a later one ends with a result
       isKept: isFailedRun(job) && !withLaterResult.has(flight.id),
     };
@@ -92,19 +91,28 @@ function RetryDialog({
   item,
   timeDisplay,
   isBlocked,
+  isPending,
+  finalFocus,
   onClose,
   onConfirm,
 }: {
   item: BriefingJobListItem | null;
   timeDisplay: TimeDisplay;
   isBlocked: boolean;
+  // until the server has answered, the dialog stays open
+  isPending: boolean;
+  // where the focus belongs after an answer, instead of the button which opened the dialog
+  finalFocus: () => HTMLElement | boolean;
   onClose: () => void;
-  onConfirm: (flight: BriefingJobFlight) => void;
+  onConfirm: (item: BriefingJobListItem) => void;
 }) {
   return (
-    <Dialog open={item !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+    <Dialog
+      open={item !== null}
+      onOpenChange={(open) => (open || isPending ? undefined : onClose())}
+    >
       {item ? (
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent finalFocus={finalFocus} showCloseButton={false} className="sm:max-w-md">
           <DialogHeader className="pr-4">
             <DialogTitle>Check the weather again?</DialogTitle>
             <DialogDescription className="break-words">
@@ -113,16 +121,22 @@ function RetryDialog({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPending}
+              onClick={onClose}
+              className="min-h-11"
+            >
               Close
             </Button>
             <Button
               type="button"
-              disabled={isBlocked}
-              onClick={() => onConfirm(item.flight)}
+              disabled={isBlocked || isPending}
+              onClick={() => onConfirm(item)}
               className="min-h-11"
             >
-              Start check
+              {isPending ? "Starting..." : "Start check"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -137,6 +151,8 @@ export function ActivityPage() {
   const isOffline = useIsOffline();
   const deviceNow = useDeviceClock(30_000);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  // the run whose retry the server has not answered yet, which keeps its dialog open
+  const [sending, setSending] = useState<BriefingJobListItem | null>(null);
   // said once after a request of the pilot; what polling changes is not announced
   const [announcement, setAnnouncement] = useState("");
   // a run whose row takes the focus once it is listed
@@ -181,16 +197,29 @@ export function ActivityPage() {
   const newestRunId = (flightId: string) =>
     activityQuery.data?.items.find((item) => item.flight.id === flightId)?.job.id;
 
+  const reportLateFailure = useLateFailure();
+  // what of the answer takes the focus when the dialog closes
+  const answeredRef = useRef<{ hasNotice: boolean; jobId: string | null } | null>(null);
   const retryMutation = useMutation({
-    mutationFn: async (flight: BriefingJobFlight) => requestRefresh(flight.id, queryClient),
-    onMutate: (flight) => {
+    mutationFn: async ({ flight }: BriefingJobListItem) => requestRefresh(flight.id, queryClient),
+    onMutate: (item) => {
+      const { flight } = item;
+      setSending(item);
+      closeErrorToast(refreshToastId(flight.id));
       setNotice(null);
       setAnnouncement("");
+      answeredRef.current = null;
       startedJobRef.current = null;
       clearCooldown();
       return { runId: newestRunId(flight.id) };
     },
     onSuccess: ({ flight, already_running: alreadyRunning }) => {
+      setSending(null);
+      setConfirmingId(null);
+      answeredRef.current = {
+        hasNotice: alreadyRunning,
+        jobId: flight.briefing_job?.id ?? null,
+      };
       if (alreadyRunning) {
         setNotice({ kind: "already_running", flightId: flight.id, reads: countReads() });
       } else {
@@ -198,16 +227,23 @@ export function ActivityPage() {
         startedJobRef.current = flight.briefing_job?.id ?? null;
       }
     },
-    onError: (error, flight, context) => {
-      // the offline and session banners say why
-      if (isOfflineNetworkFailure(error) || isApiErrorStatus(error, 401)) {
+    onError: (error, { flight }, context) => {
+      setSending(null);
+      setConfirmingId(null);
+      const gone = isGone(error);
+      const describe = () => lateRefreshFailureMessage(error, formatFlightTitle(flight));
+      if (reportLateFailure(refreshToastId(flight.id), error, describe)) {
         return;
       }
-      const status = error instanceof ApiRequestError ? error.status : null;
+      // the offline and session banners say why; one which was sent may have started a check
+      if (isNotSentError(error) || isApiErrorStatus(error, 401)) {
+        return;
+      }
+      answeredRef.current = { hasNotice: true, jobId: null };
       if (error instanceof ApiRequestError && error.code === "refresh_cooldown") {
         startCooldown(error.retryAfterSeconds);
         setNotice({ kind: "cooldown", flightId: flight.id });
-      } else if (status === 404) {
+      } else if (gone) {
         setNotice({ kind: "deleted" });
       } else {
         setNotice({
@@ -229,7 +265,9 @@ export function ActivityPage() {
   const places = describePlaces(items ?? []);
   // read from the current list, so that the dialog closes once its run may not be retried
   const confirming =
-    places.find((place) => place.isRetryable && place.item.job.id === confirmingId)?.item ?? null;
+    sending ??
+    places.find((place) => place.isRetryable && place.item.job.id === confirmingId)?.item ??
+    null;
   const isStaleConfirmation = confirmingId !== null && confirming === null;
   const hasNoActiveRun =
     notice?.kind === "already_running" &&
@@ -390,6 +428,10 @@ export function ActivityPage() {
         </section>
       ) : null}
 
+      {activityQuery.data?.has_more ? (
+        <p className="text-xs text-muted-foreground">Older checks are not shown.</p>
+      ) : null}
+
       {items?.length ? (
         <ul
           aria-label="Recent checks"
@@ -426,11 +468,18 @@ export function ActivityPage() {
         item={confirming}
         timeDisplay={timeDisplay}
         isBlocked={isPaused}
-        onClose={() => setConfirmingId(null)}
-        onConfirm={(flight) => {
-          setConfirmingId(null);
-          retryMutation.mutate(flight);
+        isPending={sending !== null}
+        finalFocus={() => {
+          const answer = answeredRef.current;
+          answeredRef.current = null;
+          // a notice takes the focus itself; it has no ref yet while the dialog closes
+          if (answer?.hasNotice) {
+            return false;
+          }
+          return (answer?.jobId ? findRunLink(answer.jobId) : null) ?? true;
         }}
+        onClose={() => setConfirmingId(null)}
+        onConfirm={(item) => retryMutation.mutate(item)}
       />
     </div>
   );
