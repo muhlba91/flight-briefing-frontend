@@ -10,15 +10,33 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { extractErrorMessage, isNotSentError, isUnanswered } from "@/lib/api-client";
+import {
+  extractErrorMessage,
+  isApiErrorStatus,
+  isNotSentError,
+  isUnanswered,
+} from "@/lib/api-client";
 
 export function deleteFailureMessage(error: unknown): string {
   if (isNotSentError(error)) {
     return extractErrorMessage(error);
   }
+  if (isApiErrorStatus(error, 404)) {
+    return "This flight was already deleted.";
+  }
   return isUnanswered(error)
     ? "The server did not answer, so the flight may have been deleted. Check your flights before you try again."
     : "Could not delete the flight. Please try again.";
+}
+
+// for a failure which comes when the page is gone, with its dialog
+export function lateDeleteFailureMessage(error: unknown, name: string): string {
+  if (isUnanswered(error)) {
+    return `${name} may have been deleted. Check your flights before you try again.`;
+  }
+  return isApiErrorStatus(error, 404)
+    ? `${name} was already deleted, so it was removed from your lists.`
+    : `Could not delete ${name}. Open the flight to try again.`;
 }
 
 export interface DeleteFlightDialogProps {
@@ -27,6 +45,8 @@ export interface DeleteFlightDialogProps {
   flightLabel: string;
   isPending?: boolean;
   errorMessage?: string | null;
+  // there is nothing left to confirm
+  isAlreadyDeleted?: boolean;
   onConfirm: () => void;
 }
 
@@ -36,15 +56,27 @@ export function DeleteFlightDialog({
   flightLabel,
   isPending = false,
   errorMessage = null,
+  isAlreadyDeleted = false,
   onConfirm,
 }: DeleteFlightDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog
+      open={open}
+      onOpenChange={(isOpen) => {
+        if (!isPending) {
+          onOpenChange(isOpen);
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-md" showCloseButton={!isPending}>
         <DialogHeader>
-          <DialogTitle>Delete {flightLabel}?</DialogTitle>
+          <DialogTitle>
+            {isAlreadyDeleted ? `${flightLabel} is gone` : `Delete ${flightLabel}?`}
+          </DialogTitle>
           <DialogDescription>
-            This permanently deletes {flightLabel} and all of its saved briefing snapshots.
+            {isAlreadyDeleted
+              ? "It was removed from your lists."
+              : `This permanently deletes ${flightLabel} and all of its saved briefing snapshots.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -61,24 +93,32 @@ export function DeleteFlightDialog({
         ) : null}
 
         <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={isPending}
-            onClick={() => onOpenChange(false)}
-            className="min-h-11"
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={isPending}
-            onClick={onConfirm}
-            className="min-h-11"
-          >
-            {isPending ? "Deleting..." : "Delete flight"}
-          </Button>
+          {isAlreadyDeleted ? (
+            <Button type="button" onClick={() => onOpenChange(false)} className="min-h-11">
+              Close
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isPending}
+                onClick={() => onOpenChange(false)}
+                className="min-h-11"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={isPending}
+                onClick={onConfirm}
+                className="min-h-11"
+              >
+                {isPending ? "Deleting..." : "Delete flight"}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

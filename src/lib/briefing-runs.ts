@@ -908,6 +908,24 @@ export async function requestRefresh(flightId: string, queryClient: QueryClient)
   return answer;
 }
 
+// after a delete whose result is not certain; the flight itself is not read, as its page may show the dialog
+export function readFlightLists(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+  void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
+}
+
+// takes a deleted flight out of the lists; its page may still show the dialog
+export function removeFromLists(flightId: string, queryClient: QueryClient): void {
+  patchCached<FlightList>(queryClient, FLIGHTS_QUERY_KEY, (list) => {
+    const items = list.items.filter((item) => item.id !== flightId);
+    return items.length < list.items.length ? { ...list, items } : list;
+  });
+  patchCached<BriefingJobList>(queryClient, ACTIVITY_QUERY_KEY, (list) => {
+    const items = list.items.filter((item) => item.flight.id !== flightId);
+    return items.length < list.items.length ? { ...list, items } : list;
+  });
+}
+
 // everything this device holds about a deleted flight
 export function forgetFlight(flightId: string, queryClient: QueryClient): void {
   clearFlightFailure(flightId);
@@ -919,12 +937,7 @@ export function forgetFlight(flightId: string, queryClient: QueryClient): void {
     notify();
   }
   queryClient.removeQueries({ queryKey: flightDetailQueryKey(flightId) });
-  queryClient.setQueryData<BriefingJobList>(
-    ACTIVITY_QUERY_KEY,
-    (list) => list && { ...list, items: list.items.filter((item) => item.flight.id !== flightId) },
-    // the list is not read again by this, so it is as old as before
-    { updatedAt: queryClient.getQueryState(ACTIVITY_QUERY_KEY)?.dataUpdatedAt },
-  );
+  removeFromLists(flightId, queryClient);
   void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
 }
 

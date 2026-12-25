@@ -39,10 +39,12 @@ import {
   extractValidationMessages,
   isApiErrorCode,
   isApiErrorStatus,
+  isUnanswered,
   saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { parseFiniteNumber } from "@/lib/numbers";
+import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 function numberToInputString(value: number | null | undefined): string {
@@ -209,16 +211,35 @@ interface AircraftTypeDialogProps {
   onReload: () => void;
 }
 
+// for a failure which comes when the page is gone, with its dialog
+function lateSaveFailureMessage(error: unknown, name: string, isNew: boolean): string {
+  if (isUnanswered(error)) {
+    return `${name} may have been saved. Check your aircraft before you try again.`;
+  }
+  if (isApiErrorCode(error, "stale_revision")) {
+    return `${name} was updated elsewhere, so your changes were not saved. Edit it again.`;
+  }
+  if (
+    isApiErrorCode(error, "duplicate_aircraft_type_code") ||
+    isApiErrorCode(error, "duplicate_registration")
+  ) {
+    return `${name} was not saved, as another aircraft already uses that name. Use another one.`;
+  }
+  return `Could not save ${name}. ${isNew ? "Add" : "Edit"} it again.`;
+}
+
 function AircraftTypeEditorForm({
   editing,
   onClose,
   onSaved,
   onReload,
+  onPendingChange,
 }: {
   editing: AircraftTypeDetail | null;
   onClose: () => void;
   onSaved: (saved: AircraftTypeDetail) => void;
   onReload: () => void;
+  onPendingChange: (pending: boolean) => void;
 }) {
   const [initialData] = useState(() => editing?.current_revision.data);
   const [baseRevNo] = useState<number | null>(() => editing?.current_revision.rev_no ?? null);
@@ -251,6 +272,7 @@ function AircraftTypeEditorForm({
     }
   };
 
+  const reportLateFailure = useLateFailure();
   const mutation = useSessionMutation<AircraftTypeDetail, AircraftTypeUpsert | AircraftTypeUpdate>({
     changesBriefings: true,
     mutationFn: async (body) => {
@@ -266,7 +288,11 @@ function AircraftTypeEditorForm({
       onSaved(saved);
       onClose();
     },
-    onError: (error) => {
+    onError: (error, body) => {
+      const name = editing?.code ?? body.code;
+      if (reportLateFailure(error, () => lateSaveFailureMessage(error, name, !editing))) {
+        return;
+      }
       const isStale = isApiErrorCode(error, "stale_revision");
       setIsConflict(isApiErrorStatus(error, 409));
       setShowReloadLatest(isStale);
@@ -375,6 +401,8 @@ function AircraftTypeEditorForm({
       });
     }
   };
+
+  useReportPending(mutation.isPending, onPendingChange);
 
   return (
     <form
@@ -547,7 +575,13 @@ function AircraftTypeEditorForm({
       </DialogBody>
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={mutation.isPending}
+          onClick={onClose}
+          className="min-h-11"
+        >
           Cancel
         </Button>
         <Button
@@ -569,9 +603,11 @@ export function AircraftTypeEditorDialog({
   onSaved,
   onReload,
 }: AircraftTypeDialogProps) {
+  const [isPending, setIsPending] = useState(false);
+
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => (!isOpen ? onClose() : undefined)}>
-      <DialogContent className="max-h-[85dvh] sm:max-w-lg">
+    <Dialog open={open} onOpenChange={(isOpen) => (!isOpen && !isPending ? onClose() : undefined)}>
+      <DialogContent className="max-h-[85dvh] sm:max-w-lg" showCloseButton={!isPending}>
         <DialogHeader>
           <DialogTitle>{editing ? `Edit ${editing.code}` : "Add aircraft type"}</DialogTitle>
           <DialogDescription>
@@ -585,6 +621,7 @@ export function AircraftTypeEditorDialog({
             onClose={onClose}
             onSaved={onSaved}
             onReload={onReload}
+            onPendingChange={setIsPending}
           />
         ) : null}
       </DialogContent>
@@ -657,12 +694,14 @@ function RegistrationEditorForm({
   onClose,
   onSaved,
   onReload,
+  onPendingChange,
 }: {
   editing: RegistrationDetail | null;
   types: readonly AircraftTypeDetail[];
   onClose: () => void;
   onSaved: (saved: RegistrationDetail) => void;
   onReload: () => void;
+  onPendingChange: (pending: boolean) => void;
 }) {
   const [initialData] = useState(() => editing?.current_revision.data);
   const initialWb = initialData?.weight_and_balance;
@@ -690,6 +729,7 @@ function RegistrationEditorForm({
     }
   };
 
+  const reportLateFailure = useLateFailure();
   const mutation = useSessionMutation<RegistrationDetail, RegistrationUpsert | RegistrationUpdate>({
     changesBriefings: true,
     mutationFn: async (body) => {
@@ -705,7 +745,11 @@ function RegistrationEditorForm({
       onSaved(saved);
       onClose();
     },
-    onError: (error) => {
+    onError: (error, body) => {
+      const name = editing?.registration ?? body.registration;
+      if (reportLateFailure(error, () => lateSaveFailureMessage(error, name, !editing))) {
+        return;
+      }
       const isStale = isApiErrorCode(error, "stale_revision");
       setIsConflict(isApiErrorStatus(error, 409));
       setShowReloadLatest(isStale);
@@ -814,6 +858,8 @@ function RegistrationEditorForm({
       });
     }
   };
+
+  useReportPending(mutation.isPending, onPendingChange);
 
   return (
     <form
@@ -980,7 +1026,13 @@ function RegistrationEditorForm({
       </DialogBody>
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={mutation.isPending}
+          onClick={onClose}
+          className="min-h-11"
+        >
           Cancel
         </Button>
         <Button
@@ -1003,9 +1055,11 @@ export function RegistrationEditorDialog({
   onSaved,
   onReload,
 }: RegistrationDialogProps) {
+  const [isPending, setIsPending] = useState(false);
+
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => (!isOpen ? onClose() : undefined)}>
-      <DialogContent className="max-h-[85dvh] sm:max-w-lg">
+    <Dialog open={open} onOpenChange={(isOpen) => (!isOpen && !isPending ? onClose() : undefined)}>
+      <DialogContent className="max-h-[85dvh] sm:max-w-lg" showCloseButton={!isPending}>
         <DialogHeader>
           <DialogTitle>
             {editing ? `Edit ${editing.registration}` : "Add aircraft registration"}
@@ -1023,6 +1077,7 @@ export function RegistrationEditorDialog({
             onClose={onClose}
             onSaved={onSaved}
             onReload={onReload}
+            onPendingChange={setIsPending}
           />
         ) : null}
       </DialogContent>

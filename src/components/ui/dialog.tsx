@@ -165,6 +165,18 @@ function DialogContent({
       return interactionType === "touch" ? node : true;
     });
 
+  // a pending request takes the close button away and disables what may have had the focus
+  const hadCloseButton = React.useRef(showCloseButton);
+  React.useEffect(() => {
+    const node = contentRef.current;
+    const active = document.activeElement;
+    const isFocusLost = !node?.contains(active) || active?.matches(":disabled");
+    if (hadCloseButton.current && !showCloseButton && isFocusLost) {
+      node?.focus();
+    }
+    hadCloseButton.current = showCloseButton;
+  }, [showCloseButton]);
+
   React.useLayoutEffect(() => {
     if (isOpen === false) {
       return;

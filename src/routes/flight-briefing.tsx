@@ -26,6 +26,7 @@ import {
   EditFlightDialog,
   FindingDetailDrawer,
   isGreenEndedBeforeDeparture,
+  lateDeleteFailureMessage,
   NotCheckedCard,
   RatingCountChips,
   RunNotice,
@@ -57,8 +58,10 @@ import {
   inSession,
   isResultUnknown,
   nextReadNumber,
+  readFlightLists,
   receiveFlight,
   refreshFailureMessage,
+  removeFromLists,
   requestRefresh,
   resumeBriefingRun,
   SessionEndedError,
@@ -93,6 +96,7 @@ import {
   type TimeDisplay,
 } from "@/lib/time";
 import { useCooldown } from "@/lib/use-cooldown";
+import { useLateFailure, useWasLeft } from "@/lib/use-dialog-request";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 
 export interface FlightBriefingPageProps {
@@ -635,8 +639,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     },
   });
 
+  const wasLeft = useWasLeft();
+  const reportLateFailure = useLateFailure();
   const deleteMutation = useMutation({
-    mutationFn: async () => {
+    // the name is for a late failure, when the page may hold no flight
+    mutationFn: async (_name: string) => {
       const result = await inSession(deleteFlight({ path: { id: flightId } }));
       if (result.error !== undefined || !result.response?.ok) {
         unwrapApiResult(result);
@@ -645,14 +652,29 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     onSuccess: () => {
       setDeleteDialogOpen(false);
       forgetFlight(flightId, queryClient);
-      void navigate({ to: "/quick-check" });
+      if (!wasLeft.current) {
+        void navigate({ to: "/quick-check" });
+      }
     },
-    onError: (error) => {
+    onError: (error, name) => {
       if (error instanceof SessionEndedError) {
         setDeleteDialogOpen(false);
         return;
       }
       console.error("Failed to delete flight:", error);
+      const isGone = isApiErrorStatus(error, 404);
+      if (isGone) {
+        removeFromLists(flightId, queryClient);
+        // the page may be left without closing the dialog, which forgets the flight
+        void queryClient.invalidateQueries({ queryKey: flightDetailQueryKey(flightId) });
+      }
+      if (isGone || isUnanswered(error)) {
+        readFlightLists(queryClient);
+      }
+      reportLateFailure(error, () => lateDeleteFailureMessage(error, name));
+      if (wasLeft.current && isGone) {
+        forgetFlight(flightId, queryClient);
+      }
     },
   });
 
@@ -840,8 +862,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     }
   }, [job, isNewBriefingShown]);
 
-  // an edit keeps its dialog and text until it is closed
-  if (!isEditing && (queryErrorIs404 || baseTrust.bannerMode === "not_found")) {
+  // a delete and an edit keep their dialog, with its message or text, until it is closed
+  const isDialogKept = isEditing || (deleteDialogOpen && !deleteMutation.isIdle);
+  if (!isDialogKept && (queryErrorIs404 || baseTrust.bannerMode === "not_found")) {
     return (
       <div className="flex flex-col gap-4">
         <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card">
@@ -1049,13 +1072,19 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         onOpenChange={(open) => {
           setDeleteDialogOpen(open);
           if (!open) {
+            // only now: the page of a forgotten flight would take the message away
+            if (isApiErrorStatus(deleteMutation.error, 404)) {
+              forgetFlight(flightId, queryClient);
+              void navigate({ to: "/quick-check" });
+            }
             deleteMutation.reset();
           }
         }}
         flightLabel={flightTitle}
         isPending={deleteMutation.isPending}
         errorMessage={deleteError}
-        onConfirm={() => deleteMutation.mutate()}
+        isAlreadyDeleted={isApiErrorStatus(deleteMutation.error, 404)}
+        onConfirm={() => deleteMutation.mutate(flightTitle)}
       />
       <EditFlightDialog
         open={isEditing}
