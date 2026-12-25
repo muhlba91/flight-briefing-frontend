@@ -1,19 +1,30 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AlertCircle, LogIn, Plane } from "lucide-react";
 import { useEffect } from "react";
 
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
+import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { Button } from "@/components/ui/button";
 import { sanitizeNextPath, useAuth } from "@/lib/auth";
+import { useIsOffline } from "@/lib/online";
 
 const AUTH_ERROR_MESSAGES = new Map<string, string>([
   ["access_denied", "Sign-in was canceled. Try again when ready."],
+  [
+    "account_not_allowed",
+    "Your account is not allowed to use this app. Contact the administrator.",
+  ],
   ["invalid_state", "The sign-in session expired. Try signing in again."],
   [
     "logout_failed",
     "Signed out on this device, but the server session could not be revoked. Sign in again or clear browser cookies on a shared device.",
   ],
   ["auth_failed", "Sign-in could not be completed. Try again or contact the administrator."],
+  [
+    "login_unavailable",
+    "Signing in is not possible at the moment. Try again later, and use the official briefing meanwhile.",
+  ],
+  ["rate_limited", "Too many sign-in attempts. Wait a minute, then try again."],
 ]);
 
 export function resolveAuthErrorMessage(code: string | null | undefined): string | null {
@@ -40,16 +51,24 @@ function readNextPath(): string | undefined {
 export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPath?: string }) {
   const auth = useAuth();
   const navigate = useNavigate();
-  const errorMessage = resolveAuthErrorMessage(
-    errorCode ?? (auth.logoutFailed ? "logout_failed" : readAuthErrorCode()),
-  );
+  const router = useRouter();
+  const isOffline = useIsOffline();
+  const code = errorCode ?? (auth.logoutFailed ? "logout_failed" : readAuthErrorCode());
+  // the failed session check says this already
+  const errorMessage =
+    auth.isAccountRefused && code === "account_not_allowed" ? null : resolveAuthErrorMessage(code);
   const resolvedNext = sanitizeNextPath(nextPath) ?? readNextPath();
 
   useEffect(() => {
     if (auth.status === "authenticated") {
-      void navigate({ to: "/", replace: true });
+      // the history takes a path with its query, which `to` does not
+      if (resolvedNext) {
+        router.history.replace(resolvedNext);
+      } else {
+        void navigate({ to: "/", replace: true });
+      }
     }
-  }, [auth.status, navigate]);
+  }, [auth.status, navigate, resolvedNext, router]);
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-8 text-foreground">
@@ -77,6 +96,22 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
           </div>
         ) : null}
 
+        {auth.status === "error" ? (
+          <div className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+            <p role="alert">{auth.errorMessage}</p>
+            {auth.isAccountRefused ? null : (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void auth.refresh()}
+                className="min-h-11 self-start bg-background px-4 text-foreground"
+              >
+                Retry
+              </Button>
+            )}
+          </div>
+        ) : null}
+
         <p className="text-sm leading-relaxed text-muted-foreground">
           Sign in with your account to access your pilot profile, personal minima, aircraft data,
           and reference aerodromes.
@@ -85,12 +120,16 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
         <Button
           type="button"
           onClick={() => auth.login(resolvedNext)}
-          disabled={auth.status === "loading"}
+          disabled={auth.status === "loading" || isOffline}
           className="min-h-11 w-full gap-2 text-sm font-semibold"
         >
           <LogIn className="size-4" aria-hidden="true" />
           <span>Sign in</span>
         </Button>
+
+        {isOffline ? <p className="text-xs text-muted-foreground">Reconnect to sign in.</p> : null}
+
+        <OfficialBriefingLink className="self-start" />
 
         <p className="border-t border-dashed border-border-strong pt-4 text-xs leading-relaxed text-muted-foreground">
           {ADVISORY_NOTICE}

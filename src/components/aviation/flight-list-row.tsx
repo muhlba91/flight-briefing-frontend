@@ -14,6 +14,7 @@ import {
   useListFailureState,
 } from "@/lib/briefing-trust";
 import { formatFlightTitle } from "@/lib/flights";
+import { useIsOffline } from "@/lib/online";
 import { formatAviationDateTime, formatAviationTime, type TimeDisplay } from "@/lib/time";
 
 import { DirectionChip } from "./rating-chip";
@@ -55,6 +56,8 @@ function describeStaleness(
   trust: ResolvedFlightTrust,
   hasReadFailed: boolean,
   hasDeparted: boolean,
+  isOffline: boolean,
+  isGreen: boolean,
 ): string | null {
   if (trust.failureSource === "refresh") {
     return "Refresh failed";
@@ -67,9 +70,9 @@ function describeStaleness(
     return others.length > 0 ? "Profiles changed" : CHANGED_LABELS[changed];
   }
   if (trust.isProfileReadDue && trust.bannerMode !== "session_expired") {
-    return "Checking changes";
+    return isOffline ? "Changes not checked" : "Checking changes";
   }
-  return trust.isStale && !trust.forceStale && !hasDeparted ? "Refresh due" : null;
+  return isGreen && trust.isStale && !trust.forceStale && !hasDeparted ? "Refresh due" : null;
 }
 
 export function FlightListRow({
@@ -84,6 +87,7 @@ export function FlightListRow({
 }: FlightListRowProps) {
   const flightFailure = useFlightFailureState(flight.id);
   const listFailure = useListFailureState();
+  const isOffline = useIsOffline();
   const run = useBriefingRun(flight.id, flight);
   const { trust, effective } = resolveSummaryTrust(flight, deviceNow, {
     report: run.report,
@@ -110,6 +114,8 @@ export function FlightListRow({
       // after a save, the list read is the one which would bring the answer
       flightFailure?.kind === "error" || (trust.isProfileReadDue && listFailure?.kind === "error"),
       deviceNow.getTime() >= Date.parse(flight.etd_utc),
+      isOffline,
+      flight.auto_direction?.rating === "green",
     );
   } else if (run.job?.state === "canceled") {
     runLabel = "Canceled";

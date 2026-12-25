@@ -15,6 +15,7 @@ import {
   recordFlightOnlineFailure,
   recordListOnlineFailure,
 } from "@/lib/briefing-trust";
+import * as connection from "@/lib/online";
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
@@ -382,6 +383,27 @@ describe("the reason in the flight list", () => {
     await act(() => readAfterProfileSave(queryClient));
 
     expect(await row()).toHaveTextContent("Checking changes");
+  });
+
+  test("does not say offline that the changes are being checked", async () => {
+    // only what the view knows: a real loss of the network also ends the pending read
+    const real = connection.useIsOffline;
+    let isOffline = false;
+    vi.spyOn(connection, "useIsOffline").mockImplementation(() => real() || isOffline);
+    const server = serve(greenFlight());
+    const { queryClient } = open("/");
+    await row();
+    server.hold = new Promise(() => {});
+    await act(() => readAfterProfileSave(queryClient));
+    expect(await row()).toHaveTextContent("Checking changes");
+
+    isOffline = true;
+    // the device clock renders the list again
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(await row()).toHaveTextContent("Changes not checked");
   });
 
   test("says that the changes could not be checked when the list read fails", async () => {

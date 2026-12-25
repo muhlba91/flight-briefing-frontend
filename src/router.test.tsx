@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { MeResponse, PersonalMinimaResponse, SettingsPatch } from "@/api";
 import { client } from "@/api/client.gen";
+import { getSettings } from "@/api/sdk.gen";
 import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
+import { ErrorPage } from "@/components/error-page";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { Toaster, toast } from "@/components/ui/toast";
 import { setCsrfToken } from "@/lib/api-client";
@@ -14,6 +16,7 @@ import { AuthProvider, resetSessionStores } from "@/lib/auth";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { setOnline } from "@/test/online";
 
 const TEST_ME: MeResponse = {
   user_id: "00000000-0000-4000-8000-000000000001",
@@ -46,6 +49,8 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+const refused = () => jsonResponse({ message: "Forbidden", code: "account_not_allowed" }, 403);
+
 function renderAtPath(initialPath: string, onRedirect?: (url: string) => void) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } },
@@ -76,10 +81,7 @@ describe("Router and AuthenticatedLayout", () => {
   });
 
   afterEach(() => {
-    Object.defineProperty(window.navigator, "onLine", {
-      configurable: true,
-      value: true,
-    });
+    setOnline(true, { notify: false });
     onlineManager.setOnline(true);
     window.dispatchEvent(new Event("online"));
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
@@ -120,7 +122,7 @@ describe("Router and AuthenticatedLayout", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Unable to verify session" })).toBeInTheDocument();
     });
-    expect(screen.getByRole("alert")).toHaveTextContent("backend unavailable");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not reach the briefing server.");
     expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
 
     shouldFail = false;
@@ -213,10 +215,7 @@ describe("Router and AuthenticatedLayout", () => {
   });
 
   test("renders offline/unreachable first-visit fallback with Austro Control link, Not checked, advisory notice, and Retry", async () => {
-    Object.defineProperty(window.navigator, "onLine", {
-      configurable: true,
-      value: false,
-    });
+    setOnline(false, { notify: false });
     onlineManager.setOnline(false);
     window.dispatchEvent(new Event("offline"));
 
@@ -246,7 +245,7 @@ describe("Router and AuthenticatedLayout", () => {
 
 describe("theme saves", () => {
   afterEach(() => {
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    setOnline(true, { notify: false });
     window.dispatchEvent(new Event("online"));
     toast.close();
     client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
@@ -272,7 +271,7 @@ describe("theme saves", () => {
         }
         return new URL(req.url).pathname === "/api/me"
           ? jsonResponse(TEST_ME)
-          : jsonResponse({ items: [] });
+          : jsonResponse({ has_more: false, items: [] });
       }),
     });
     return state;
@@ -284,7 +283,8 @@ describe("theme saves", () => {
     await user.click(button);
   };
 
-  const NOT_SAVED = "The theme was not saved to your account. It applies on this device only.";
+  const NOT_SAVED =
+    "The theme was not saved to your account, so a reload brings back the previous one.";
 
   test.each([
     [
@@ -322,7 +322,7 @@ describe("theme saves", () => {
     renderAtPath("/");
     await screen.findAllByRole("button", { name: /^Theme:/ });
 
-    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    setOnline(false, { notify: false });
     await toggleTheme();
 
     expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument();
@@ -395,7 +395,7 @@ describe("screen state of the previous user", () => {
         if (pathname === "/api/me") return state.me();
         if (pathname === "/api/profiles/minima") return jsonResponse(MINIMA);
         if (pathname === "/api/profiles/pilot") return jsonResponse({ message: "none" }, 404);
-        return jsonResponse({ items: [] });
+        return jsonResponse({ has_more: false, items: [] });
       }),
     });
     const view = renderAtPath("/profiles");
@@ -438,5 +438,189 @@ describe("screen state of the previous user", () => {
     await confirmSession();
     await waitFor(() => expect(screen.queryByText(/Your session expired/)).toBeNull());
     expectKept();
+  });
+
+  test("shows an error page with reload and home when a page fails", () => {
+    expect(router.options.defaultErrorComponent).toBe(ErrorPage);
+    render(<ErrorPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("This page could not be shown");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toBeInTheDocument();
+    expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
+  });
+
+  test("says on the login page that the server is not reachable, with Retry", async () => {
+    let shouldFail = true;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => {
+        if (shouldFail) {
+          throw new TypeError("Failed to fetch");
+        }
+        return jsonResponse(TEST_ME);
+      }),
+    });
+    const user = userEvent.setup();
+    const { testRouter } = renderAtPath("/login?next=%2Fprofiles");
+
+    expect(
+      await screen.findByText("Could not reach the briefing server.", {}, { timeout: 3_000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toBeInTheDocument();
+
+    shouldFail = false;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    // signed in already, so the page asked for
+    await waitFor(() => expect(testRouter.state.location.pathname).toBe("/profiles"));
+  });
+
+  test("disables signing in while offline", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({ message: "unauthorized" }, 401)),
+    });
+    renderAtPath("/login");
+    const button = await screen.findByRole("button", { name: /sign in/i });
+
+    act(() => setOnline(false));
+
+    expect(button).toBeDisabled();
+    expect(screen.getByText("Reconnect to sign in.")).toBeInTheDocument();
+  });
+
+  test.each(["/login", "/"])(
+    "does not call a server which answered unreachable on %s",
+    async (path) => {
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async () => jsonResponse({ message: "Internal Server Error" }, 500)),
+      });
+      renderAtPath(path);
+
+      expect(
+        await screen.findByText(
+          "The briefing server could not verify your session.",
+          {},
+          { timeout: 3_000 },
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/unreachable|not reachable|could not reach/i)).toBeNull();
+      if (path === "/") {
+        expect(screen.getByText(/did not confirm your session/)).toBeInTheDocument();
+      }
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    },
+  );
+
+  test("offers an account which is not allowed to check again and to sign in as another", async () => {
+    let isAllowed = false;
+    const onRedirect = vi.fn();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () =>
+        isAllowed
+          ? jsonResponse(TEST_ME)
+          : jsonResponse({ message: "Forbidden", code: "account_not_allowed" }, 403),
+      ),
+    });
+    const user = userEvent.setup();
+    renderAtPath("/profiles", onRedirect);
+    expect(await screen.findByText(/account is no longer allowed/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Sign in again" }));
+    expect(onRedirect).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/auth\/login/));
+
+    isAllowed = true;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Unable to verify session" })).toBeNull(),
+    );
+  });
+
+  test.each(["/login", "/"])(
+    "says on %s that a server behind a gateway is not reachable",
+    async (path) => {
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async () => jsonResponse({ message: "Bad Gateway" }, 502)),
+      });
+      renderAtPath(path);
+
+      expect(
+        await screen.findByText("Could not reach the briefing server.", {}, { timeout: 3_000 }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/did not confirm your session/)).toBeNull();
+    },
+  );
+
+  test("offers no Retry on /login to an account which is not allowed", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () =>
+        jsonResponse({ message: "Forbidden", code: "account_not_allowed" }, 403),
+      ),
+    });
+    renderAtPath("/login");
+
+    expect(await screen.findByText(/account is no longer allowed/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
+  });
+
+  test.each([
+    ["a 500", () => jsonResponse({ message: "Internal Server Error" }, 500), /could not verify/],
+    ["a 502", () => jsonResponse({}, 502), /Could not reach the briefing server/],
+    ["a network error", () => Promise.reject(new TypeError("Failed to fetch")), /Could not reach/],
+    ["another refusal", () => refused(), /still not allowed/],
+  ])("keeps a refused account out, with what was cached, after %s", async (_name, retry, note) => {
+    // a check may end in the same millisecond, and the clock may step back
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-26T09:15:00Z"));
+    let me: () => Response | Promise<Response> = () => jsonResponse(TEST_ME);
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) =>
+        new URL((input as Request).url).pathname === "/api/me" ? me() : refused(),
+      ),
+    });
+    const user = userEvent.setup();
+    renderAtPath("/profiles");
+    const heading = () => screen.queryByRole("heading", { name: "Unable to verify session" });
+    await screen.findByRole("navigation", { name: "Mobile navigation" });
+    me = refused;
+    await act(() => getSettings());
+    await waitFor(() => expect(heading()).toBeInTheDocument(), { timeout: 3_000 });
+
+    me = retry;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(screen.getByText(/^Checked again\./)).toHaveTextContent(note), {
+      timeout: 3_000,
+    });
+    expect(heading()).toBeInTheDocument();
+    expect(screen.getByText(/account is no longer allowed/i)).toBeInTheDocument();
+
+    me = () => jsonResponse(TEST_ME);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(heading()).toBeNull());
+
+    // a later refusal has not been checked again
+    me = refused;
+    await act(() => getSettings());
+    await waitFor(() => expect(heading()).toBeInTheDocument(), { timeout: 3_000 });
+    expect(screen.queryByText(/^Checked again\./)).toBeNull();
+  });
+
+  test("shows one alert on /login to a refused account which was sent back there", async () => {
+    window.history.replaceState(null, "", "/login?error=account_not_allowed");
+    client.setConfig({ baseUrl: window.location.origin, fetch: vi.fn(async () => refused()) });
+    renderAtPath("/login?error=account_not_allowed");
+
+    expect(await screen.findByText(/account is no longer allowed/i)).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    window.history.replaceState(null, "", "/");
   });
 });

@@ -379,8 +379,8 @@ export function HomePage() {
                 <span>
                   {listTrust.hasPriorOnlineFailure
                     ? listTrust.asOfLabel
-                      ? `Offline, as of ${listTrust.asOfLabel}. Last refresh failed; showing cached flights as stale until you reconnect.`
-                      : "Offline. Last refresh failed; showing cached flights as stale until you reconnect."
+                      ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached flights are shown as stale until you reconnect.`
+                      : "Offline. The last load of the list failed, so cached flights are shown as stale until you reconnect."
                     : listTrust.asOfLabel
                       ? `Offline, as of ${listTrust.asOfLabel}. Showing cached flights with live device clock.`
                       : "Offline. Showing cached flights with live device clock."}
@@ -415,6 +415,11 @@ export function HomePage() {
               isSessionExpired={isSessionExpired}
               getCachedDetail={getCachedDetail}
             />
+            {flightsQuery.data?.has_more ? (
+              <p className="px-1 text-xs text-muted-foreground">
+                Older flights and quick checks are not shown.
+              </p>
+            ) : null}
           </div>
         )}
       </section>

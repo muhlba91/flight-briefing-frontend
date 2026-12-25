@@ -17,7 +17,11 @@ import {
   ApiRequestError,
   configureApiClient,
   extractErrorMessage,
+  isApiErrorCode,
+  isApiErrorStatus,
+  isUnanswered,
   setCsrfToken,
+  subscribeAccountRefused,
   subscribeUnauthorized,
   unwrapApiResult,
 } from "@/lib/api-client";
@@ -55,6 +59,12 @@ export interface LogoutOutcome {
 export interface AuthContextValue {
   status: AuthStatus;
   errorMessage: string | null;
+  // whether the server answered the failed session check
+  isAnswered: boolean;
+  isAccountRefused: boolean;
+  isChecking: boolean;
+  // why the last check of a refused account did not get an answer about it
+  recheckFailure: string | null;
   logoutFailed: boolean;
   user: AuthUser | null;
   csrfToken: string | null;
@@ -204,6 +214,10 @@ export function AuthProvider({
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutFailed, setLogoutFailed] = useState(false);
 
+  // why the account was refused, and how often the data had been set then: only newer data, as a
+  // success brings also for another user, or a sign-out ends that
+  const [refusal, setRefusal] = useState<{ message: string; dataCount: number } | null>(null);
+
   const hadSessionRef = useRef(false);
   const loggingOutRef = useRef(false);
   // the session expired and has not been confirmed again
@@ -216,8 +230,18 @@ export function AuthProvider({
     enabled: enabled && !loggedOut && !loggingOut,
     networkMode: "always",
     queryFn: async ({ signal }) => {
-      const result = await getMe({ signal });
-      const data = unwrapApiResult(result);
+      let data: MeResponse;
+      try {
+        data = unwrapApiResult(await getMe({ signal }));
+      } catch (error) {
+        if (!signal.aborted && isApiErrorCode(error, "account_not_allowed")) {
+          setRefusal({
+            message: extractErrorMessage(error),
+            dataCount: queryClient.getQueryState(ME_QUERY_KEY)?.dataUpdateCount ?? 0,
+          });
+        }
+        throw error;
+      }
       if (signal.aborted || loggingOutRef.current) {
         return data;
       }
@@ -232,6 +256,12 @@ export function AuthProvider({
       } else if (isExpiredRef.current) {
         // only a read may end the failures which the expired session left
         void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, refetchType: "all" });
+        void queryClient.invalidateQueries({
+          predicate: (query) =>
+            query.state.status === "error" &&
+            query.queryKey[0] !== ME_QUERY_KEY[0] &&
+            query.queryKey[0] !== FLIGHTS_QUERY_KEY[0],
+        });
       }
       isExpiredRef.current = false;
       lastAuthenticatedUserIdRef.current = data.user_id;
@@ -246,7 +276,7 @@ export function AuthProvider({
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         return false;
       }
-      if (error instanceof ApiRequestError && error.status === 401) {
+      if (error instanceof ApiRequestError && (error.status === 401 || error.status === 403)) {
         return false;
       }
       return failureCount < 1;
@@ -260,6 +290,15 @@ export function AuthProvider({
       theme.setPreference(serverTheme);
     }
   }, [meQuery.data?.settings.theme, theme]);
+
+  // a refused request makes the session check say why, once for all refused at a time
+  useEffect(() => {
+    return subscribeAccountRefused(() => {
+      if (!loggingOutRef.current && hadSessionRef.current) {
+        void queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: false });
+      }
+    });
+  }, [queryClient]);
 
   useEffect(() => {
     return subscribeUnauthorized(() => {
@@ -275,6 +314,24 @@ export function AuthProvider({
       }
     });
   }, []);
+
+  // signing in again in another tab is only noticed by asking
+  useEffect(() => {
+    if (!sessionExpired) {
+      return;
+    }
+    const check = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: false });
+      }
+    };
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [queryClient, sessionExpired]);
 
   const login = useCallback(
     (nextPath?: string) => {
@@ -298,6 +355,7 @@ export function AuthProvider({
       isExpiredRef.current = false;
       lastAuthenticatedUserIdRef.current = null;
       syncedServerThemeRef.current = null;
+      setRefusal(null);
       setLogoutFailed(!serverRevoked);
       setSessionExpired(false);
       setLoggedOut(true);
@@ -327,9 +385,18 @@ export function AuthProvider({
       (meQuery.isError &&
         !(meQuery.error instanceof ApiRequestError && meQuery.error.status === 401)));
 
+  // a refused account ends the session, also when data is cached
+  const isRefused =
+    enabled &&
+    !loggedOut &&
+    !loggingOut &&
+    refusal?.dataCount === (queryClient.getQueryState(ME_QUERY_KEY)?.dataUpdateCount ?? 0);
+
   let status: AuthStatus;
   if (loggingOut) {
     status = "loading";
+  } else if (isRefused) {
+    status = "error";
   } else if (sessionExpired && activeMe) {
     status = "session-expired";
   } else if (activeMe) {
@@ -349,16 +416,45 @@ export function AuthProvider({
     }
   }, [status]);
 
-  const errorMessage = isAuthError
-    ? isPausedWithoutSession
-      ? "Device is offline. Could not reach the briefing server."
-      : extractErrorMessage(meQuery.error, "Could not reach the briefing server.")
-    : null;
+  // they name flights and aircraft, which the refused page does not show
+  useEffect(() => {
+    if (isRefused) {
+      closeErrorToasts();
+    }
+  }, [isRefused]);
+
+  // a gateway which got no answer from the server did not answer for it
+  const isAnswered =
+    isRefused || (isAuthError && !isPausedWithoutSession && !isUnanswered(meQuery.error));
+  let recheckFailure: string | null = null;
+  if (isRefused && meQuery.isError && !isApiErrorCode(meQuery.error, "account_not_allowed")) {
+    if (isApiErrorStatus(meQuery.error, 401)) {
+      recheckFailure = "Your session has ended. Sign in again.";
+    } else {
+      recheckFailure = isUnanswered(meQuery.error)
+        ? "Could not reach the briefing server."
+        : extractErrorMessage(meQuery.error, "The briefing server could not verify your session.");
+    }
+  }
+  let errorMessage: string | null = null;
+  if (isRefused) {
+    errorMessage = refusal.message;
+  } else if (isPausedWithoutSession && isAuthError) {
+    errorMessage = "Device is offline. Could not reach the briefing server.";
+  } else if (isAuthError) {
+    errorMessage = isAnswered
+      ? extractErrorMessage(meQuery.error, "The briefing server could not verify your session.")
+      : "Could not reach the briefing server.";
+  }
 
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
       errorMessage,
+      isAnswered,
+      isAccountRefused: isRefused,
+      isChecking: meQuery.isFetching,
+      recheckFailure,
       logoutFailed,
       user: activeMe
         ? {
@@ -383,7 +479,19 @@ export function AuthProvider({
       logout,
       refresh,
     }),
-    [activeMe, errorMessage, login, logout, logoutFailed, refresh, status],
+    [
+      activeMe,
+      errorMessage,
+      isAnswered,
+      isRefused,
+      login,
+      logout,
+      logoutFailed,
+      meQuery.isFetching,
+      recheckFailure,
+      refresh,
+      status,
+    ],
   );
 
   return <AuthContext value={value}>{children}</AuthContext>;

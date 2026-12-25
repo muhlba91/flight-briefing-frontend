@@ -1,4 +1,4 @@
-import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -13,6 +13,7 @@ import { createQueryClient } from "@/lib/query";
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { setOnline } from "@/test/online";
 import { makeRun } from "@/test/runs";
 
 const TEST_ME: MeResponse = {
@@ -69,15 +70,6 @@ function renderHome(seedCache?: (queryClient: QueryClient) => void) {
   );
 
   return { ...view, queryClient, testRouter };
-}
-
-function setOnline(online: boolean) {
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value: online,
-  });
-  onlineManager.setOnline(online);
-  window.dispatchEvent(new Event(online ? "online" : "offline"));
 }
 
 afterEach(() => {
@@ -575,6 +567,7 @@ describe("HomePage", () => {
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/Offline, as of 0915Z/i);
+    expect(screen.getByRole("status")).toHaveTextContent("The last load of the list failed");
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
   });
 
@@ -863,5 +856,55 @@ describe("HomePage", () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
     expect(screen.getByRole("status")).toHaveTextContent(/still loading flights/i);
+  });
+});
+
+describe("what the list says", () => {
+  const flight = (rating: "green" | "amber"): FlightList["items"][number] => ({
+    id: "00000000-0000-4000-8000-000000000701",
+    title: "Listed flight",
+    target_aerodrome: "LZA1",
+    etd_utc: "2026-12-26T12:00:00Z",
+    keep: false,
+    briefing_job: null,
+    refreshing: false,
+    refresh_failed: false,
+    changed_profiles: [],
+    briefing_sequence: 1,
+    created_at: "2026-12-26T09:00:00Z",
+    updated_at: "2026-12-26T09:00:00Z",
+    latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+    latest_snapshot_created_at: "2026-12-26T09:00:00Z",
+    auto_direction: { rating },
+    oldest_input_at: "2026-12-26T09:00:00Z",
+    earliest_green_stale_at: "2026-12-26T09:10:00Z",
+    has_exceeds_red: false,
+  });
+
+  async function open(list: FlightList) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        return jsonResponse(url.pathname === "/api/me" ? TEST_ME : list);
+      }),
+    });
+    renderHome();
+    return screen.findByRole("link", { name: /Listed flight/ });
+  }
+
+  test("tells when older flights are not shown", async () => {
+    await open({ has_more: true, items: [flight("amber")] });
+
+    expect(screen.getByText("Older flights and quick checks are not shown.")).toBeInTheDocument();
+  });
+
+  test("calls no refresh due for a flight which is not GREEN", async () => {
+    const row = await open({ has_more: false, items: [flight("amber")] });
+
+    expect(row).not.toHaveTextContent("Refresh due");
+    expect(screen.queryByText(/are not shown/)).toBeNull();
   });
 });

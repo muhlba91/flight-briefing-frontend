@@ -9,24 +9,32 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { AlertCircle, ExternalLink, WifiOff } from "lucide-react";
-import { useCallback, useEffect } from "react";
+import { AlertCircle, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 import { type MeResponse, type NotCheckedItem, patchSettings } from "@/api";
-import { OFFICIAL_BRIEFING_URL } from "@/components/aviation/before-you-go-card";
 import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation/not-checked-card";
+import { ErrorPage } from "@/components/error-page";
 import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
+import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { QuickCheckSubmitBanner } from "@/components/quick-check/quick-check-submit-banner";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
-import { isApiErrorStatus, isUnanswered, unwrapApiResult } from "@/lib/api-client";
+import {
+  explainErrorCode,
+  isApiErrorStatus,
+  isUnanswered,
+  unwrapApiResult,
+} from "@/lib/api-client";
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
 import { inSession, SessionEndedError } from "@/lib/briefing-runs";
+import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
 import { useIsOffline } from "@/lib/online";
 import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
 import type { ThemePreference } from "@/lib/theme";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
+
+const THEME_TOAST_ID = "theme";
 
 export function NotFoundPage() {
   return (
@@ -52,6 +60,11 @@ export function NotFoundPage() {
 
 function AuthenticatedLayout() {
   const auth = useAuth();
+  const [hasRechecked, setHasRechecked] = useState(false);
+  // a later refusal has not been checked again yet
+  if (hasRechecked && !auth.isAccountRefused) {
+    setHasRechecked(false);
+  }
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -81,6 +94,7 @@ function AuthenticatedLayout() {
       if (auth.status !== "authenticated") {
         return;
       }
+      closeErrorToast(THEME_TOAST_ID);
       void inSession(patchSettings({ body: { theme: next } }))
         .then((result) => unwrapApiResult(result))
         .then((updated) => {
@@ -92,12 +106,15 @@ function AuthenticatedLayout() {
         .catch((error) => {
           // the banner of the expired session covers a 401
           if (!(error instanceof SessionEndedError) && !isApiErrorStatus(error, 401)) {
-            toast.add({
-              title: isUnanswered(error)
+            const reason = explainErrorCode(error);
+            showErrorToast(
+              THEME_TOAST_ID,
+              isUnanswered(error)
                 ? "The server did not answer, so the theme may not be saved to your account. Reload the page to check."
-                : "The theme was not saved to your account. It applies on this device only.",
-              type: "error",
-            });
+                : `The theme was not saved to your account, so a reload brings back the previous one.${
+                    reason ? ` ${reason}` : ""
+                  }`,
+            );
           }
         });
     },
@@ -115,9 +132,16 @@ function AuthenticatedLayout() {
   }
 
   if (auth.status === "error") {
-    const detail = isOffline
-      ? "Device is offline. Could not reach the briefing server to verify your session."
-      : (auth.errorMessage ?? "Could not reach the briefing server.");
+    const detail =
+      isOffline && !auth.isAccountRefused
+        ? "Device is offline. Could not reach the briefing server to verify your session."
+        : auth.errorMessage;
+    let recheck = "";
+    if (auth.isAccountRefused && auth.isChecking) {
+      recheck = "Checking again...";
+    } else if (auth.isAccountRefused && hasRechecked) {
+      recheck = `Checked again. ${auth.recheckFailure ?? "The account is still not allowed."}`;
+    }
     const unavailableNotChecked: NotCheckedItem[] = [
       {
         scope: "Briefing",
@@ -125,7 +149,9 @@ function AuthenticatedLayout() {
         reason: "missing",
         detail: isOffline
           ? "Could not be verified while offline."
-          : "Could not be verified while the briefing server is unreachable.",
+          : auth.isAnswered
+            ? "Could not be verified, as the briefing server did not confirm your session."
+            : "Could not be verified while the briefing server is unreachable.",
       },
       ...DEFAULT_LATER_NOT_CHECKED,
     ];
@@ -145,25 +171,32 @@ function AuthenticatedLayout() {
             <p role="alert" className="text-sm text-muted-foreground">
               {detail}
             </p>
+            {/* there from the start, so that what is put in is announced */}
+            <p role="status" className="text-sm text-muted-foreground empty:sr-only">
+              {recheck}
+            </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 onClick={() => {
+                  setHasRechecked(true);
                   void auth.refresh();
                 }}
                 className="min-h-11 px-4 font-semibold"
               >
                 Retry
               </Button>
-              <a
-                href={OFFICIAL_BRIEFING_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-sm font-semibold text-primary transition-colors visited:text-primary hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring active:text-primary"
-              >
-                <span>Austro Control Flugwetter</span>
-                <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
-              </a>
+              {auth.isAccountRefused ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => auth.login()}
+                  className="min-h-11 px-4 font-semibold"
+                >
+                  Sign in again
+                </Button>
+              ) : null}
+              <OfficialBriefingLink />
             </div>
           </section>
 
@@ -296,6 +329,7 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultNotFoundComponent: NotFoundPage,
+  defaultErrorComponent: ErrorPage,
 });
 
 declare module "@tanstack/react-router" {
