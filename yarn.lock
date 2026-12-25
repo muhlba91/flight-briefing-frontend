@@ -2527,18 +2527,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tanstack/react-router@npm:1.171.0":
-  version: 1.171.0
-  resolution: "@tanstack/react-router@npm:1.171.0"
+"@tanstack/react-router@npm:1.172.0":
+  version: 1.172.0
+  resolution: "@tanstack/react-router@npm:1.172.0"
   dependencies:
     "@tanstack/history": "npm:1.162.5"
     "@tanstack/react-store": "npm:^0.11.2"
-    "@tanstack/router-core": "npm:1.172.0"
-    isbot: "npm:^5.1.22"
+    "@tanstack/router-core": "npm:1.173.0"
   peerDependencies:
     react: ">=18.0.0 || >=19.0.0"
     react-dom: ">=18.0.0 || >=19.0.0"
-  checksum: 10c0/520b39bcd0cfa7b728a7d1214e9c3d59717fa581f6d2b4b9e7b5dfff37fce42e567466335e8bc5abd4063016fa049575877f989246f63ff48e5dcb3691b86db4
+  checksum: 10c0/bf86094d7d37605d4e23053264b23d75f9e9501d6b70b025f73f6033b01a98dce3b826ac159c71284d8451f9e7556aec5f082c2e346dc0404ede9d1ff763d632
   languageName: node
   linkType: hard
 
@@ -2559,15 +2558,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tanstack/router-core@npm:1.172.0":
-  version: 1.172.0
-  resolution: "@tanstack/router-core@npm:1.172.0"
+"@tanstack/router-core@npm:1.173.0":
+  version: 1.173.0
+  resolution: "@tanstack/router-core@npm:1.173.0"
   dependencies:
     "@tanstack/history": "npm:1.162.5"
     cookie-es: "npm:^3.0.0"
-    seroval: "npm:^1.6.7"
-    seroval-plugins: "npm:^1.6.7"
-  checksum: 10c0/e79dacbec07ce3513a3dfa44cc1d1c25dc3dec89294b79a030b61b902b4c4543cb418b66a01a325c0332c5c31f502189f7ad4aaf0c4de34e8565b891d6ad6b8d
+    isbot: "npm:^5.1.22"
+    seroval: "npm:^1.8.3"
+    seroval-plugins: "npm:^1.8.0"
+  checksum: 10c0/44a1d03dfbda6fc9d1e8d99e4398e3bfd1ab0a3cbdf62f78b7766702717ddcc4a5211603f732e015db63e47bd8f1e1200f4b6105af7bb17d30c56326e6e9f535
   languageName: node
   linkType: hard
 
@@ -4061,7 +4061,7 @@ __metadata:
     "@playwright/test": "npm:1.66.1"
     "@tailwindcss/vite": "npm:4.3.5"
     "@tanstack/react-query": "npm:5.108.9"
-    "@tanstack/react-router": "npm:1.171.0"
+    "@tanstack/react-router": "npm:1.172.0"
     "@testing-library/dom": "npm:10.4.2"
     "@testing-library/jest-dom": "npm:8.0.0"
     "@testing-library/react": "npm:16.3.3"
@@ -6390,7 +6390,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"seroval-plugins@npm:^1.6.7":
+"seroval-plugins@npm:^1.8.0":
   version: 1.9.1
   resolution: "seroval-plugins@npm:1.9.1"
   peerDependencies:
@@ -6399,10 +6399,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"seroval@npm:^1.6.7":
-  version: 1.9.4
-  resolution: "seroval@npm:1.9.4"
-  checksum: 10c0/e4319ab5933a632424f0083cc96bc53802cee3a3fa94fc1e7a2cd80ed315edf281af90261d36c4304e2611f9b0218bb99c1db6fbdd07596e61568267ba35ccb1
+"seroval@npm:^1.8.3":
+  version: 1.9.6
+  resolution: "seroval@npm:1.9.6"
+  checksum: 10c0/c48bf5673b52e3e757e2206548b01f9b23f4230e855b45d87df34b89d3aa04b8b79193c831b229f1d31d715b62da254720bfecc32bb910027c955532fceda8ad
   languageName: node
   linkType: hard
 
