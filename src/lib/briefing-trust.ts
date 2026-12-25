@@ -17,6 +17,7 @@ import {
   type EffectiveRating,
   getEffectiveAutoDirection,
   getEffectiveFindingRating,
+  isGreenWithoutCheck,
   isSnapshotClockBehind,
 } from "@/components/aviation/staleness";
 import {
@@ -437,15 +438,18 @@ export function resolveFlightTrust({
         effective.isStale,
     );
     const anyFindingStale = evaluated.some(({ effective }) => effective.isStale);
-    isStale = anyFindingStale;
-    greenBlockedByStaleness = anyGreenStale;
+    const hasNoGreenCheck = isGreenWithoutCheck(snapshot.auto_direction, snapshot.findings);
+    isStale = anyFindingStale || hasNoGreenCheck;
+    greenBlockedByStaleness = anyGreenStale || hasNoGreenCheck;
   } else if (!forceStale && summary) {
-    if (summary.earliest_green_stale_at) {
-      const parsed = Date.parse(summary.earliest_green_stale_at);
-      if (Number.isNaN(parsed) || latestNowMs(nowMs) >= parsed) {
-        isStale = true;
-        greenBlockedByStaleness = true;
-      }
+    const end = summary.earliest_green_stale_at;
+    // a GREEN without an end is stale, one which cannot be read too
+    const isEnded = end
+      ? !(latestNowMs(nowMs) < Date.parse(end))
+      : summary.auto_direction?.rating === "green";
+    if (isEnded) {
+      isStale = true;
+      greenBlockedByStaleness = true;
     }
   }
 
