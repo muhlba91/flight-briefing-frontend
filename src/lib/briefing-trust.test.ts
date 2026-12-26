@@ -94,6 +94,7 @@ function makeSummary(overrides?: Partial<FlightSummary>): FlightSummary {
     refresh_failed: false,
     changed_profiles: [],
     briefing_sequence: 1,
+    version_floor: 0,
     created_at: "2026-12-26T09:00:00Z",
     updated_at: "2026-12-26T09:00:00Z",
     latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
@@ -482,7 +483,7 @@ describe("changed profiles", () => {
     const trust = resolveFlightTrust({
       flightId: FLIGHT_ID,
       summary,
-      report: { ...toFlightReport(summary), isProfileReadDue: true },
+      report: { ...toFlightReport(summary), isReadDue: true },
       nowMs: NOW_MS,
       isOffline: false,
     });

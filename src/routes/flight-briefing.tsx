@@ -79,6 +79,7 @@ import {
   SessionEndedError,
   type UnknownReason,
   useBriefingRun,
+  withoutReplaced,
 } from "@/lib/briefing-runs";
 import {
   clearFlightFailure,
@@ -104,6 +105,7 @@ import {
   refreshToastId,
   showErrorToast,
 } from "@/lib/error-toast";
+import { DEFAULT_AFTER_MIN } from "@/lib/flight-fields";
 import { markFlightOpened } from "@/lib/flight-submit";
 import { formatCheckedWindow, formatFlightTitle, placeLabel } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
@@ -118,7 +120,16 @@ import {
   type RouteAerodromeView,
   toRouteAerodromeViews,
   toRouteNotChecked,
+  withoutRouteTimes,
 } from "@/lib/route-briefing";
+import {
+  describeStuckRead,
+  firstRunNotice,
+  loadingNotice,
+  SLOW_RUN_DETAIL,
+  SLOW_RUN_TITLE,
+  UNREAD_DETAILS,
+} from "@/lib/run-notices";
 import { resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import {
   formatAviationDateTime,
@@ -138,7 +149,6 @@ export interface FlightBriefingPageProps {
 }
 
 const DEFAULT_BEFORE_MIN = 15;
-const DEFAULT_AFTER_MIN = 60;
 
 function routeNotCheckedBefore(route: FlightRoute, isRunActive: boolean): NotCheckedItem[] {
   const { alternate, points } = route;
@@ -174,6 +184,7 @@ const ROUTE_WEATHER_NOT_CHECKED: NotCheckedItem = {
 };
 
 const NO_AIRCRAFT_TIMES = "No times: the flight has no aircraft.";
+const UNREAD_TIMES = "No times until the changed flight is loaded.";
 
 function describeEmptyBlock(
   { aerodrome, findings }: RouteAerodromeView,
@@ -367,9 +378,6 @@ function describeChangedProfiles(changed: readonly ChangedProfile[]): string {
 // a longer timer fires at once
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
-const SLOW_RUN_TITLE = "Taking longer than expected";
-const SLOW_RUN_DETAIL = "You can leave this page; the check continues.";
-
 // becomes true by itself, also when no answer changes meanwhile; it changes no rating
 function useIsSlowRun(job: BriefingJob | null): boolean {
   const [, setDueCount] = useState(0);
@@ -402,11 +410,6 @@ function ActivityLink({ ref }: { ref: Ref<HTMLAnchorElement> }) {
   );
 }
 
-const UNKNOWN_CHECK = {
-  silent: "The server has not confirmed the check for 2 minutes. It may still finish.",
-  overdue: "The check should have ended by now, but the server has not reported a result.",
-} as const satisfies Record<UnknownReason, string>;
-
 const UNKNOWN_REFRESH = {
   silent: "The server has not confirmed the refresh for 2 minutes. It may still finish.",
   overdue: "The refresh should have ended by now, but the server has not reported a result.",
@@ -428,40 +431,6 @@ function describeStatusCheck(outcome: "running" | "no_answer", hasBriefing: bool
     : "The server still reports the check as running. You can cancel it and check again.";
 }
 
-function firstRunNotice(
-  job: BriefingJob | null,
-  unknown: UnknownReason | null,
-  isSlow: boolean,
-  aerodrome: string | null | undefined,
-) {
-  if (isActiveRun(job)) {
-    const progress = job ? describeProgress(job.progress) : null;
-    if (unknown) {
-      return { title: "Result unknown", detail: UNKNOWN_CHECK[unknown] };
-    }
-    return isSlow
-      ? { title: SLOW_RUN_TITLE, detail: `${progress} ${SLOW_RUN_DETAIL}` }
-      : { title: "Checking weather", detail: progress };
-  }
-  if (job?.state === "canceled") {
-    return { title: "Check canceled", detail: "No briefing was created for this flight." };
-  }
-  if (isFailedRun(job)) {
-    return {
-      title: "Could not check",
-      detail: `${
-        job?.error_code === "aerodrome_not_found"
-          ? goneAerodromeMessage(aerodrome)
-          : "The check did not finish."
-      } No briefing was created for this flight.`,
-    };
-  }
-  if (job?.state === "succeeded") {
-    return { title: "Check finished", detail: "Loading the briefing..." };
-  }
-  return { title: "No briefing yet", detail: "Run a weather check to get a briefing." };
-}
-
 function OfflineBriefingBanner({
   bannerRef,
   hasBriefing,
@@ -469,6 +438,7 @@ function OfflineBriefingBanner({
   hasPriorOnlineFailure,
   isFetchFailure,
   isResultUnknown,
+  isCauseSaid = false,
 }: {
   bannerRef?: Ref<HTMLDivElement>;
   hasBriefing: boolean;
@@ -477,20 +447,24 @@ function OfflineBriefingBanner({
   isFetchFailure: boolean;
   // nothing is known to have failed; the notice of the run says what is unknown
   isResultUnknown: boolean;
+  // a notice says what offline keeps from being read and what helps
+  isCauseSaid?: boolean;
 }) {
   const message = !hasBriefing
     ? "Offline. Reconnect to check the weather or update the status."
-    : isResultUnknown
-      ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. Showing cached briefing as stale.`
-      : hasPriorOnlineFailure
-        ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. ${
-            isFetchFailure
-              ? "The briefing could not be loaded from the server; showing the cached one as stale until it is loaded again."
-              : "Last refresh failed; showing cached briefing as stale until you reconnect and refresh."
-          }`
-        : asOfLabel
-          ? `Offline, as of ${asOfLabel}. Showing cached briefing with live device clock.`
-          : "Offline. Showing cached briefing with live device clock.";
+    : isCauseSaid
+      ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}.`
+      : isResultUnknown
+        ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. Showing cached briefing as stale.`
+        : hasPriorOnlineFailure
+          ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. ${
+              isFetchFailure
+                ? "The briefing could not be loaded from the server; showing the cached one as stale until it is loaded again."
+                : "Last refresh failed; showing cached briefing as stale until you reconnect and refresh."
+            }`
+          : asOfLabel
+            ? `Offline, as of ${asOfLabel}. Showing cached briefing with live device clock.`
+            : "Offline. Showing cached briefing with live device clock.";
 
   return (
     <div
@@ -860,6 +834,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       : null;
 
   const run = useBriefingRun(flightId, flightQuery.data);
+  // without a briefing which a change of the flight has removed, also in cached data
+  const shownFlight = flightQuery.data && withoutReplaced(flightQuery.data);
+  // changed elsewhere, and not read since
+  const isUnread = shownFlight !== flightQuery.data;
   const job = run.job;
   // a new run or another briefing ends the notice of a failed request
   const knownState = `${job?.id}/${run.report?.snapshotId}`;
@@ -871,7 +849,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     report: run.report,
     isInDoubt: run.doubt !== null,
     flightId,
-    snapshot: flightQuery.data?.latest_snapshot ?? null,
+    snapshot: shownFlight?.latest_snapshot ?? null,
     nowMs: deviceNow.getTime(),
     isOffline,
     isSessionExpired,
@@ -881,7 +859,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
   // a failed, offline or replaced read and a refresh have their own messages
   const isProfileCheckSlow = useSlowPendingNotice(
-    baseTrust.isProfileReadDue &&
+    baseTrust.isReadDue &&
       baseTrust.isForcedByProfilesOnly &&
       baseTrust.changedProfiles.length === 0 &&
       !isOffline &&
@@ -910,9 +888,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const isRefreshRetrying =
     !isOffline && (baseTrust.isRetrying || refreshMutation.isPending || flightQuery.isRefetching);
 
-  const currentSnapshotId = flightQuery.data?.latest_snapshot?.id ?? null;
+  const currentSnapshotId = shownFlight?.latest_snapshot?.id ?? null;
   const isCurrentMarkedForLatest = Boolean(
-    currentSnapshotId && flightQuery.data?.briefed_snapshot_id === currentSnapshotId,
+    currentSnapshotId && shownFlight?.briefed_snapshot_id === currentSnapshotId,
   );
   // a new briefing alone does not remove a mark
   const markErrorResolved = Boolean(
@@ -1119,7 +1097,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     );
   }
 
-  const flight = flightQuery.data;
+  const flight = shownFlight;
   if (!flight) {
     return (
       <div className="flex flex-col gap-4">
@@ -1174,7 +1152,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const statusCheckResult = isUnknown ? (
     <p role="status" className="text-xs font-semibold text-foreground empty:-mt-3">
       {run.statusCheck && run.statusCheck !== "pending"
-        ? describeStatusCheck(run.statusCheck, Boolean(flightQuery.data?.latest_snapshot))
+        ? describeStatusCheck(run.statusCheck, Boolean(flight.latest_snapshot))
         : null}
     </p>
   ) : null;
@@ -1188,6 +1166,15 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       Load again
     </Button>
   );
+  // a recorded failure counts as a failed read, as in the list
+  const readState = {
+    isLoading: flightQuery.isFetching,
+    hasFailed: flightQuery.isError || flightFailure?.kind === "error",
+    isOffline,
+    isSessionExpired,
+  };
+  // a failed read while online is an error; offline and an expired session have their own banners
+  const isOnlineReadFailure = !readState.isLoading && readState.hasFailed && !mutationsBlocked;
   const followingNotice =
     isRunActive && job && followedJobId === job.id ? "A check is already running." : null;
   // a failed read and a refused refresh are two causes, each with its own notice
@@ -1277,6 +1264,14 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         blockedReason={
           isSessionExpired ? "Sign in again to save." : isOffline ? "Reconnect to save." : null
         }
+        focusAfterBriefing={() => runNoticeRef.current}
+        onBriefingChange={() => {
+          // what was said about the replaced briefing and its refresh is over
+          clearCooldown();
+          setMarkError(null);
+          setFailedRequest(null);
+          userActionRef.current = "refresh";
+        }}
       />
     </Fragment>
   );
@@ -1301,11 +1296,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   if (!snapshot) {
     const seedStatus = auth.seed.status;
     const isStarting = refreshMutation.isPending;
+    const isAwaitingRead = baseTrust.isOutdated || job?.state === "succeeded" || (isUnread && !job);
     const notice = isStarting
       ? { title: "Checking weather", detail: "Starting the check." }
-      : baseTrust.isOutdated
-        ? { title: "Check finished", detail: "Loading the briefing..." }
-        : firstRunNotice(job, unknownReason, isSlowRun, flight.target_aerodrome);
+      : isAwaitingRead
+        ? loadingNotice(job, isUnread, readState)
+        : firstRunNotice(job, unknownReason, isSlowRun, flight.target_aerodrome, isUnread);
     const runAction = (
       <Button
         type="button"
@@ -1313,7 +1309,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         onClick={handleManualRefresh}
         className="min-h-11 px-4 font-semibold"
       >
-        {job?.state === "canceled" || !job || isAerodromeGone(job) ? "Check weather" : "Try again"}
+        {(job?.state === "canceled" && job.trigger !== "edit") || !job || isAerodromeGone(job)
+          ? "Check weather"
+          : "Try again"}
       </Button>
     );
     const aerodrome = flight.target_aerodrome ?? "the aerodrome";
@@ -1344,6 +1342,38 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       ...DEFAULT_LATER_NOT_CHECKED,
     ];
 
+    // whether the page waits for a read, for which the run notice speaks alone
+    const awaitsRead = isUnread || isAwaitingRead;
+    const isLoadError = awaitsRead && isOnlineReadFailure;
+    // the notice of a run which is active or has failed does not say by itself that the read did
+    const unreadFailure =
+      isUnread && !isAwaitingRead && !readState.isLoading && readState.hasFailed
+        ? "The flight could not be loaded."
+        : null;
+    const isFailure = isFailedRun(job) && (job?.trigger === "edit" || isUnread);
+    const isProblem = (isRunActive && isUnknown) || isFailure || isLoadError;
+    const isChangeRun = job?.trigger === "edit" && isRunActive;
+    let tone: "plain" | "info" | "error" = "plain";
+    if (!isStarting && isProblem) {
+      tone = "error";
+    } else if (!isStarting && isChangeRun) {
+      tone = "info";
+    }
+    let actions = null;
+    if (isAwaitingRead) {
+      actions = loadButton;
+    } else if (isRunActive) {
+      actions = (
+        <>
+          {isUnknown ? checkStatusButton : null}
+          {isSlowRun && !isUnknown && !isStarting ? <ActivityLink ref={keepFocusInNotice} /> : null}
+          {cancelButton}
+        </>
+      );
+    } else if (canRetryRequest) {
+      actions = runAction;
+    }
+
     return (
       <div className="flex flex-col gap-4">
         <header
@@ -1364,7 +1394,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           </div>
         </header>
 
-        {baseTrust.bannerMode === "refresh_failed" && !isRunActive && !isStarting ? (
+        {baseTrust.bannerMode === "refresh_failed" &&
+        !isRunActive &&
+        !isStarting &&
+        !(awaitsRead && isReadFailed) ? (
           <RunNotice
             ref={errorBannerRef}
             role="alert"
@@ -1413,23 +1446,31 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         <RunNotice
           ref={runNoticeRef}
           title={notice.title}
-          detail={[followingNotice, notice.detail, pausedNotice].filter(Boolean).join(" ")}
-          tone={isRunActive && isUnknown && !isStarting ? "error" : "plain"}
-          role={isFailedRun(job) && !isStarting ? "alert" : "status"}
-          busy={isStarting || (isRunActive && !isUnknown && !run.paused)}
+          detail={[
+            followingNotice,
+            notice.detail,
+            isUnread ? UNREAD_DETAILS : null,
+            unreadFailure,
+            pausedNotice,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          tone={tone}
+          role={(isFailedRun(job) || isLoadError) && !isStarting ? "alert" : "status"}
+          busy={
+            isStarting ||
+            (isAwaitingRead && readState.isLoading) ||
+            (isRunActive && !isUnknown && !run.paused)
+          }
           actions={
-            baseTrust.isOutdated ? (
-              loadButton
-            ) : isRunActive ? (
+            // the way to read the flight again stays next to what the run offers
+            isUnread && !isAwaitingRead ? (
               <>
-                {isUnknown ? checkStatusButton : null}
-                {isSlowRun && !isUnknown && !isStarting ? (
-                  <ActivityLink ref={keepFocusInNotice} />
-                ) : null}
-                {cancelButton}
+                {actions}
+                {loadButton}
               </>
-            ) : job?.state === "succeeded" || !canRetryRequest ? null : (
-              runAction
+            ) : (
+              actions
             )
           }
         >
@@ -1444,10 +1485,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
         {flight.route ? (
           <RouteLegs
-            route={flight.route}
+            route={isUnread ? withoutRouteTimes(flight.route) : flight.route}
             timeDisplay={timeDisplay}
             etdUtc={flight.etd_utc}
-            noTimes={flight.registration_id ? undefined : NO_AIRCRAFT_TIMES}
+            noTimes={
+              isUnread ? UNREAD_TIMES : flight.registration_id ? undefined : NO_AIRCRAFT_TIMES
+            }
           />
         ) : null}
 
@@ -1463,6 +1506,21 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     );
   }
 
+  const stuckRead = describeStuckRead(readState);
+  // a failed read of the awaited briefing is told by its notice alone
+  const isRefetchBannerShown =
+    baseTrust.bannerMode === "refresh_failed" &&
+    !isRunActive &&
+    !(baseTrust.isOutdated && isFetchFailure);
+  // the age of the data is named once, by a banner where one does; a clock behind the server has
+  // its own notice
+  const isAgeNamed =
+    isRefetchBannerShown || (baseTrust.bannerMode === "offline" && baseTrust.asOfLabel !== "");
+  const age = tryFormatDataAge(snapshot.oldest_input_at ?? snapshot.created_at, deviceNow);
+  const unnamedAge =
+    stuckRead && !isAgeNamed && age && age !== "device clock behind server"
+      ? `It shows data from ${age}.`
+      : null;
   // after a failed refresh or read neither an answer nor the end of the run brings GREEN back
   const untilRecovery = `GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`;
   const unknownNotice =
@@ -1716,9 +1774,18 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
       {baseTrust.isOutdated ? (
         <RunNotice
-          tone="info"
-          title="Loading the new briefing"
-          detail="The one shown is out of date. GREEN ratings are shown as stale until the new one is loaded."
+          tone={isOnlineReadFailure ? "error" : "info"}
+          role={isOnlineReadFailure ? "alert" : "status"}
+          busy={readState.isLoading}
+          title={stuckRead ? "Could not load the briefing" : "Loading the new briefing"}
+          detail={[
+            "The one shown is out of date.",
+            unnamedAge,
+            stuckRead,
+            "GREEN ratings are shown as stale until the new one is loaded.",
+          ]
+            .filter(Boolean)
+            .join(" ")}
           actions={loadButton}
         />
       ) : null}
@@ -1762,7 +1829,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         </RunNotice>
       ) : null}
 
-      {baseTrust.bannerMode === "refresh_failed" && !isRunActive ? (
+      {isRefetchBannerShown ? (
         <RefetchErrorBanner
           bannerRef={errorBannerRef}
           cachedTimestamp={snapshot.oldest_input_at ?? snapshot.created_at}
@@ -1858,6 +1925,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
           isFetchFailure={isFetchFailure}
           isResultUnknown={isLimitOnly}
+          isCauseSaid={baseTrust.isOutdated && stuckRead !== null}
         />
       ) : null}
 

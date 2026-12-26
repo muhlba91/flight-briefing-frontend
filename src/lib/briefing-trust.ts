@@ -68,13 +68,15 @@ export interface ResolveFlightTrustInput {
 // what one server answer says about a flight's runs; a higher sequence is newer
 export interface FlightReport {
   sequence: number;
+  // the snapshot, and the report, are of the flight as it was with this `version_floor`
+  versionFloor: number;
   snapshotId: string | null;
   job: BriefingJob | null;
   refreshFailed: boolean;
   // profiles which changed after the latest snapshot; a status does not say
   changedProfiles?: ChangedProfile[];
-  // a profile was saved and the flight has not been read since
-  isProfileReadDue?: boolean;
+  // the flight was not read since a profile was saved or a save of the flight got no answer
+  isReadDue?: boolean;
 }
 
 export function toFlightReport(
@@ -85,6 +87,7 @@ export function toFlightReport(
     (answer as FlightDetail).latest_snapshot?.id ?? (answer as BriefingStatus).latest_snapshot_id;
   return {
     sequence: answer.briefing_sequence,
+    versionFloor: answer.version_floor,
     snapshotId: snapshotId ?? null,
     job: answer.briefing_job,
     refreshFailed: answer.refresh_failed,
@@ -109,9 +112,9 @@ export interface ResolvedFlightTrust {
   asOfLabel: string;
   failureSource: TrustFailureSource | null;
   changedProfiles: ChangedProfile[];
-  // a profile was saved and the flight has not been read since
-  isProfileReadDue: boolean;
-  // nothing but changed or unconfirmed profiles forces the staleness
+  // the flight was not read since a profile was saved or a save of the flight got no answer
+  isReadDue: boolean;
+  // nothing but changed profiles or an unanswered save forces the staleness
   isForcedByProfilesOnly: boolean;
 }
 
@@ -426,9 +429,9 @@ export function resolveFlightTrust({
   const hasOnlineFailure = effectiveFailure !== null;
   const outdated = report !== null && report.snapshotId !== shownId;
   const changedProfiles = report?.changedProfiles ?? [];
-  // no failure: the rating only holds for the profiles which the briefing used
-  const isProfileReadDue = Boolean(report?.isProfileReadDue);
-  const isProfileOutdated = changedProfiles.length > 0 || isProfileReadDue;
+  // no failure: the rating only holds for the profiles and the flight which the briefing used
+  const isReadDue = Boolean(report?.isReadDue);
+  const isProfileOutdated = changedProfiles.length > 0 || isReadDue;
   const isForcedOtherwise = isClockBehind || hasOnlineFailure || hasSessionFailure || outdated;
   const forceStale = isForcedOtherwise || isProfileOutdated;
 
@@ -500,7 +503,7 @@ export function resolveFlightTrust({
     asOfLabel: formatAsOfLabel(asOfSource, timeDisplay),
     failureSource: effectiveFailure?.source ?? null,
     changedProfiles,
-    isProfileReadDue,
+    isReadDue,
     isForcedByProfilesOnly: isProfileOutdated && !isForcedOtherwise,
   };
 }

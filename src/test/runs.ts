@@ -41,6 +41,7 @@ export function statusResponse(
   refreshFailed = false,
   sequence = 1,
   headers?: Record<string, string>,
+  versionFloor = 0,
 ): Response {
   const body: BriefingStatus = {
     flight_id: "00000000-0000-4000-8000-000000000701",
@@ -48,6 +49,7 @@ export function statusResponse(
     refreshing: false,
     refresh_failed: refreshFailed,
     briefing_sequence: sequence,
+    version_floor: versionFloor,
     briefing_job: job,
   };
   return jsonResponse(body, 200, { ETag: etag, ...headers });

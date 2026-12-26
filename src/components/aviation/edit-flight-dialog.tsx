@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 
 import type { FlightDetail, FlightPatch } from "@/api";
+import { useBriefingFields } from "@/components/aviation/edit-briefing-fields";
 import { LockedFields } from "@/components/locked-fields";
 import { MessageList } from "@/components/profiles/plausibility-messages";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,6 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -18,24 +18,34 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  describeQueueFull,
   explainErrorCode,
   extractErrorMessage,
   extractValidationMessages,
+  isApiErrorCode,
   isApiErrorStatus,
+  isGone,
   isNotSentError,
   isUnanswered,
   noLongerExists,
   rejectionReason,
 } from "@/lib/api-client";
-import { saveFlightTexts } from "@/lib/briefing-runs";
+import { isBriefingChange, readAfterUnclearSave, saveFlight } from "@/lib/briefing-runs";
 import { closeErrorToast } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
-import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY } from "@/lib/query-keys";
+import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY, REGISTRATIONS_QUERY_KEY } from "@/lib/query-keys";
 import { describeLimit, MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH } from "@/lib/text-limit";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
-function saveTextsFailureMessage(error: unknown): string {
+const AERODROME_GONE =
+  "The aerodrome is no longer in the reference data, so no new briefing is possible.";
+
+function isInactiveAircraft(error: unknown): boolean {
+  return extractValidationMessages(error).some(({ code }) => code === "inactive_registration");
+}
+
+function saveFlightFailureMessage(error: unknown, patch: FlightPatch | undefined): string {
   if (isNotSentError(error)) {
     return extractErrorMessage(error);
   }
@@ -45,16 +55,29 @@ function saveTextsFailureMessage(error: unknown): string {
   if (isApiErrorStatus(error, 401)) {
     return "Your session expired, so nothing was saved. Sign in again, then save again.";
   }
-  if (isApiErrorStatus(error, 404)) {
+  if (isGone(error)) {
     return noLongerExists("This flight", "nothing was saved");
+  }
+  const queueFull = describeQueueFull(error, "the flight was not changed");
+  if (queueFull) {
+    return queueFull;
+  }
+  // of the aerodrome of a quick check, which cannot be changed
+  if (isApiErrorCode(error, "aerodrome_not_found")) {
+    return `Could not save the changes. ${AERODROME_GONE} Name and description can still be saved.`;
+  }
+  if (isInactiveAircraft(error)) {
+    return "Could not save the changes. This aircraft is inactive. Choose another one and save again.";
   }
   const reason = explainErrorCode(error);
   if (reason) {
     return `Could not save the changes. ${reason}`;
   }
-  return isApiErrorStatus(error, 422)
-    ? "Could not save the changes. Correct the text and save again."
-    : "Could not save the changes. Please try again.";
+  if (!isApiErrorStatus(error, 422)) {
+    return "Could not save the changes. Please try again.";
+  }
+  const what = isBriefingChange(patch) ? "your entries" : "the text";
+  return `Could not save the changes. Correct ${what} and save again.`;
 }
 
 // for a failure which comes when the page is gone, with its dialog and text
@@ -65,11 +88,21 @@ function lateFailureMessage(error: unknown, name: string): string {
   if (isApiErrorStatus(error, 401)) {
     return `The changes to ${name} were not saved, as your session expired. Sign in again and save them again.`;
   }
+  if (isInactiveAircraft(error)) {
+    return `The changes to ${name} were not saved, as the aircraft is inactive. Open the flight and choose another one.`;
+  }
+  if (isApiErrorCode(error, "aerodrome_not_found")) {
+    return `The changes to ${name} were not saved. ${AERODROME_GONE} Open the flight to save the name or description.`;
+  }
   const rejected = rejectionReason(error);
   if (rejected) {
     return `The changes to ${name} were not saved. ${rejected} Correct them and save again.`;
   }
-  return isApiErrorStatus(error, 404)
+  const queueFull = describeQueueFull(error, `${name} was not changed`);
+  if (queueFull) {
+    return queueFull;
+  }
+  return isGone(error)
     ? noLongerExists(name, "nothing was saved")
     : `Could not save the changes to ${name}. ${explainErrorCode(error) ?? "Open the flight to try again."}`;
 }
@@ -79,28 +112,53 @@ export interface EditFlightDialogProps {
   onClose: () => void;
   flight: FlightDetail;
   blockedReason: string | null;
+  // a save which starts a new briefing was answered
+  onBriefingChange: () => void;
+  // where the focus goes once the dialog has closed after such a save
+  focusAfterBriefing: () => HTMLElement | null;
 }
 
-export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditFlightDialogProps) {
+export function EditFlightDialog({
+  open,
+  onClose,
+  flight,
+  blockedReason,
+  onBriefingChange,
+  focusAfterBriefing,
+}: EditFlightDialogProps) {
   const queryClient = useQueryClient();
   // fields of saves which may have arrived, so they are sent again also when set back
   const [unsure, setUnsure] = useState<FlightPatch>({});
   const savedName = useRef("");
   const reportLateFailure = useLateFailure();
-  const toastId = `texts:${flight.id}`;
+  const toastId = `edit:${flight.id}`;
+  const hasBriefed = useRef(false);
   const mutation = useSessionMutation<void, FlightPatch>({
-    mutationFn: (patch) => saveFlightTexts(flight.id, patch, queryClient),
-    onMutate: () => closeErrorToast(toastId),
-    onSuccess: () => {
+    mutationFn: (patch) => saveFlight(flight.id, patch, queryClient),
+    onMutate: () => {
+      hasBriefed.current = false;
+      closeErrorToast(toastId);
+    },
+    onSuccess: (_data, patch) => {
       setUnsure({});
+      if (isBriefingChange(patch)) {
+        hasBriefed.current = true;
+        onBriefingChange();
+      }
       onClose();
     },
     onError: (error, patch) => {
-      console.error("failed to save the flight texts:", error);
+      console.error("failed to save the flight:", error);
       if (isUnanswered(error)) {
         setUnsure((fields) => ({ ...fields, ...patch }));
       }
-      if (isUnanswered(error) || isApiErrorStatus(error, 404)) {
+      if (isApiErrorCode(error, "registration_not_found") || isInactiveAircraft(error)) {
+        void queryClient.invalidateQueries({ queryKey: REGISTRATIONS_QUERY_KEY });
+      }
+      if (isUnanswered(error) && isBriefingChange(patch)) {
+        void readAfterUnclearSave(flight.id, queryClient);
+        void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
+      } else if (isUnanswered(error) || isGone(error)) {
         void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
         void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
       }
@@ -109,6 +167,7 @@ export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditF
   });
 
   const close = () => {
+    hasBriefed.current = false;
     mutation.reset();
     setUnsure({});
     onClose();
@@ -124,10 +183,19 @@ export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditF
         }
       }}
     >
-      <DialogContent className="sm:max-w-md" showCloseButton={!mutation.isPending}>
+      <DialogContent
+        className="sm:max-w-md"
+        showCloseButton={!mutation.isPending}
+        // the button which opened the dialog would not announce the new run
+        finalFocus={() => {
+          const notice = hasBriefed.current ? focusAfterBriefing() : null;
+          // returned instead, its first button would get the focus
+          notice?.focus();
+          return !notice;
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Edit flight</DialogTitle>
-          <DialogDescription>Saving starts no new briefing.</DialogDescription>
         </DialogHeader>
         {/* keyed, as the popup outlasts its closing and a reopened one must not hold the old draft */}
         <EditFlightForm
@@ -137,6 +205,7 @@ export function EditFlightDialog({ open, onClose, flight, blockedReason }: EditF
           blockedReason={blockedReason}
           isPending={mutation.isPending}
           error={mutation.error}
+          sent={mutation.variables}
           onCancel={close}
           onSave={(patch) => {
             savedName.current = formatFlightTitle(flight);
@@ -154,6 +223,7 @@ function EditFlightForm({
   blockedReason,
   isPending,
   error,
+  sent,
   onCancel,
   onSave,
 }: {
@@ -162,6 +232,8 @@ function EditFlightForm({
   blockedReason: string | null;
   isPending: boolean;
   error: Error | null;
+  // what the failed save sent
+  sent: FlightPatch | undefined;
   onCancel: () => void;
   onSave: (patch: FlightPatch) => void;
 }) {
@@ -172,8 +244,9 @@ function EditFlightForm({
   });
   const [title, setTitle] = useState(initial.title);
   const [description, setDescription] = useState(initial.description);
+  const briefing = useBriefingFields(flight, unsure);
 
-  const patch: FlightPatch = {};
+  const patch: FlightPatch = { ...briefing.patch };
   // set back to a stored name from before the limit, which the backend would refuse, it is left out
   const canResendTitle =
     "title" in unsure && !describeLimit(initial.title, MAX_TITLE_LENGTH).isTooLong;
@@ -190,6 +263,7 @@ function EditFlightForm({
     Object.keys(patch).length > 0 &&
     !titleLimit.isTooLong &&
     !descriptionLimit.isTooLong &&
+    !briefing.isInvalid &&
     !blockedReason &&
     !isPending;
 
@@ -243,12 +317,19 @@ function EditFlightForm({
                 {descriptionLimit.hint}
               </FieldDescription>
             </Field>
+            {briefing.fields}
+            {/* present before it has something to say, so that screen readers announce it */}
+            <p role="status" className="text-sm text-muted-foreground empty:-mt-5">
+              {briefing.startsBriefing
+                ? "A new ETD, aircraft or alternate starts a new briefing. The current one and your mark no longer apply."
+                : null}
+            </p>
             {error ? (
               <div
                 role="alert"
                 className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
               >
-                <p className="font-semibold">{saveTextsFailureMessage(error)}</p>
+                <p className="font-semibold">{saveFlightFailureMessage(error, sent)}</p>
                 <MessageList messages={extractValidationMessages(error)} />
               </div>
             ) : null}
@@ -270,7 +351,7 @@ function EditFlightForm({
             Cancel
           </Button>
           <Button type="submit" disabled={!canSave} className="min-h-11 font-semibold">
-            {isPending ? "Saving..." : "Save"}
+            {isPending ? "Saving..." : briefing.startsBriefing ? "Save and brief" : "Save"}
           </Button>
         </DialogFooter>
       </LockedFields>

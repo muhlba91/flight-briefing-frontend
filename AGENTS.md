@@ -1,6 +1,6 @@
 # Flight Briefing Frontend (Read Me First)
 
-The web frontend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The authenticated platform, settings, profiles, aircraft management, reference aerodrome browsing, single-aerodrome quick checks, the import of SkyDemon routes, briefing views of quick checks and route flights, flight names and descriptions, and the activity list are implemented; fuel, weight and balance, airspace overlays and NOTAM summaries are planned.
+The web frontend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The authenticated platform, settings, profiles, aircraft management, reference aerodrome browsing, single-aerodrome quick checks, the import of SkyDemon routes, briefing views of quick checks and route flights, changes of flight names, descriptions, departure times, aircraft and alternates, and the activity list are implemented; fuel, weight and balance, airspace overlays and NOTAM summaries are planned.
 
 ## Layout
 
@@ -21,7 +21,7 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - Advisory only: never make or suggest a go/no-go decision.
 - Official briefing sources remain mandatory, and the output says so.
 - Unknown is never green: missing, stale, unparseable or conflicting data can only make a result worse.
-- Ratings and calculations come from the backend; the frontend displays them and never computes or upgrades them; it only degrades `GREEN` to `PURPLE · stale`: past `stale_at`, when no end of the `GREEN` is known, after a failed read or a failed refresh the server reports, for a run which the server has not confirmed for 2 minutes or which should have ended, when another briefing than the reported one is shown, when the personal minima or the aircraft data changed after the briefing, after a save of either until the flight is read again, with a skewed device clock and with an expired session.
+- Ratings and calculations come from the backend; the frontend displays them and never computes or upgrades them; it only degrades `GREEN` to `PURPLE · stale`: past `stale_at`, when no end of the `GREEN` is known, after a failed read or a failed refresh the server reports, for a run which the server has not confirmed for 2 minutes or which should have ended, when another briefing than the reported one is shown, when the personal minima or the aircraft data changed after the briefing, after a save of either until the flight is read again, after an unanswered change of the departure time, aircraft or alternate until the flight is read again, with a skewed device clock and with an expired session. A briefing from before such a change is removed, not degraded (`docs/adr/0012-a-changed-flight-drops-its-earlier-briefing.md`).
 - Show the source, timestamp and age of the data behind every flag, and the original text next to any summary.
 - List everything that could not be checked.
 

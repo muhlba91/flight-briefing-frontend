@@ -1,5 +1,5 @@
 // What the server last reported about each flight, and the one poller of its runs.
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -103,10 +103,15 @@ interface Run {
   attempt: number;
   // the server no longer knows the flight or run, or the session ended
   halted: boolean;
+  // taken at the last save of this flight which got no answer
+  unansweredSaveNumber: number;
   // of the answer with the highest sequence; of several, from the read which started last
   profiles: { sequence: number; readNumber: number; changed: ChangedProfile[] } | null;
   // the queries which were read again for the current report, to read each only once
   readAgain: Set<"detail" | "list">;
+  // the reads of outdated data other than for a new briefing under a higher sequence, each for one
+  // query, floor, briefing and run
+  readBehind: Set<string>;
   // one entry per mounted view
   watchers: QueryClient[];
   pollTimer?: ReturnType<typeof setTimeout>;
@@ -123,6 +128,9 @@ const IDLE_VIEW: BriefingRunView = {
 };
 
 const runs = new Map<string, Run>();
+// the highest `version_floor` of any answer about each flight: the briefing, mark and changes of data
+// with a lower one are from before a change. Also for flights of which only a run is listed
+const versionFloors = new Map<string, number>();
 const listeners = new Set<() => void>();
 let listening = false;
 // numbers the reads in the order of their start, as a slow answer can arrive after a newer one
@@ -180,28 +188,31 @@ function setView(run: Run, view: BriefingRunView): void {
   notify();
 }
 
-function withProfiles({ profiles }: Run, report: FlightReport): FlightReport {
-  return profiles
-    ? {
-        ...report,
-        changedProfiles: profiles.changed,
-        isProfileReadDue: profiles.readNumber < lastSaveNumber,
-      }
-    : report;
+// a read is due after a save of profiles, and after a save of this flight which got no answer
+function withReadState(
+  { profiles, unansweredSaveNumber }: Run,
+  report: FlightReport,
+): FlightReport {
+  return {
+    ...report,
+    ...(profiles ? { changedProfiles: profiles.changed } : {}),
+    isReadDue:
+      (profiles?.readNumber ?? 0) < Math.max(unansweredSaveNumber, profiles ? lastSaveNumber : 0),
+  };
 }
 
 function isSameProfiles(a: readonly ChangedProfile[] = [], b: readonly ChangedProfile[] = []) {
   return a.join() === b.join();
 }
 
-function updateProfiles(run: Run): void {
+function updateReadState(run: Run): void {
   const { report } = run.view;
   if (!report) {
     return;
   }
-  const next = withProfiles(run, report);
+  const next = withReadState(run, report);
   if (
-    Boolean(next.isProfileReadDue) !== Boolean(report.isProfileReadDue) ||
+    Boolean(next.isReadDue) !== Boolean(report.isReadDue) ||
     !isSameProfiles(next.changedProfiles, report.changedProfiles)
   ) {
     setView(run, { ...run.view, report: next });
@@ -219,7 +230,7 @@ function takeInProfiles(run: Run, answer: FlightSummary | FlightDetail, readNumb
     return;
   }
   run.profiles = { sequence, readNumber, changed: answer.changed_profiles };
-  updateProfiles(run);
+  updateReadState(run);
 }
 
 function withKnownProfiles<T extends FlightSummary | FlightDetail>(
@@ -231,6 +242,47 @@ function withKnownProfiles<T extends FlightSummary | FlightDetail>(
     !isSameProfiles(flight.changed_profiles, profiles.changed)
     ? { ...flight, changed_profiles: profiles.changed }
     : flight;
+}
+
+function versionFloorOf(flightId: string): number {
+  return versionFloors.get(flightId) ?? 0;
+}
+
+function raiseVersionFloor(flightId: string, versionFloor: number): void {
+  if (versionFloor > versionFloorOf(flightId)) {
+    versionFloors.set(flightId, versionFloor);
+  }
+}
+
+// the flight without the briefing, mark and changes from before a change of it, however old the data
+// at hand is. Views pass every flight through this, so that no cached or late answer shows them
+export function withoutReplaced<T extends FlightSummary | FlightDetail>(flight: T): T {
+  const versionFloor = versionFloorOf(flight.id);
+  if (!(flight.version_floor < versionFloor)) {
+    return flight;
+  }
+  const report = runs.get(flight.id)?.view.report;
+  return {
+    ...flight,
+    version_floor: versionFloor,
+    latest_snapshot: undefined,
+    latest_snapshot_id: null,
+    latest_snapshot_created_at: null,
+    overall: undefined,
+    auto_direction: undefined,
+    oldest_input_at: null,
+    earliest_green_stale_at: null,
+    has_exceeds_red: false,
+    change_since_mark: [],
+    briefed_snapshot_id: null,
+    briefed_at: null,
+    changed_profiles: [],
+    briefing_sequence: report?.sequence ?? flight.briefing_sequence,
+    // the run of data from before the change is not the newest one
+    briefing_job: report ? report.job : null,
+    refreshing: false,
+    refresh_failed: report?.refreshFailed ?? false,
+  };
 }
 
 // it causes no read, and keeps the age, the error and the invalidation of the query
@@ -285,35 +337,118 @@ export function receiveActivity(list: BriefingJobList, readNumber: number): Brie
   });
 }
 
-export async function saveFlightTexts(
+// whether a save of these fields starts a new briefing
+export function isBriefingChange(patch: FlightPatch | undefined): boolean {
+  return Boolean(
+    patch && ("etd_utc" in patch || "registration_id" in patch || "alternate_icao" in patch),
+  );
+}
+
+// a list entry with what the answer to a save says of the flight
+function toSummary(detail: FlightDetail, item: FlightSummary): FlightSummary {
+  const {
+    latest_snapshot: snapshot,
+    route: _route,
+    change_since_mark: _changes,
+    description: _description,
+    ...shared
+  } = detail;
+  const isSameSnapshot = (snapshot?.id ?? null) === (item.latest_snapshot_id ?? null);
+  return {
+    ...item,
+    ...shared,
+    latest_snapshot_id: snapshot?.id ?? null,
+    latest_snapshot_created_at: snapshot?.created_at ?? null,
+    overall: snapshot?.overall,
+    auto_direction: snapshot?.auto_direction,
+    oldest_input_at: snapshot?.oldest_input_at ?? null,
+    // a detail does not say when a GREEN ends, and a GREEN without an end is stale
+    earliest_green_stale_at: isSameSnapshot ? item.earliest_green_stale_at : null,
+    has_exceeds_red: snapshot?.findings.some((finding) => finding.exceeds_red) ?? false,
+  };
+}
+
+export async function saveFlight(
   flightId: string,
   patch: FlightPatch,
   queryClient: QueryClient,
 ): Promise<void> {
+  const started = currentSession();
   const readNumber = nextReadNumber();
   const answer = unwrapApiResult(
     await inSession(updateFlight({ path: { id: flightId }, body: patch })),
   );
+  const keys = [flightDetailQueryKey(flightId), FLIGHTS_QUERY_KEY, ACTIVITY_QUERY_KEY];
+  // a canceled read restores the data from before it started, so cancel before the patch
+  const pending = keys.filter((queryKey) => {
+    const state = queryClient.getQueryState(queryKey);
+    return state?.fetchStatus === "fetching" && state.data !== undefined;
+  });
+  await Promise.all(
+    pending.map((queryKey) => queryClient.cancelQueries({ queryKey, exact: true })),
+  );
+  // the session can end meanwhile, and then nothing is written
+  if (currentSession() !== started) {
+    throw new SessionEndedError();
+  }
   savedTexts.set(flightId, {
     readNumber: nextReadNumber(),
     title: answer.title ?? null,
     description: answer.description ?? null,
   });
-  receiveSavedFlight(queryClient, answer, readNumber);
-  patchCached<FlightDetail>(queryClient, flightDetailQueryKey(flightId), (detail) => ({
-    ...detail,
-    title: answer.title,
-    description: answer.description,
-  }));
+  const { flight } = receiveSavedFlight(queryClient, answer, readNumber);
+  const isBriefingSent = isBriefingChange(patch);
+  // the answer also brings what was changed elsewhere since the cached data
+  const isNewerThan = (cached: FlightSummary | FlightDetail) =>
+    flight.version_floor > cached.version_floor ||
+    flight.briefing_sequence > cached.briefing_sequence;
+  patchCached<FlightDetail>(queryClient, flightDetailQueryKey(flightId), (detail) =>
+    isBriefingSent || isNewerThan(detail)
+      ? flight
+      : { ...detail, title: answer.title, description: answer.description },
+  );
   patchCached<FlightList>(queryClient, FLIGHTS_QUERY_KEY, (list) =>
-    patchItems(list, (item) => (item.id === flightId ? withSavedTitle(item, readNumber) : item)),
+    patchItems(list, (item) => {
+      if (item.id !== flightId) {
+        return item;
+      }
+      const { etd_utc, registration_id, registration, alternate_icao } = flight;
+      let next = item;
+      if (isBriefingSent) {
+        // without what the change has removed, which would count as not read
+        next = withoutReplaced({
+          ...item,
+          etd_utc,
+          registration_id,
+          registration,
+          alternate_icao,
+        });
+      } else if (isNewerThan(item)) {
+        next = toSummary(flight, item);
+      }
+      return withSavedTitle(next, readNumber);
+    }),
   );
   patchCached<BriefingJobList>(queryClient, ACTIVITY_QUERY_KEY, (list) =>
-    receiveActivity(list, readNumber),
+    receiveActivity(
+      patchItems(list, (item) =>
+        isBriefingSent && item.flight.id === flightId
+          ? { ...item, flight: { ...item.flight, etd_utc: flight.etd_utc } }
+          : item,
+      ),
+      readNumber,
+    ),
   );
-  // a pending read which is canceled, as when its view goes, restores the data from before the patch
-  for (const queryKey of [flightDetailQueryKey(flightId), FLIGHTS_QUERY_KEY, ACTIVITY_QUERY_KEY]) {
-    void queryClient.refetchQueries({ queryKey, exact: true, fetchStatus: "fetching" });
+  for (const queryKey of pending) {
+    void queryClient.refetchQueries({ queryKey, exact: true });
+  }
+  if (isBriefingSent) {
+    // without a briefing there is no rating that an earlier failure would have to degrade
+    if (!flight.latest_snapshot) {
+      clearFlightFailure(flightId);
+    }
+    void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+    void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
   }
 }
 
@@ -321,32 +456,17 @@ function expiryOnElapsedClock(job: BriefingJob | null): number {
   return performance.now() + Date.parse(job?.expires_at ?? "") - toServerTimeMs();
 }
 
-// keeps the report with the highest sequence; returns false for an outdated one
-function takeIn(flightId: string, report: FlightReport): boolean {
-  let run = runs.get(flightId);
-  if (!run) {
-    run = {
-      view: IDLE_VIEW,
-      answeredAtMs: 0,
-      expiresAtMs: 0,
-      failedAtMs: Number.NEGATIVE_INFINITY,
-      overdue: false,
-      stopped: false,
-      etag: null,
-      attempt: 0,
-      halted: false,
-      profiles: null,
-      readAgain: new Set(),
-      watchers: [],
-      controller: null,
-    };
-    runs.set(flightId, run);
-  }
+// what is left of a report from before a change of the flight
+function withoutBriefing(
+  report: FlightReport,
+  versionFloor: number,
+  job: BriefingJob | null,
+): FlightReport {
+  return { ...report, versionFloor, job, snapshotId: null, refreshFailed: false };
+}
+
+function adopt(run: Run, report: FlightReport): void {
   const known = run.view.report;
-  if (known && report.sequence <= known.sequence) {
-    // the same sequence means the same content
-    return report.sequence === known.sequence;
-  }
   run.readAgain.clear();
   const { job } = report;
   const isNewRun = known?.job?.id !== job?.id;
@@ -369,7 +489,7 @@ function takeIn(flightId: string, report: FlightReport): boolean {
   const hasEnded =
     job !== null && isActiveRun(job) && hasRunExpired(job, toServerTimeMs(), !isOnline());
   setView(run, {
-    report: withProfiles(run, report),
+    report: withReadState(run, report),
     unknown: isSameActiveRun ? run.view.unknown : null,
     doubt: isSameActiveRun ? run.view.doubt : hasEnded ? "overdue" : null,
     statusCheck: isSameActiveRun ? run.view.statusCheck : null,
@@ -379,35 +499,116 @@ function takeIn(flightId: string, report: FlightReport): boolean {
   if (isActiveRun(job)) {
     listen();
   }
+}
+
+// keeps the report of the highest floor and, within it, sequence; returns false for an outdated one
+function takeIn(flightId: string, report: FlightReport): boolean {
+  // before anything else, as an outdated answer too can be the first to tell of a change
+  raiseVersionFloor(flightId, report.versionFloor);
+  let run = runs.get(flightId);
+  if (!run) {
+    run = {
+      view: IDLE_VIEW,
+      answeredAtMs: 0,
+      expiresAtMs: 0,
+      failedAtMs: Number.NEGATIVE_INFINITY,
+      overdue: false,
+      stopped: false,
+      etag: null,
+      attempt: 0,
+      halted: false,
+      unansweredSaveNumber: 0,
+      profiles: null,
+      readAgain: new Set(),
+      readBehind: new Set(),
+      watchers: [],
+      controller: null,
+    };
+    runs.set(flightId, run);
+  }
+  const known = run.view.report;
+  const versionFloor = versionFloorOf(flightId);
+  if (report.versionFloor < versionFloor) {
+    // never the current one: without another it is kept at its own floor and without its run, so
+    // that the next activity answer or read replaces it
+    if (!known) {
+      adopt(run, withoutBriefing(report, report.versionFloor, null));
+    }
+    return false;
+  }
+  if (known && !(report.versionFloor > known.versionFloor) && report.sequence <= known.sequence) {
+    // the same sequence means the same content
+    return report.sequence === known.sequence;
+  }
+  adopt(run, report);
   return true;
 }
 
-// cached briefings which do not hold the reported snapshot are reloaded, also while not shown
-function invalidateOutdated(queryClient: QueryClient, flightId: string): void {
-  const report = runs.get(flightId)?.view.report;
-  if (!report) {
+// Whether cached data is from before what is reported. A change of a flight without a briefing does
+// not raise the floor, so another run tells of it, but only with a lower sequence: the cleanup of old
+// runs changes the run without raising the sequence, and would cause reads without end
+function isBehind(cached: FlightSummary | FlightDetail, report: FlightReport): boolean {
+  return (
+    cached.version_floor < versionFloorOf(cached.id) ||
+    (cached.briefing_sequence < report.sequence && cached.briefing_job?.id !== report.job?.id)
+  );
+}
+
+function isOutdatedBy(cached: FlightSummary | FlightDetail, report: FlightReport): boolean {
+  return toFlightReport(cached).snapshotId !== report.snapshotId || isBehind(cached, report);
+}
+
+// outdated cached data is reloaded, also while not shown
+function invalidateOutdated(queryClient: QueryClient, flightId: string) {
+  const run = runs.get(flightId);
+  const report = run?.view.report;
+  if (!run || !report) {
     return;
   }
-  const latestId = report.snapshotId;
-  void queryClient.invalidateQueries(
-    {
-      queryKey: FLIGHTS_QUERY_KEY,
-      refetchType: "all",
-      predicate: ({ queryKey, state }) => {
-        if (!state.data) {
-          return false;
-        }
-        if (queryKey.length === 1) {
-          const item = (state.data as FlightList).items.find((flight) => flight.id === flightId);
-          return item !== undefined && (item.latest_snapshot_id ?? null) !== latestId;
-        }
-        const detail = state.data as FlightDetail;
-        return queryKey[1] === flightId && (detail.latest_snapshot?.id ?? null) !== latestId;
-      },
-    },
-    // the query which reports this is still fetching and must not be restarted
-    { cancelRefetch: false },
+  const isOutdated = ({ queryKey, queryHash, state }: Query) => {
+    let cached: FlightSummary | FlightDetail | undefined;
+    if (queryKey.length === 1) {
+      cached = (state.data as FlightList | undefined)?.items.find((entry) => entry.id === flightId);
+    } else if (queryKey[1] === flightId) {
+      cached = state.data as FlightDetail | undefined;
+    }
+    if (!cached || !isOutdatedBy(cached, report)) {
+      return false;
+    }
+    const isSameSnapshot = toFlightReport(cached).snapshotId === report.snapshotId;
+    if (!isSameSnapshot && cached.briefing_sequence < report.sequence) {
+      return true;
+    }
+    // one read for each floor, briefing and run: an answer which stays as it is is not read without end
+    const read = `${queryHash} ${versionFloorOf(flightId)} ${report.snapshotId} ${report.job?.id}`;
+    if (run.readBehind.has(read)) {
+      return false;
+    }
+    // a read which is already pending may bring an answer from before
+    if (state.fetchStatus === "idle") {
+      run.readBehind.add(read);
+    }
+    return true;
+  };
+  // collected first: `invalidateQueries` asks the predicate twice, which records what it lets through
+  const outdated = new Set(
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey: FLIGHTS_QUERY_KEY })
+      .filter(isOutdated)
+      .map(({ queryHash }) => queryHash),
   );
+  if (outdated.size > 0) {
+    void queryClient.invalidateQueries(
+      {
+        queryKey: FLIGHTS_QUERY_KEY,
+        refetchType: "all",
+        predicate: ({ queryHash }) => outdated.has(queryHash),
+      },
+      // the query which reports this is still fetching and must not be restarted
+      { cancelRefetch: false },
+    );
+  }
 }
 
 // a read which was pending while a newer report came in joined the invalidation, so read again
@@ -446,8 +647,8 @@ function receive<T extends FlightSummary | FlightDetail>(
   invalidateOutdated(queryClient, answer.id);
   const isOlder = cached !== undefined && cached.briefing_sequence > answer.briefing_sequence;
   const flight = withSavedTitle(withKnownProfiles(isOlder ? cached : answer, run), readNumber);
-  const latestId = runs.get(answer.id)?.view.report?.snapshotId;
-  if (!isCurrent && toFlightReport(flight).snapshotId !== latestId) {
+  const latest = runs.get(answer.id)?.view.report;
+  if (!isCurrent && latest && isOutdatedBy(flight, latest)) {
     readAgain(queryClient, answer.id, query);
   }
   return { flight, isCurrent };
@@ -493,7 +694,7 @@ export function receiveFlightList(
     if (
       isCurrent &&
       getFlightFailureState(item.id)?.kind === "error" &&
-      (!detail || (detail.latest_snapshot?.id ?? null) === (item.latest_snapshot_id ?? null))
+      (!detail || !isOutdatedBy(detail, toFlightReport(item)))
     ) {
       clearFlightFailure(item.id);
     }
@@ -531,12 +732,16 @@ function recordFailedReads(flightIds: readonly string[], queryClient: QueryClien
 
 // after a failed request or a profile save the server may know more than the cache, which only a
 // read can rule out
-function readAndRecord(flightIds: readonly string[], queryClient: QueryClient): Promise<void> {
+function readAndRecord(
+  flightIds: readonly string[],
+  queryClient: QueryClient,
+  isSuperseded = () => false,
+): Promise<void> {
   const started = currentSession();
   const saveNumber = lastSaveNumber;
   return reloadFlights(flightIds, queryClient).then(() => {
-    // after a later profile save its own reads count
-    if (started === currentSession() && saveNumber === lastSaveNumber) {
+    // after a later profile save, or unanswered save of the flight, its own reads count
+    if (started === currentSession() && saveNumber === lastSaveNumber && !isSuperseded()) {
       recordFailedReads(flightIds, queryClient);
     }
   });
@@ -548,7 +753,7 @@ export async function readAfterProfileSave(queryClient: QueryClient): Promise<vo
   const saveNumber = nextReadNumber();
   lastSaveNumber = saveNumber;
   for (const run of runs.values()) {
-    updateProfiles(run);
+    updateReadState(run);
   }
   const started = currentSession();
   const flightIds = queryClient
@@ -560,6 +765,29 @@ export async function readAfterProfileSave(queryClient: QueryClient): Promise<vo
   // after a later save only its reads count
   if (started === currentSession() && saveNumber === lastSaveNumber) {
     void readAndRecord(flightIds, queryClient);
+  }
+}
+
+// a save which got no answer may have changed the flight: its GREEN is unconfirmed until it has been
+// read by a request which starts from now on
+export async function readAfterUnclearSave(flightId: string, queryClient: QueryClient) {
+  const run = runs.get(flightId);
+  const saveNumber = nextReadNumber();
+  if (run) {
+    run.unansweredSaveNumber = saveNumber;
+    updateReadState(run);
+  }
+  const started = currentSession();
+  // a first read which is pending would be joined, and its answer may be from before the save
+  await Promise.all(
+    [flightDetailQueryKey(flightId), FLIGHTS_QUERY_KEY].map((queryKey) =>
+      queryClient.cancelQueries({ queryKey, exact: true }),
+    ),
+  );
+  if (started === currentSession()) {
+    // a later save cancels these reads, which says nothing about the server
+    const isSuperseded = () => run !== undefined && run.unansweredSaveNumber !== saveNumber;
+    void readAndRecord([flightId], queryClient, isSuperseded);
   }
 }
 
@@ -597,7 +825,10 @@ export function reloadEndedRuns(
   queryClient: QueryClient,
 ): void {
   const seen = new Set<string>();
-  const ended: string[] = [];
+  const outdated: string[] = [];
+  for (const { flight } of items) {
+    raiseVersionFloor(flight.id, flight.version_floor);
+  }
   for (const { flight, job } of items) {
     // the list is newest first
     if (seen.has(flight.id)) {
@@ -606,20 +837,27 @@ export function reloadEndedRuns(
     seen.add(flight.id);
     const run = runs.get(flight.id);
     const report = run?.view.report;
-    if (!run || !report) {
+    const versionFloor = versionFloorOf(flight.id);
+    // an answer from before a change says nothing about the flight now
+    if (!run || !report || flight.version_floor < versionFloor) {
       continue;
     }
-    if (isActiveRun(job)) {
+    if (report.versionFloor < versionFloor) {
+      // changed elsewhere: taken in at once, and the sequence stays, so that the server's next
+      // answer replaces this one
+      adopt(run, withoutBriefing(report, versionFloor, job));
+      outdated.push(flight.id);
+    } else if (isActiveRun(job)) {
       if (job.id === report.job?.id) {
         confirm(run);
         check(flight.id, run);
       }
     } else if (takeInEnded(run, report, job)) {
-      ended.push(flight.id);
+      outdated.push(flight.id);
     }
   }
-  if (ended.length) {
-    void reloadFlights(ended, queryClient);
+  if (outdated.length) {
+    void reloadFlights(outdated, queryClient);
   }
 }
 
@@ -1002,7 +1240,7 @@ export function useBriefingRun(
     () => IDLE_VIEW,
   );
   // the data shown stands in until it is taken in; after that the store is never older
-  const report = view.report ?? (shown ? toFlightReport(shown) : null);
+  const report = view.report ?? (shown ? toFlightReport(withoutReplaced(shown)) : null);
   const job = report?.job ?? null;
   const active = isActiveRun(job);
 
@@ -1209,6 +1447,7 @@ export function removeFromLists(flightId: string, queryClient: QueryClient): voi
 export function forgetFlight(flightId: string, queryClient: QueryClient): void {
   clearFlightFailure(flightId);
   savedTexts.delete(flightId);
+  versionFloors.delete(flightId);
   const run = runs.get(flightId);
   if (run) {
     stopTimers(run);
@@ -1226,6 +1465,7 @@ export function resetBriefingRuns(): void {
   }
   runs.clear();
   savedTexts.clear();
+  versionFloors.clear();
   lastSaveNumber = 0;
   endSession();
   notify();

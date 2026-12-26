@@ -11,7 +11,7 @@ import {
   receiveFlightList,
   resetBriefingRuns,
   SessionEndedError,
-  saveFlightTexts,
+  saveFlight,
 } from "@/lib/briefing-runs";
 import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { jsonResponse, makeRun } from "@/test/runs";
@@ -35,6 +35,7 @@ function detail(overrides?: Partial<FlightDetail>): FlightDetail {
     refresh_failed: false,
     changed_profiles: [],
     briefing_sequence: 1,
+    version_floor: 0,
     change_since_mark: [],
     created_at: "2026-12-26T09:05:00Z",
     updated_at: "2026-12-26T09:05:00Z",
@@ -59,6 +60,7 @@ const activity = (): BriefingJobList => ({
       departure: null,
       destination: null,
       etd_utc: "2026-12-26T12:00:00Z",
+      version_floor: 0,
     },
     job: makeRun("succeeded"),
     attempt: 1,
@@ -86,7 +88,7 @@ function seed() {
 }
 
 const save = (queryClient: QueryClient) =>
-  saveFlightTexts(FLIGHT_ID, { title: "New name", description: null }, queryClient);
+  saveFlight(FLIGHT_ID, { title: "New name", description: null }, queryClient);
 
 afterEach(() => {
   client.setConfig({ baseUrl: "", fetch: globalThis.fetch });

@@ -225,6 +225,11 @@ const REFUSED: RouteProblem = {
   text: "Check the files and your entries.",
 };
 
+export function describeRouteCode(code: "etd_out_of_range" | "departure_window_ended"): string {
+  const { title, text } = CODE_PROBLEMS[code]?.(".flightplan") ?? REFUSED;
+  return `${title}. ${text}`;
+}
+
 // the titles of refusals which are not about the route as a whole
 const OTHER_TITLES: Partial<Record<string, string>> = {
   account_not_allowed: "Your account is not allowed",

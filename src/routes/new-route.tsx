@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { AlertCircle, FileUp, RefreshCw, WifiOff } from "lucide-react";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import { useDeviceClock } from "@/components/aviation/staleness";
 import { DepartureFields } from "@/components/departure-fields";
 import { LockedFields } from "@/components/locked-fields";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
+import { NoAircraftNote } from "@/components/route/no-aircraft-note";
 import { RouteLegs } from "@/components/route/route-legs";
 import { RoutePreviewNotes } from "@/components/route/route-preview-notes";
 import { RouteSelect } from "@/components/route/route-select";
@@ -34,8 +35,14 @@ import {
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
+import {
+  describeAircraftOption,
+  describeAlternateOption,
+  ETD_PAST,
+  ETD_PAST_NOTE,
+  ETD_PAST_WINDOW,
+} from "@/lib/flight-fields";
 import { routeSubmit, SESSION_ENDED_REFUSAL, useRouteSubmitState } from "@/lib/flight-submit";
-import { placeLabel } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
 import {
@@ -99,14 +106,6 @@ function buildPreviewBody(files: RouteFiles, entries: Entries): RoutePreviewRequ
   };
 }
 
-function describeAlternateOption(alternate: RouteAlternate): string {
-  const { icao, name } = alternate;
-  const label = icao
-    ? [icao, name].filter(Boolean).join(" ")
-    : (placeLabel(alternate) ?? "Alternate of the file");
-  return alternate.reference_data ? label : `${label} (no aerodrome data)`;
-}
-
 // what other files are read with again; the alternate is the one of the new files
 type KeptEntry = "registration_id" | "etd_utc";
 
@@ -157,11 +156,10 @@ function describeEtdNote({
     return preview.file_etd_utc ? null : "The file has no ETD.";
   }
   const isPastByPreview = isCurrent && preview.warnings.some(({ code }) => code === "etd_in_past");
-  if (!isEtdOver && !isPastByPreview) {
-    return null;
+  if (isPastByPreview) {
+    return `${ETD_PAST}, so the preview has no arrival times. ${ETD_PAST_WINDOW}`;
   }
-  const consequence = isPastByPreview ? ", so the preview has no arrival times" : "";
-  return `This ETD is in the past${consequence}. A briefing can be created until its departure window has ended.`;
+  return isEtdOver ? ETD_PAST_NOTE : null;
 }
 
 function describeBlocked({
@@ -453,14 +451,14 @@ export function NewRoutePage() {
   const activeRegistrations = (registrationsQuery.data?.items ?? []).filter((reg) => reg.active);
   const aircraftOptions = activeRegistrations.map((reg) => ({
     value: reg.id,
-    label: `${reg.registration} · ${reg.type_code}`,
+    label: describeAircraftOption(reg),
   }));
   const previewed = preview?.aircraft;
   // the preview names its aircraft before the list is there, or when the list failed
   if (previewed && !registrationsQuery.data) {
     aircraftOptions.push({
       value: previewed.registration_id,
-      label: `${previewed.registration} · ${previewed.type_code}`,
+      label: describeAircraftOption(previewed),
     });
   }
   // after a refused pick the preview still names the aircraft of before; none is selected, so that
@@ -519,6 +517,11 @@ export function NewRoutePage() {
     : null;
   const advice = hasCode(error, "aerodrome_not_found") ? " Choose another alternate or none." : "";
   const hasNoTimes = preview !== null && preview.totals.ete_min == null;
+  // the chosen aircraft keeps the flight from being created, which its field says too
+  const aircraftError =
+    hasNoTimes && registrationId && !isUpdating && !error
+      ? "This aircraft has no usable cruise speed. Set one in Aircraft & Profiles or choose another one."
+      : undefined;
 
   const missing = [
     registrationId ? null : "the aircraft",
@@ -790,16 +793,11 @@ export function NewRoutePage() {
                   options={offeredAircraft}
                   placeholder="Choose an aircraft"
                   hint={aircraftHint}
+                  error={aircraftError}
                   onChange={(value) => change({ registrationId: value })}
                 />
                 {registrationsQuery.data && activeRegistrations.length === 0 ? (
-                  <p className="text-xs text-foreground">
-                    A route needs an aircraft.{" "}
-                    <Link to="/profiles" className="font-semibold text-primary underline">
-                      Add one in Aircraft & Profiles
-                    </Link>
-                    .
-                  </p>
+                  <NoAircraftNote />
                 ) : null}
 
                 {aerodromesQuery.isError ? (

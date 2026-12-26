@@ -864,6 +864,9 @@ describe("the entries which the route depends on", () => {
 
     expect(createButton()).toBeDisabled();
     expect(screen.getByText(/^The aircraft has no usable cruise speed\./)).toBeInTheDocument();
+    const aircraft = screen.getByRole("combobox", { name: "Aircraft" });
+    expect(aircraft).toHaveAttribute("aria-invalid", "true");
+    expect(aircraft).toHaveAccessibleDescription(/This aircraft has no usable cruise speed/);
     expect(route()).toHaveTextContent("No times: the aircraft has no usable cruise speed.");
   });
 

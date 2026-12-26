@@ -110,6 +110,7 @@ function detail(
     refresh_failed: refreshFailed,
     changed_profiles: [],
     briefing_sequence: sequence,
+    version_floor: 0,
     change_since_mark: [],
   };
 }
@@ -380,10 +381,11 @@ describe("a flight without a briefing", () => {
     });
 
     const alert = await screen.findByRole("alert", {}, { timeout: 5_000 });
-    expect(alert).toHaveTextContent("Could not load the flight.");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled(), {
+    expect(alert).toHaveTextContent("Could not load the briefing");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load again" })).toBeEnabled(), {
       timeout: 3_000,
     });
+    expect(screen.queryByText("Could not load the flight.")).not.toBeInTheDocument();
     expectNoBriefingParts();
   });
 
@@ -722,10 +724,64 @@ describe("a newer briefing reported by another request", () => {
     const load = await screen.findByRole("button", { name: "Load again" }, { timeout: 3_000 });
     await waitFor(() => expect(load).toBeEnabled(), { timeout: 3_000 });
     expect(greens(view.container)).toBe(0);
+    const heading = await screen.findByRole("alert");
+    expect(heading).toHaveTextContent("Could not load the briefing");
+    const failed = heading.closest('[data-slot="run-notice"]');
+    expect(failed).toHaveTextContent("Load it again.");
+    expect(failed).toHaveTextContent(/It shows data from .+\./);
+    expect(failed).toHaveTextContent("GREEN ratings are shown as stale");
+    expect(screen.queryByText("Loading the new briefing")).not.toBeInTheDocument();
+
+    act(() => setOnline(false));
+    const offline = screen.getByText("Could not load the briefing");
+    expect(offline).toHaveAttribute("role", "status");
+    expect(offline.closest('[data-slot="run-notice"]')).toHaveTextContent(
+      "Reconnect, then load it again.",
+    );
+    // the banner leaves the cause to the notice, and the notice the age to the banner
+    expect(screen.getByText(/^Offline, as of [^.]+\.$/)).toBeInTheDocument();
+    expect(offline.closest('[data-slot="run-notice"]')).not.toHaveTextContent("It shows data");
+    act(() => setOnline(true));
     broken = false;
     await view.user.click(load);
 
     await expectRed();
+  });
+});
+
+describe("the age of an older briefing whose newer one cannot be read", () => {
+  async function failedReload(shown: BriefingSnapshotDetail, refreshFailed: boolean) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let done = false;
+    const state = refreshFailed ? "failed" : "succeeded";
+    serve(detail(makeRun("running"), shown), FLIGHT_PATH, (_request, path) => {
+      if (path.endsWith("/briefing-status")) {
+        done = true;
+        return statusResponse(makeRun(state), NEWER_ID, '"2"', refreshFailed, 2);
+      }
+      return done && path === API_PATH ? jsonResponse({ message: "boom" }, 500) : undefined;
+    });
+    const load = await screen.findByRole("button", { name: "Load again" }, { timeout: 3_000 });
+    await waitFor(() => expect(load).toBeEnabled(), { timeout: 3_000 });
+    return load.closest('[data-slot="run-notice"]');
+  }
+
+  test("is left to the banner of a failed refresh", async () => {
+    const notice = await failedReload(greenSnapshot(), true);
+
+    expect(screen.getByText(/Showing cached data from/)).toBeInTheDocument();
+    expect(notice).toHaveTextContent("Load it again.");
+    expect(notice).not.toHaveTextContent("It shows data");
+  });
+
+  test("is not named with a device clock behind the server", async () => {
+    const shown = { ...greenSnapshot(), oldest_input_at: "2099-01-01T00:00:00Z" };
+
+    const notice = await failedReload(shown, false);
+
+    expect(notice).toHaveTextContent("Load it again.");
+    expect(notice).not.toHaveTextContent("It shows data");
+    expect(notice).not.toHaveTextContent("device clock");
   });
 });
 

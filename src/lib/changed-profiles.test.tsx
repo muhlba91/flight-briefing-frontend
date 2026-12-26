@@ -163,7 +163,7 @@ test("a run status keeps what the last read said about the profiles", async () =
   expect(run.current.report).toMatchObject({
     sequence: 2,
     changedProfiles: MINIMA,
-    isProfileReadDue: true,
+    isReadDue: true,
   });
   client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
   vi.useRealTimers();
@@ -209,14 +209,14 @@ describe("after a profile save", () => {
     act(() => {
       saved = readAfterProfileSave(client);
     });
-    expect(run.current.report?.isProfileReadDue).toBe(true);
+    expect(run.current.report?.isReadDue).toBe(true);
     await act(async () => saved);
     await vi.waitFor(() => expect(client.isFetching()).toBe(0));
 
     expect(server.reads).toBe(2);
     expect(run.current.report).toMatchObject({
       changedProfiles: MINIMA,
-      isProfileReadDue: false,
+      isReadDue: false,
     });
     expect(cachedDetail(client)?.changed_profiles).toEqual(MINIMA);
     expect(cachedItem(client)?.changed_profiles).toEqual(MINIMA);
@@ -236,7 +236,7 @@ describe("after a profile save", () => {
 
     await vi.waitFor(() => expect(getFlightFailureState(FLIGHT_ID)).not.toBeNull());
     expect(getListFailureState()).not.toBeNull();
-    expect(run.current.report?.isProfileReadDue).toBe(true);
+    expect(run.current.report?.isReadDue).toBe(true);
   });
 
   test("counts only the reads of the last of two saves in a row", async () => {
@@ -254,7 +254,7 @@ describe("after a profile save", () => {
     expect(server.reads).toBe(2);
     expect(run.current.report).toMatchObject({
       changedProfiles: MINIMA,
-      isProfileReadDue: false,
+      isReadDue: false,
     });
     expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
     expect(getListFailureState()).toBeNull();
@@ -269,7 +269,7 @@ describe("after a profile save", () => {
     await act(async () => readAfterProfileSave(client));
     act(() => readDetail(client, detail([], 2), refresh));
 
-    expect(run.current.report).toMatchObject({ sequence: 2, isProfileReadDue: true });
+    expect(run.current.report).toMatchObject({ sequence: 2, isReadDue: true });
   });
 
   test("does not join a first read which was started before the save", async () => {

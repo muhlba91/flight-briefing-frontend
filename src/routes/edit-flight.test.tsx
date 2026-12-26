@@ -38,6 +38,7 @@ function makeFlight(overrides?: Partial<FlightDetail>): FlightDetail {
     refresh_failed: false,
     changed_profiles: [],
     briefing_sequence: 1,
+    version_floor: 0,
     created_at: "2026-12-26T09:05:00Z",
     updated_at: "2026-12-26T09:05:00Z",
     change_since_mark: [],
@@ -97,6 +98,10 @@ function serve(initial = makeFlight()) {
         }
         server.flight = { ...server.flight, ...patch };
         return jsonResponse(server.flight);
+      }
+      // the dialog offers the aircraft
+      if (pathname === "/api/aircraft/registrations") {
+        return jsonResponse({ items: [] });
       }
       if (pathname === `/api/flights/${FLIGHT_ID}` && !server.isGone) {
         return jsonResponse(server.flight);

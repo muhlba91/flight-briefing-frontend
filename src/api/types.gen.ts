@@ -17,7 +17,7 @@ export type Error = {
 };
 
 /**
- * Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet. `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist. `reference_data_missing`: no reference data is loaded, nothing was created or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
+ * Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
  */
 export type ErrorCode = 'refresh_cooldown' | 'rate_limited' | 'briefing_queue_full' | 'stale_revision' | 'duplicate_aircraft_type_code' | 'duplicate_registration' | 'revision_not_confirmable' | 'aircraft_type_in_use' | 'no_snapshot' | 'aerodrome_not_found' | 'registration_not_found' | 'aircraft_type_not_found' | 'snapshot_not_found' | 'reference_data_missing' | 'request_timeout' | 'csrf_rejected' | 'account_not_allowed';
 
@@ -1016,9 +1016,10 @@ export type BriefingStatus = {
     latest_snapshot_id: string | null;
     refreshing: boolean;
     /**
-     * true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
      */
     refresh_failed: boolean;
+    version_floor: VersionFloor;
     /**
      * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
      */
@@ -1042,13 +1043,14 @@ export type BriefingJobListItem = {
      */
     attempt: number;
     /**
-     * earliest time at which the cleanup deletes the ended run, null while it is queued or running; the last failed or expired run of a flight is kept beyond it until a later run ends with a result
+     * earliest time at which the cleanup deletes the ended run, null while it is queued or running; the last failed or expired run of a flight is kept beyond it until a later run ends with a result or the flight is changed
      */
     retain_until: string | null;
 };
 
 export type BriefingJobFlight = {
     id: string;
+    version_floor: VersionFloor;
     title: string | null;
     target_aerodrome: string | null;
     /**
@@ -1069,6 +1071,11 @@ export type BriefingRunAccepted = {
      */
     already_running: boolean;
 };
+
+/**
+ * Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+ */
+export type VersionFloor = number;
 
 /**
  * Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
@@ -1121,13 +1128,14 @@ export type FlightSummary = {
      */
     briefing_job: BriefingJob | null;
     /**
-     * true while a run is queued or running and the flight already has a snapshot
+     * true while a run is queued or running and the flight has a briefing of its current values
      */
     refreshing: boolean;
     /**
-     * true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
      */
     refresh_failed: boolean;
+    version_floor: VersionFloor;
     /**
      * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name does not raise it
      */
@@ -1180,13 +1188,14 @@ export type FlightDetail = {
      */
     briefing_job: BriefingJob | null;
     /**
-     * true while a run is queued or running and the flight already has a snapshot
+     * true while a run is queued or running and the flight has a briefing of its current values
      */
     refreshing: boolean;
     /**
-     * true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
      */
     refresh_failed: boolean;
+    version_floor: VersionFloor;
     /**
      * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
      */
@@ -1248,6 +1257,18 @@ export type FlightPatch = {
      * at most 500 characters after trimming; `null` or an empty text removes it. Control characters other than line breaks and tabs are refused, and a text without a visible character counts as empty
      */
     description?: string | null;
+    /**
+     * the departure time, which cannot be removed; the departure window must not have ended
+     */
+    etd_utc?: string;
+    /**
+     * the aircraft; `null` removes it from a quick check, a route flight needs one with a cruise speed
+     */
+    registration_id?: string | null;
+    /**
+     * the alternate of a route flight; `null` or an empty text means no alternate. A quick check takes no code
+     */
+    alternate_icao?: string | null;
 };
 
 export type MarkFlightRequest = {
@@ -2398,7 +2419,7 @@ export type CreateFlightErrors = {
      */
     422: ValidationError;
     /**
-     * nothing was created or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+     * nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
      */
     503: Error;
     /**
@@ -2568,6 +2589,10 @@ export type UpdateFlightErrors = {
      */
     422: ValidationError;
     /**
+     * nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+     */
+    503: Error;
+    /**
      * the request failed
      */
     default: Error;
@@ -2577,7 +2602,7 @@ export type UpdateFlightError = UpdateFlightErrors[keyof UpdateFlightErrors];
 
 export type UpdateFlightResponses = {
     /**
-     * changed flight
+     * changed flight, with the queued run in `briefing_job` when one was started
      */
     200: FlightDetail;
 };
@@ -2611,7 +2636,7 @@ export type RefreshFlightErrors = {
      */
     429: Error;
     /**
-     * nothing was created or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+     * nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
      */
     503: Error;
     /**
@@ -2812,7 +2837,7 @@ export type MarkFlightBriefedErrors = {
      */
     404: Error;
     /**
-     * the flight has no snapshot yet
+     * the flight has no briefing of its current values
      */
     409: Error;
     /**
