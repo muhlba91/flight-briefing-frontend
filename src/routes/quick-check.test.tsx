@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type {
   AerodromeDetail,
@@ -362,6 +362,11 @@ function renderAppAtQuickCheck() {
 
   return { ...view, queryClient, testRouter };
 }
+
+// before the departure times of the data below
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-26T09:15:00Z") });
+});
 
 afterEach(() => {
   vi.useRealTimers();
