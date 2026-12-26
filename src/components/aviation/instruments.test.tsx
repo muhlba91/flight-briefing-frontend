@@ -532,6 +532,14 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
+  test("NotCheckedCard says that a reported hazard has no check", () => {
+    render(<NotCheckedCard items={[{ item: "LZA1 METAR: +FC", reason: "not_rated" }]} />);
+
+    expect(screen.getByText("LZA1 METAR: +FC")).toBeInTheDocument();
+    expect(screen.getByText("Not rated")).toBeInTheDocument();
+    expect(screen.getByText("Reported hazard without a check of its own")).toBeInTheDocument();
+  });
+
   test("BeforeYouGoCard links to Austro Control with rel=noopener noreferrer and stale cue", async () => {
     const user = userEvent.setup();
     const onRefresh = vi.fn();
