@@ -10,6 +10,7 @@ import type {
 } from "@/api";
 import { client } from "@/api/client.gen";
 import { CSRF_HEADER_NAME, isMutatingMethod } from "@/lib/csrf";
+import { CLOCK_SKEW_TOLERANCE_MS } from "@/lib/time";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const SLOW_REQUEST_NOTICE_MS = 10_000;
@@ -18,11 +19,21 @@ let activeCsrfToken: string | null = null;
 let activeRequestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
 let configured = false;
 let serverOffsetMs = 0;
+// the server's time at its last answer, and both clocks of the device then: the elapsed one is not
+// moved by setting the device time
+let serverClock: {
+  timeMs: number;
+  elapsedMs: number;
+  deviceMs: number;
+  isAskedAgain: boolean;
+} | null = null;
+// the latest time which expiry checks have seen, and the elapsed clock then
+let latestSeen: { timeMs: number; elapsedMs: number } | null = null;
 // raised when a session ends, so that nothing of it is written afterwards
 let session = 0;
 const requestSessions = new WeakMap<Request, number>();
 const unauthorizedListeners = new Set<() => void>();
-const refusalListeners = new Set<() => void>();
+const recheckListeners = new Set<() => void>();
 
 const VALID_IMPORT_KINDS = new Set<ImportKind>([
   "pilot",
@@ -105,10 +116,11 @@ export function subscribeUnauthorized(listener: () => void): () => void {
   };
 }
 
-export function subscribeAccountRefused(listener: () => void): () => void {
-  refusalListeners.add(listener);
+// for what only the session check can explain or end, and for a new reading of the server's clock
+export function subscribeSessionRecheck(listener: () => void): () => void {
+  recheckListeners.add(listener);
   return () => {
-    refusalListeners.delete(listener);
+    recheckListeners.delete(listener);
   };
 }
 
@@ -124,18 +136,77 @@ export function resetRequestTimeoutMs(): void {
   activeRequestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
 }
 
-// the server's clock for a time of the device clock, which may be wrong
-export function toServerTimeMs(deviceMs = Date.now()): number {
+// a past instant of the device clock on the server's clock
+export function toServerTimeMs(deviceMs: number): number {
   return deviceMs + serverOffsetMs;
 }
 
-// for expiry checks: a device clock which is behind must not keep anything valid for longer
+// a reading later than the device clock now is from before the clock was set back, and does not count
+function readingUpToNow(deviceMs: number): number {
+  return Math.min(deviceMs, Date.now());
+}
+
+// the time now on the server's clock, for a reading of the device clock which is now or a little old.
+// The time passed since the last answer holds when the device clock was set back; it may stand still
+// while the device sleeps, where the device clock counts
+export function serverNowMs(deviceMs = Date.now()): number {
+  const passed = serverClock
+    ? serverClock.timeMs + Math.max(0, performance.now() - serverClock.elapsedMs)
+    : Number.NEGATIVE_INFINITY;
+  return Math.max(toServerTimeMs(readingUpToNow(deviceMs)), passed);
+}
+
+export function serverNow(deviceNow: Date): Date {
+  return new Date(serverNowMs(deviceNow.getTime()));
+}
+
+// the latest seen time, moved on by the time passed since it was seen
+function movedLatestMs(elapsedMs: number): number {
+  return latestSeen
+    ? latestSeen.timeMs + Math.max(0, elapsedMs - latestSeen.elapsedMs)
+    : Number.NEGATIVE_INFINITY;
+}
+
+// the latest time which is known, for expiry checks: no wrong clock may keep anything valid for
+// longer. Only an answer of the server which proves it too late takes it back, so it also holds and
+// goes on when a sleep stopped the elapsed clock and the device clock is set back afterwards
 export function latestNowMs(deviceMs: number): number {
-  return Math.max(deviceMs, toServerTimeMs(deviceMs));
+  const elapsedMs = performance.now();
+  const timeMs = Math.max(
+    movedLatestMs(elapsedMs),
+    readingUpToNow(deviceMs),
+    serverNowMs(deviceMs),
+  );
+  latestSeen = { timeMs, elapsedMs };
+  return timeMs;
+}
+
+// measured against the device clock as it is now, so that an old reading of it does not count
+export function deviceClockLagMs(): number {
+  const now = Date.now();
+  return Math.max(serverNowMs(now), movedLatestMs(performance.now())) - now;
+}
+
+// a device clock which was corrected, forward or back, leaves the offset of the last answer and the
+// latest seen time wrong until the next answer, which is asked for once. A sleep which stopped the
+// elapsed clock looks like a correction forward
+export function recheckCorrectedClock(): void {
+  if (!serverClock || serverClock.isAskedAgain || globalThis.navigator?.onLine === false) {
+    return;
+  }
+  const gainedMs = Date.now() - serverClock.deviceMs - (performance.now() - serverClock.elapsedMs);
+  if (Math.abs(gainedMs) > CLOCK_SKEW_TOLERANCE_MS) {
+    serverClock.isAskedAgain = true;
+    for (const listener of recheckListeners) {
+      listener();
+    }
+  }
 }
 
 export function resetServerTime(): void {
   serverOffsetMs = 0;
+  serverClock = null;
+  latestSeen = null;
 }
 
 export function isTimeoutError(error: unknown): boolean {
@@ -164,12 +235,23 @@ export function isOfflineAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "OfflineError";
 }
 
-// measured as soon as the headers are there, so that a slow body does not shift it
-function measureServerOffset(response: Response): Response {
-  const serverDateMs = Date.parse(response.headers.get("Date") ?? "");
-  if (!Number.isNaN(serverDateMs)) {
-    serverOffsetMs = serverDateMs - Date.now();
+// an answer proves a range for the server's time now: at least its `Date`, which has whole seconds,
+// and at most that second and the time since the request was sent later. The known time moves no
+// further than into that range, so that an answer which comes late does not put it back.
+// Measured as soon as the headers are there, so that a slow body does not shift it
+function measureServerTime(response: Response, sinceSentMs: number): Response {
+  const dateMs = Date.parse(response.headers.get("Date") ?? "");
+  if (Number.isNaN(dateMs)) {
+    return response;
   }
+  const elapsedMs = performance.now();
+  const latestMs = dateMs + 1_000 + sinceSentMs;
+  const withinRange = (ms: number) => Math.min(Math.max(ms, dateMs), latestMs);
+  const deviceMs = Date.now();
+  const timeMs = withinRange(serverClock ? serverNowMs(deviceMs) : dateMs);
+  serverOffsetMs = timeMs - deviceMs;
+  serverClock = { timeMs, elapsedMs, deviceMs, isAskedAgain: false };
+  latestSeen = { timeMs: withinRange(movedLatestMs(elapsedMs)), elapsedMs };
   return response;
 }
 
@@ -248,8 +330,8 @@ export function configureApiClient(): void {
         const sentAt = performance.now();
         // either clock can be the only one to show it: the elapsed one may stand still while the
         // device sleeps, and the device clock can be set back
-        const isLate = () =>
-          hasTimeout && Math.max(Date.now() - sentAtMs, performance.now() - sentAt) > timeoutMs;
+        const sinceSentMs = () => Math.max(Date.now() - sentAtMs, performance.now() - sentAt);
+        const isLate = () => hasTimeout && sinceSentMs() > timeoutMs;
         const giveUp = (): never => {
           timedOut = true;
           // also ends the stream of the body
@@ -260,7 +342,7 @@ export function configureApiClient(): void {
         // set the server's clock back
         const takeHeaders = (response: Response) => {
           if (!isLate()) {
-            return measureServerOffset(response);
+            return measureServerTime(response, sinceSentMs());
           }
           // a read is out of date by now, while a save has its result, however late
           if (isMutatingMethod(request.method)) {
@@ -350,14 +432,14 @@ export function configureApiClient(): void {
     if (
       response?.status === 403 &&
       isRecord(error) &&
-      error.code === "account_not_allowed" &&
+      (error.code === "account_not_allowed" || error.code === "csrf_rejected") &&
       request &&
       requestSessions.get(request) === session
     ) {
       const resolved = resolveSameOriginApiUrl(request.url);
       // the answer about the session itself is read where it was asked for
-      if (resolved && resolved.pathname !== "/api/me") {
-        for (const listener of refusalListeners) {
+      if (resolved && resolved.pathname !== "/api/me" && resolved.pathname !== "/api/auth/logout") {
+        for (const listener of recheckListeners) {
           listener();
         }
       }
@@ -480,7 +562,8 @@ export function isApiErrorCode(error: unknown, code: ErrorCode): boolean {
 }
 
 // sent, but dropped, timed out, given up by a gateway or answered in an unexpected way: whether the
-// server did what was asked is unknown. A gateway's 408 or 503 has no code, one of the backend has one
+// server did what was asked is unknown. A 408 or 503 without a code comes from a gateway, or as a 503
+// from the backend when a request passes its limit of 10 s. The backend's other ones have a code
 export function isUnanswered(error: unknown): boolean {
   if (isNotSentError(error)) {
     return false;
@@ -532,7 +615,8 @@ export function describeQueueFull(error: unknown, consequence: string): string |
 const CODE_MESSAGES: Partial<Record<ErrorCode, string>> = {
   account_not_allowed:
     "Your account is no longer allowed to use this app. Contact the administrator.",
-  csrf_rejected: "The security token of this page is no longer valid. Reload the page.",
+  csrf_rejected:
+    "The security token of this page was no longer valid, so nothing was changed. Try again once your session is confirmed.",
   request_timeout: "Sending the request took too long. Check your connection and try again.",
   reference_data_missing: "The server has no aerodrome reference data. Contact the administrator.",
   aerodrome_not_found: "The aerodrome is no longer in the reference data.",

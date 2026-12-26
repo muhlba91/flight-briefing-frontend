@@ -6,6 +6,7 @@ import { resetRequestTimeoutMs, resetServerTime } from "@/lib/api-client";
 import { resetBriefingRuns } from "@/lib/briefing-runs";
 import { resetBriefingTrustStore } from "@/lib/briefing-trust";
 import { resetFlightSubmitsForTests } from "@/lib/flight-submit";
+import { resetThemeChoice } from "@/lib/theme-save";
 import { setOnline } from "@/test/online";
 
 afterEach(() => {
@@ -17,4 +18,5 @@ afterEach(() => {
   resetFlightSubmitsForTests();
   resetRequestTimeoutMs();
   resetServerTime();
+  resetThemeChoice();
 });

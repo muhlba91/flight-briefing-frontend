@@ -17,7 +17,7 @@ import { client } from "@/api/client.gen";
 import { Toaster } from "@/components/ui/toast";
 import { resetServerTime, setRequestTimeoutMs } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
-import { saveFlight } from "@/lib/briefing-runs";
+import { saveFlight, withoutReplaced } from "@/lib/briefing-runs";
 import {
   getFlightFailureState,
   getListFailureState,
@@ -353,8 +353,18 @@ describe("the activity list", () => {
     ]);
   });
 
+  test("marks a failed run which a change of its flight came after", async () => {
+    const soon = { retain_until: fromNow(23 * 60) };
+    open(() => [
+      item(run("running", "j1", { trigger: "edit" })),
+      item(run("failed", "j2", { error_code: "internal_error" }), soon),
+    ]);
+
+    expect((await rows())[1]).toHaveTextContent("Deleted within 24 h");
+  });
+
   test("keeps a saved name over a list answer from before the save", async () => {
-    let answer: (response: Response) => void = () => {};
+    const answers: Array<(response: Response) => void> = [];
     const view = open(
       () => [],
       (request, path) => {
@@ -363,7 +373,7 @@ describe("the activity list", () => {
         }
         return path === "/api/briefing-jobs"
           ? new Promise<Response>((resolve) => {
-              answer = resolve;
+              answers.push(resolve);
             })
           : undefined;
       },
@@ -372,7 +382,12 @@ describe("the activity list", () => {
 
     await act(() => saveFlight(FLIGHT_ID, { title: "Evening hop" }, view.queryClient));
     const before = item(run("succeeded", "a01"));
-    await act(async () => answer(jsonResponse({ has_more: false, items: [before] })));
+    // the pending read was canceled, so its late answer stores nothing
+    await act(async () => answers[0](jsonResponse({ has_more: false, items: [before] })));
+    expect(screen.getByText("Loading activity...")).toBeInTheDocument();
+    const after = item(run("succeeded", "a01"));
+    after.flight.title = "Evening hop";
+    await act(async () => answers[1](jsonResponse({ has_more: false, items: [after] })));
 
     expect((await rows())[0]).toHaveTextContent("Evening hop");
   });
@@ -2599,7 +2614,9 @@ describe("an answer which comes after another user signed in", () => {
           return jsonResponse(isSwitched ? OTHER_USER : ME);
         }
         // the other user has no such flight
-        return isSwitched ? jsonResponse({ message: "not found" }, 404) : undefined;
+        return isSwitched && path !== "/api/flights"
+          ? jsonResponse({ message: "not found" }, 404)
+          : undefined;
       },
       `/flights/${FLIGHT_ID}`,
     );
@@ -2617,14 +2634,15 @@ describe("an answer which comes after another user signed in", () => {
     await waitFor(() => expect(release).toBeDefined());
     isSwitched = true;
     await act(() => view.queryClient.refetchQueries({ queryKey: ["me"] }));
-    await screen.findByRole("heading", { name: "Flight not found" });
+    await screen.findByText(/You are now signed in as/);
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
     errors.mockClear();
 
     await act(async () => release?.());
     await waitFor(() => expect(view.queryClient.isMutating()).toBe(0));
 
     expect(view.queryClient.getQueryData(["flights", FLIGHT_ID])).toBeUndefined();
-    expect(screen.getByRole("heading", { name: "Flight not found" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Flights" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByText(/Could not|timed out|Connection dropped/)).not.toBeInTheDocument();
     expect(errors).not.toHaveBeenCalled();
@@ -2681,6 +2699,7 @@ describe("an answer which comes after another user signed in", () => {
     await waitFor(() => expect(view.queryClient.isMutating()).toBe(0));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await view.goTo("/quick-check");
     await view.user.click(await screen.findByRole("button", { name: /^Delete Quick/ }));
     expect(screen.getByRole("dialog")).not.toHaveTextContent("Could not delete");
     expect(errors).not.toHaveBeenCalled();
@@ -2785,5 +2804,32 @@ describe("a cancel or retry which fails after the page was left", () => {
     await act(async () => answer(jsonResponse({ message: "unauthorized" }, 401)));
 
     expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+});
+
+describe("an aborted read of the activity", () => {
+  test("writes nothing to the stores when its answer still comes", async () => {
+    let answer = () => {};
+    const view = open(
+      () => [],
+      (_request, path) =>
+        path === "/api/briefing-jobs"
+          ? new Promise<Response>((resolve) => {
+              answer = () => {
+                const late = item(run("succeeded", "j1"));
+                late.flight.version_floor = 5;
+                resolve(jsonResponse({ has_more: false, items: [late] }));
+              };
+            })
+          : undefined,
+    );
+    await waitFor(() => expect(view.reads).toHaveLength(1));
+
+    await act(() => view.queryClient.cancelQueries({ queryKey: ["briefing-jobs"] }));
+    await act(async () => answer());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    const cached = { id: FLIGHT_ID, version_floor: 0 } as FlightSummary;
+    expect(withoutReplaced(cached)).toBe(cached);
   });
 });

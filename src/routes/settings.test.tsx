@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type {
   AircraftTypeList,
+  MeResponse,
   RegistrationList,
   Settings,
   SettingsPatch,
@@ -13,7 +14,7 @@ import type {
 import { client } from "@/api/client.gen";
 import { Toaster, toast } from "@/components/ui/toast";
 import { setCsrfToken } from "@/lib/api-client";
-import { resetSessionStores } from "@/lib/auth";
+import { AuthProvider, resetSessionStores } from "@/lib/auth";
 import { createQueryClient } from "@/lib/query";
 import {
   REGISTRATIONS_QUERY_KEY,
@@ -23,6 +24,7 @@ import {
 import { ThemeProvider } from "@/lib/theme";
 import { SettingsPage } from "@/routes/settings";
 import { setOnline } from "@/test/online";
+import { ThemeToggle } from "@/test/theme-toggle";
 
 const INITIAL_SETTINGS: Settings = {
   display_name: "Test Pilot",
@@ -251,9 +253,10 @@ describe("SettingsPage", () => {
             display_name: parsed.display_name === "" ? null : (parsed.display_name ?? null),
             theme: parsed.theme ?? INITIAL_SETTINGS.theme,
             time_display: parsed.time_display ?? INITIAL_SETTINGS.time_display,
-            preferred_registration_id: parsed.clear_preferred_registration
-              ? null
-              : (parsed.preferred_registration_id ?? INITIAL_SETTINGS.preferred_registration_id),
+            preferred_registration_id:
+              "preferred_registration_id" in parsed
+                ? parsed.preferred_registration_id
+                : INITIAL_SETTINGS.preferred_registration_id,
           });
         }
         if (url.pathname === "/api/aircraft/types") {
@@ -316,6 +319,54 @@ describe("SettingsPage", () => {
     expect(container.querySelectorAll("[style]:not([aria-hidden='true'])")).toHaveLength(0);
   });
 
+  test("clears the aircraft and the departure window with null, and sends nothing else", async () => {
+    const user = userEvent.setup();
+    let capturedPatch: SettingsPatch | null = null;
+    const saved: Settings = {
+      ...INITIAL_SETTINGS,
+      etd_before_min_default: 30,
+      etd_after_min_default: 90,
+    };
+
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/settings") {
+          if (req.method === "PATCH") {
+            capturedPatch = JSON.parse(await req.text());
+          }
+          return jsonResponse(saved);
+        }
+        if (url.pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypes("confirmed"));
+        }
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(REGISTRATIONS);
+        }
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+
+    renderSettings();
+
+    const select = await screen.findByRole("combobox", { name: /Preferred aircraft/i });
+    await waitFor(() => expect(select).toHaveTextContent("OE-TST1"));
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: /^None/ }));
+    await user.clear(screen.getByLabelText(/before/i));
+    await user.clear(screen.getByLabelText(/after/i));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await waitFor(() => expect(capturedPatch).not.toBeNull());
+    expect(capturedPatch).toEqual({
+      preferred_registration_id: null,
+      etd_before_min_default: null,
+      etd_after_min_default: null,
+    });
+  });
+
   test("omits preferred_registration_id when unchanged so inactive preferred aircraft does not block saving", async () => {
     const user = userEvent.setup();
     let capturedPatch: SettingsPatch | null = null;
@@ -367,7 +418,8 @@ describe("SettingsPage", () => {
       expect(capturedPatch).not.toBeNull();
     });
     expect(capturedPatch).not.toHaveProperty("preferred_registration_id");
-    expect(capturedPatch).not.toHaveProperty("clear_preferred_registration");
+    // nothing which was not changed is sent
+    expect(capturedPatch).toEqual({ theme: "light" });
   });
 
   test("marks inactive preferred aircraft as unverified when its revision or aircraft type is unverified", async () => {
@@ -470,7 +522,7 @@ describe("SettingsPage requests and reads", () => {
   });
 
   function stubApi(onWrite?: () => Promise<Response>) {
-    const state = { writes: 0, failing: new Set<string>() };
+    const state = { writes: 0, bodies: [] as Promise<unknown>[], failing: new Set<string>() };
     const reads: Record<string, unknown> = {
       "/api/settings": INITIAL_SETTINGS,
       "/api/aircraft/types": makeTypes(),
@@ -484,6 +536,7 @@ describe("SettingsPage requests and reads", () => {
         const { pathname } = new URL(req.url, window.location.origin);
         if (req.method !== "GET") {
           state.writes += 1;
+          state.bodies.push(req.clone().json());
           return onWrite?.() ?? jsonResponse(INITIAL_SETTINGS);
         }
         return state.failing.has(pathname)
@@ -492,6 +545,32 @@ describe("SettingsPage requests and reads", () => {
       }),
     });
     return state;
+  }
+
+  function renderWithToggle(queryClient = createQueryClient()) {
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={queryClient}>
+          <Toaster>
+            <ThemeToggle queryClient={queryClient} />
+            <SettingsPage />
+          </Toaster>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+  }
+
+  function deferredWrites() {
+    const writes: Array<(settings: Partial<Settings>, status?: number) => Promise<void>> = [];
+    const state = stubApi(
+      () =>
+        new Promise<Response>((resolve) => {
+          writes.push((settings, status) =>
+            act(async () => resolve(jsonResponse({ ...INITIAL_SETTINGS, ...settings }, status))),
+          );
+        }),
+    );
+    return { state, writes };
   }
 
   const save = async (user: ReturnType<typeof userEvent.setup>) =>
@@ -527,6 +606,216 @@ describe("SettingsPage requests and reads", () => {
       expect(screen.queryByText("Saved")).toBeNull();
       expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toBe(before);
       expect(document.documentElement).not.toHaveClass("dark");
+    },
+  );
+
+  test("leaves the theme of the device alone when the save did not change it", async () => {
+    const user = userEvent.setup();
+    const { writes } = deferredWrites();
+    renderWithToggle();
+    const name = await screen.findByLabelText("Display name");
+    await user.click(screen.getByRole("button", { name: "Toggle dark" }));
+    await writes[0]({ theme: "dark" });
+
+    await user.type(name, "x");
+    await save(user);
+    await writes[1]({ theme: "system" });
+
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(document.documentElement).toHaveClass("dark");
+  });
+
+  test("drops an unsaved theme choice of the page on a later one with the toggle", async () => {
+    const user = userEvent.setup();
+    const { state, writes } = deferredWrites();
+    renderWithToggle();
+    await user.click(await screen.findByRole("button", { name: "Light" }));
+
+    await user.click(screen.getByRole("button", { name: "Toggle dark" }));
+    await writes[0]({ theme: "dark" });
+    await save(user);
+
+    await waitFor(() => expect(state.writes).toBe(2));
+    expect(screen.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+    await writes[1]({ theme: "dark" });
+    expect(document.documentElement).toHaveClass("dark");
+  });
+
+  test("does not let its answer overtake a later toggle save which is under way", async () => {
+    const user = userEvent.setup();
+    const { state, writes } = deferredWrites();
+    renderWithToggle();
+    await user.click(await screen.findByRole("button", { name: "Light" }));
+    await save(user);
+    await waitFor(() => expect(state.writes).toBe(1));
+    await user.click(screen.getByRole("button", { name: "Toggle dark" }));
+    await waitFor(() => expect(state.writes).toBe(2));
+
+    await writes[0]({ theme: "light" });
+
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(document.documentElement).toHaveClass("dark");
+  });
+
+  // an account which can be changed here as well as elsewhere
+  function stubAccount() {
+    const state = {
+      account: INITIAL_SETTINGS,
+      patches: [] as SettingsPatch[],
+      isAnswering: true,
+      lateRead: null as Promise<Settings> | null,
+    };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/settings") {
+          if (req.method === "PATCH") {
+            state.patches.push(await req.json());
+            if (!state.isAnswering) {
+              return jsonResponse({ message: "no" }, 503);
+            }
+          } else if (state.lateRead !== null) {
+            return jsonResponse(await state.lateRead);
+          }
+          return jsonResponse(state.account);
+        }
+        if (pathname === "/api/aircraft/types") {
+          return jsonResponse(makeTypes());
+        }
+        return jsonResponse(pathname === "/api/station-pins" ? STATION_PINS : REGISTRATIONS);
+      }),
+    });
+    return state;
+  }
+
+  const rename = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    const field = screen.getByLabelText("Display name");
+    await user.clear(field);
+    await user.type(field, name);
+  };
+
+  test("keeps a unit which was changed elsewhere when another one is changed here", async () => {
+    const user = userEvent.setup();
+    const state = stubAccount();
+    const { queryClient } = renderSettings();
+    await user.click(await screen.findByRole("combobox", { name: "Distance" }));
+    await user.click(await screen.findByRole("option", { name: "Kilometers (km)" }));
+
+    state.account = { ...INITIAL_SETTINGS, units: { ...INITIAL_SETTINGS.units, altitude: "m" } };
+    await act(() => queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Altitude" })).toHaveTextContent("Meters (m)"),
+    );
+    await save(user);
+    await waitFor(() => expect(state.patches).toHaveLength(1));
+    expect(state.patches[0]).toEqual({
+      units: { ...INITIAL_SETTINGS.units, distance: "km", altitude: "m" },
+    });
+  });
+
+  test("sends the fields of an unanswered save again, also when set back, until one is answered", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    const state = stubAccount();
+    renderSettings();
+    await screen.findByLabelText("Display name");
+
+    state.isAnswering = false;
+    await rename(user, "New Name");
+    await save(user);
+    await screen.findByRole("alert");
+    await rename(user, "Test Pilot");
+    await save(user);
+    await waitFor(() => expect(state.patches).toHaveLength(2));
+    state.isAnswering = true;
+    await save(user);
+    await screen.findByText("Saved");
+    await save(user);
+    await waitFor(() => expect(state.patches).toHaveLength(4));
+
+    expect(state.patches).toEqual([
+      { display_name: "New Name" },
+      { display_name: "Test Pilot" },
+      { display_name: "Test Pilot" },
+      {},
+    ]);
+  });
+
+  test("sends the field of an unanswered save again when a read shows the new value", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    const state = stubAccount();
+    renderSettings(createQueryClient());
+    await screen.findByLabelText("Display name");
+
+    state.isAnswering = false;
+    await rename(user, "New Name");
+    state.account = { ...INITIAL_SETTINGS, display_name: "New Name" };
+    await save(user);
+    await screen.findByRole("alert");
+    // changed elsewhere since: the page still shows the choice made here
+    state.account = INITIAL_SETTINGS;
+    state.isAnswering = true;
+    expect(screen.getByLabelText("Display name")).toHaveValue("New Name");
+    await save(user);
+    await waitFor(() => expect(state.patches).toHaveLength(2));
+
+    expect(state.patches[1]).toEqual({ display_name: "New Name" });
+  });
+
+  test("shows what was saved when a read from before the save answers late", async () => {
+    const user = userEvent.setup();
+    const state = stubAccount();
+    const { queryClient } = renderSettings();
+    await screen.findByLabelText("Display name");
+    let answerRead: (settings: Settings) => void = () => {};
+    state.lateRead = new Promise<Settings>((resolve) => {
+      answerRead = resolve;
+    });
+    void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+
+    await rename(user, "New Name");
+    state.account = { ...INITIAL_SETTINGS, display_name: "New Name" };
+    await save(user);
+    await screen.findByText("Saved");
+    answerRead(INITIAL_SETTINGS);
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    expect(screen.getByLabelText("Display name")).toHaveValue("New Name");
+  });
+
+  test.each(["before", "after"])(
+    "does not send the theme of an unanswered save again when the toggle was used %s its failure",
+    async (when) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      const { state, writes } = deferredWrites();
+      renderWithToggle();
+      await user.click(await screen.findByRole("button", { name: "Light" }));
+      await save(user);
+      await waitFor(() => expect(state.writes).toBe(1));
+      const toggle = async () => {
+        await user.click(screen.getByRole("button", { name: "Toggle dark" }));
+        await waitFor(() => expect(state.writes).toBe(2));
+        await writes[1]({ theme: "dark" });
+      };
+
+      if (when === "before") {
+        await toggle();
+      }
+      await writes[0]({}, 503);
+      await screen.findByText(/the change may have been made/);
+      if (when === "after") {
+        await toggle();
+      }
+      await save(user);
+      await waitFor(() => expect(state.writes).toBe(3));
+
+      expect(document.documentElement).toHaveClass("dark");
+      expect(await state.bodies[2]).toEqual({});
     },
   );
 
@@ -655,5 +944,74 @@ describe("SettingsPage requests and reads", () => {
 
     expect(await screen.findByText("Valley station")).toBeInTheDocument();
     expect(title).not.toBeInTheDocument();
+  });
+});
+
+describe("a theme chosen on the settings page", () => {
+  test("is not replaced by an older answer about the account", async () => {
+    window.localStorage.clear();
+    const me = {
+      user_id: "00000000-0000-4000-8000-000000000001",
+      email: "pilot@example.test",
+      csrf_token: "token",
+      settings: INITIAL_SETTINGS,
+      has_unverified_aircraft: false,
+      default_seed_status: "ok",
+    };
+    let checks = 0;
+    let answerCheck = () => {};
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input as Request;
+        const { pathname } = new URL(request.url);
+        if (pathname === "/api/me") {
+          checks += 1;
+          if (checks === 1) {
+            return jsonResponse(me);
+          }
+          return new Promise<Response>((resolve) => {
+            answerCheck = () =>
+              // an answer with another theme than the cached one, as after a change elsewhere
+              resolve(jsonResponse({ ...me, settings: INITIAL_SETTINGS }));
+          });
+        }
+        if (pathname === "/api/settings") {
+          return jsonResponse(
+            request.method === "GET" ? INITIAL_SETTINGS : { ...INITIAL_SETTINGS, theme: "light" },
+          );
+        }
+        return jsonResponse({ items: [] });
+      }),
+    });
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <Toaster>
+              <SettingsPage />
+            </Toaster>
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+    const root = document.documentElement;
+    const choose = async (name: string) => {
+      await user.click(await screen.findByRole("button", { name }));
+    };
+    await waitFor(() => expect(queryClient.getQueryData(["me"])).toBeDefined());
+    await choose("Light");
+    await user.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(checks).toBe(2));
+
+    // the cached account has the saved settings before it is read again
+    expect(queryClient.getQueryData<MeResponse>(["me"])?.settings.theme).toBe("light");
+    await choose("Dark");
+    await act(async () => answerCheck());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(root).toHaveAttribute("data-theme", "dark");
   });
 });

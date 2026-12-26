@@ -12,12 +12,12 @@ import {
   type FlightRoute,
   getFlight,
   markFlightBriefed,
-  type NotCheckedItem,
   type SnapshotChangeItem,
   unmarkFlightBriefed,
 } from "@/api";
 import {
   AerodromeBlock,
+  type AppNotCheckedItem,
   BeforeYouGoCard,
   BriefingSkeleton,
   DEFAULT_LATER_NOT_CHECKED,
@@ -54,7 +54,8 @@ import {
   isTimeoutError,
   isUnanswered,
   noLongerExists,
-  toServerTimeMs,
+  serverNow,
+  serverNowMs,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
@@ -66,17 +67,18 @@ import {
   goneAerodromeMessage,
   inSession,
   isAerodromeGone,
+  isNothingToRead,
   lateRefreshFailureMessage,
   nextReadNumber,
   readFlightLists,
   receiveFlight,
-  receiveSavedFlight,
   refreshFailureMessage,
   removeFromLists,
   requestRefresh,
   resultUnknownReason,
   resumeBriefingRun,
   SessionEndedError,
+  storeSavedFlight,
   type UnknownReason,
   useBriefingRun,
   withoutReplaced,
@@ -110,7 +112,7 @@ import { markFlightOpened } from "@/lib/flight-submit";
 import { formatCheckedWindow, formatFlightTitle, placeLabel } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
-import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
+import { flightDetailQueryKey } from "@/lib/query-keys";
 import {
   describeDeciding,
   endGreens,
@@ -150,14 +152,14 @@ export interface FlightBriefingPageProps {
 
 const DEFAULT_BEFORE_MIN = 15;
 
-function routeNotCheckedBefore(route: FlightRoute, isRunActive: boolean): NotCheckedItem[] {
+function routeNotCheckedBefore(route: FlightRoute, isRunActive: boolean): AppNotCheckedItem[] {
   const { alternate, points } = route;
   const ends = [
     ["departure", points[0]],
     ["destination", points.at(-1)],
     ["alternate", alternate],
   ] as const;
-  return ends.flatMap(([role, end]): NotCheckedItem[] => {
+  return ends.flatMap(([role, end]): AppNotCheckedItem[] => {
     if (!end) {
       return [];
     }
@@ -176,7 +178,7 @@ function routeNotCheckedBefore(route: FlightRoute, isRunActive: boolean): NotChe
   });
 }
 
-const ROUTE_WEATHER_NOT_CHECKED: NotCheckedItem = {
+const ROUTE_WEATHER_NOT_CHECKED: AppNotCheckedItem = {
   scope: "En route",
   item: "Weather between the aerodromes",
   reason: "later_phase",
@@ -204,7 +206,7 @@ function describeEmptyBlock(
 // with the date unless it is from today
 function tryFormatSinceToday(iso: string, nowMs: number, timeDisplay: TimeDisplay): string {
   try {
-    const isToday = formatUtcDate(iso) === formatUtcDate(toServerTimeMs(nowMs));
+    const isToday = formatUtcDate(iso) === formatUtcDate(serverNowMs(nowMs));
     return (isToday ? formatAviationTime : formatAviationDateTime)(iso, timeDisplay);
   } catch {
     return iso;
@@ -233,7 +235,7 @@ function tryFormatDataAge(iso: string | null | undefined, deviceNow: Date): stri
     return null;
   }
   try {
-    return formatDataAge(iso, deviceNow);
+    return formatDataAge(iso, serverNow(deviceNow));
   } catch {
     return null;
   }
@@ -383,7 +385,7 @@ function useIsSlowRun(job: BriefingJob | null): boolean {
   const [, setDueCount] = useState(0);
   const dueInMs =
     job && isActiveRun(job)
-      ? Date.parse(job.enqueued_at) + SLOW_RUN_AFTER_MS - toServerTimeMs()
+      ? Date.parse(job.enqueued_at) + SLOW_RUN_AFTER_MS - serverNowMs()
       : Number.NaN;
   // after every render, as the server's clock is measured anew with each answer
   useEffect(() => {
@@ -623,12 +625,6 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const isSessionExpired = auth.status === "session-expired";
   const mutationsBlocked = isOffline || isSessionExpired;
 
-  const storeFlight = (answer: FlightDetail, readNumber: number) => {
-    const received = receiveSavedFlight(queryClient, answer, readNumber);
-    queryClient.setQueryData(flightDetailQueryKey(answer.id), received.flight);
-    return received;
-  };
-
   const flightQuery = useQuery<FlightDetail>({
     queryKey: flightDetailQueryKey(flightId),
     enabled: flightId.length > 0,
@@ -636,7 +632,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     queryFn: async ({ signal }) => {
       const readNumber = nextReadNumber();
       try {
-        const data = unwrapApiResult(await getFlight({ path: { id: flightId }, signal }));
+        const data = unwrapApiResult(
+          await inSession(getFlight({ path: { id: flightId }, signal })),
+        );
+        // of a read which was ended nothing is written
+        signal.throwIfAborted();
         const { flight, isCurrent } = receiveFlight(queryClient, data, readNumber);
         // an outdated answer must not end a failure
         if (isCurrent) {
@@ -644,6 +644,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         }
         return flight;
       } catch (error) {
+        // of an earlier session nothing is written
+        if (error instanceof SessionEndedError) {
+          throw error;
+        }
         if (!signal.aborted) {
           console.error("Failed to load flight briefing:", error);
         }
@@ -718,7 +722,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       }
       // nothing is pending anymore which could move the focus later
       userActionRef.current = null;
-      if (!isApiErrorStatus(error, 401) && !isOfflineNetworkFailure(error)) {
+      if (!isNothingToRead(error)) {
         void queryClient.invalidateQueries({ queryKey: flightDetailQueryKey(flightId) });
       }
     },
@@ -757,8 +761,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     onMutate: startMark,
     onSuccess: (updated, _variables, { readNumber }) => {
       setMarkError(null);
-      storeFlight(updated, readNumber);
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+      return storeSavedFlight(queryClient, updated, readNumber);
     },
     onError: (error, { name }) => {
       if (error instanceof SessionEndedError) {
@@ -775,8 +778,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     onMutate: startMark,
     onSuccess: (updated, _variables, { readNumber }) => {
       setMarkError(null);
-      storeFlight(updated, readNumber);
-      void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+      return storeSavedFlight(queryClient, updated, readNumber);
     },
     onError: (error, name) => {
       if (error instanceof SessionEndedError) {
@@ -1036,7 +1038,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     const errorMessage = isOffline
       ? "Device is offline and no cached briefing is stored for this flight."
       : "Could not load the briefing from the server. Please try again.";
-    const failureNotChecked: NotCheckedItem[] = [
+    const failureNotChecked: AppNotCheckedItem[] = [
       {
         scope: "Briefing",
         item: "All automated checks unavailable due to fetch error",
@@ -1315,7 +1317,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       </Button>
     );
     const aerodrome = flight.target_aerodrome ?? "the aerodrome";
-    const notCheckedWithoutSnapshot: NotCheckedItem[] = [
+    const notCheckedWithoutSnapshot: AppNotCheckedItem[] = [
       ...(flight.route
         ? routeNotCheckedBefore(flight.route, isRunActive)
         : [
@@ -1580,7 +1582,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         undefined,
         seedValidFrom,
         seedValidTo,
-        Number.isNaN(etdDate.getTime()) ? deviceNow : etdDate,
+        Number.isNaN(etdDate.getTime()) ? serverNow(deviceNow) : etdDate,
       )
     : null;
   const seedStatusBadge = seedStatusForFlight ? seedStatusBadgeLabel(seedStatusForFlight) : null;

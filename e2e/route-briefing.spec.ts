@@ -281,3 +281,35 @@ test("wraps long names without spaces on the phone", async ({ page, findings }) 
   expect(await overflow(page)).toBe(0);
   expect(findings).toEqual(clean);
 });
+
+test("shows long texts of what was not checked in full on the phone", async ({
+  page,
+  findings,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const report =
+    "TAF LZA1 260500Z 2606/2712 31006KT 9999 SCT030 BKN045 TEMPO 2610/2614 31012G24KT 4000 SHRA BKN014CB PROB40 2614/2618 TSRA=";
+  const flight = makeRouteFlight();
+  flight.latest_snapshot = makeRouteSnapshot({
+    not_checked: [
+      { item: `LZA1: conflicting TAF line: ${report}`, reason: "unknown_group" },
+      { item: "pinned station LZZ9 not found in active reference seed", reason: "missing" },
+      {
+        item: "Destination and alternate for a departure more than 60 min before or after ETD",
+        reason: "not_provided",
+      },
+    ],
+  });
+  await open(page, flight);
+
+  const card = page.getByRole("region", { name: "Not checked" });
+  await expect(card).toContainText(report);
+  await expect(card).toContainText("Not provided");
+  // the report is read in lines of the width of the card, not of a narrow column
+  const width = (await card.boundingBox())?.width ?? 0;
+  const text = await card.getByText(report).boundingBox();
+  expect(text?.width).toBeGreaterThan(width * 0.8);
+  expect(await overflow(page)).toBe(0);
+  expect(await cutTexts(page, "#not-checked")).toEqual([]);
+  expect(findings).toEqual(clean);
+});

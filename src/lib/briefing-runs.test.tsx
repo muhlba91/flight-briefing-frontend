@@ -1,16 +1,17 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { BriefingJob, BriefingJobListItem, FlightDetail, FlightList } from "@/api";
 import { client } from "@/api/client.gen";
-import { endSession, subscribeUnauthorized } from "@/lib/api-client";
+import { endSession, latestNowMs, subscribeUnauthorized } from "@/lib/api-client";
 import {
   cancelBriefingRun,
   forgetFlight,
   nextReadNumber,
   pauseSignedOutRuns,
+  readAfterProfileSave,
   readAfterUnclearSave,
   receiveFlight,
   receiveFlightList,
@@ -29,7 +30,7 @@ import {
   getListFailureState,
   recordFlightOnlineFailure,
 } from "@/lib/briefing-trust";
-import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
+import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { setOnline } from "@/test/online";
 import { jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
@@ -398,6 +399,21 @@ describe("briefing run polling", () => {
     act(() => setOnline(true));
     await advance(0);
     expect(requests).toHaveLength(1);
+  });
+
+  test("polls on after an offline moment on a device whose clock was ahead", async () => {
+    follow(makeRun("running"));
+    const now = Date.now();
+    vi.setSystemTime(now + 30 * 60_000);
+    latestNowMs(Date.now());
+    vi.setSystemTime(now);
+    act(() => setOnline(false));
+    await advance(1_000);
+
+    act(() => setOnline(true));
+    await advance(20_000);
+
+    expect(requests.length).toBeGreaterThan(2);
   });
 
   test("does not poll after unmount", async () => {
@@ -1485,4 +1501,294 @@ describe("a read which was pending while a newer run of a flight without a brief
     expect(read).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
   });
+});
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe("saves and reads", () => {
+  const DETAIL_KEY = flightDetailQueryKey(FLIGHT_ID);
+  let patches: Array<(response: Response) => void>;
+
+  function flight(overrides: Partial<FlightDetail> = {}): FlightDetail {
+    return {
+      ...answer(makeRun("succeeded")),
+      title: "before",
+      latest_snapshot: {
+        id: SNAPSHOT_ID,
+        findings: [],
+      } as unknown as FlightDetail["latest_snapshot"],
+      etd_utc: "2026-12-26T10:00:00Z",
+      version_floor: 0,
+      ...overrides,
+    };
+  }
+
+  const listOf = (detail: FlightDetail): FlightList => ({
+    has_more: false,
+    items: [{ ...detail, latest_snapshot_id: SNAPSHOT_ID } as unknown as FlightList["items"][0]],
+  });
+
+  function serve(reply: (request: Request) => Response | Promise<Response>) {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => reply(input as Request)),
+    });
+  }
+
+  function servePatches() {
+    patches = [];
+    serve(
+      () =>
+        new Promise<Response>((resolve) => {
+          patches.push(resolve);
+        }),
+    );
+  }
+
+  function watch(queryClient: QueryClient, shown: FlightDetail | null) {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    return renderHook(() => useBriefingRun(FLIGHT_ID, shown), { wrapper }).result;
+  }
+
+  test("a first list read which is pending when a save is answered stores nothing", async () => {
+    const queryClient = new QueryClient();
+    const early = deferred<FlightList>();
+    let reads = 0;
+    const saved = flight({ title: "after", briefing_sequence: 2, etd_utc: "2026-12-26T11:00:00Z" });
+    // a mounted list whose first read is pending
+    const stop = new QueryObserver(queryClient, {
+      queryKey: FLIGHTS_QUERY_KEY,
+      queryFn: () => {
+        reads += 1;
+        return reads === 1 ? early.promise : Promise.resolve(listOf(saved));
+      },
+    }).subscribe(() => {});
+    serve(() => jsonResponse(saved));
+
+    await saveFlight(FLIGHT_ID, { etd_utc: saved.etd_utc }, queryClient);
+    early.resolve(listOf(flight()));
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(queryClient.getQueryData<FlightList>(FLIGHTS_QUERY_KEY)?.items[0].etd_utc).toBe(
+      saved.etd_utc,
+    );
+    stop();
+  });
+
+  test("a save reads nothing for what its own answer brought", async () => {
+    const queryClient = new QueryClient();
+    receiveFlight(queryClient, flight(), nextReadNumber());
+    queryClient.setQueryData(DETAIL_KEY, flight());
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    serve(() => jsonResponse(flight({ briefing_sequence: 2, latest_snapshot: undefined })));
+
+    await saveFlight(FLIGHT_ID, { etd_utc: "2026-12-26T11:00:00Z" }, queryClient);
+
+    // only reads of outdated data carry a predicate
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.predicate)).toEqual([]);
+  });
+
+  test("the answer to a refresh is in the list without another read", async () => {
+    const queryClient = new QueryClient();
+    receiveFlight(queryClient, flight(), nextReadNumber());
+    queryClient.setQueryData(FLIGHTS_QUERY_KEY, listOf(flight()));
+    const running = makeRun("queued");
+    serve(() =>
+      jsonResponse(
+        {
+          flight: flight({ briefing_job: running, briefing_sequence: 2, refreshing: true }),
+          already_running: false,
+        },
+        202,
+      ),
+    );
+
+    await requestRefresh(FLIGHT_ID, queryClient);
+
+    const item = queryClient.getQueryData<FlightList>(FLIGHTS_QUERY_KEY)?.items[0];
+    expect(item?.briefing_job).toEqual(running);
+    expect(item?.briefing_sequence).toBe(2);
+  });
+
+  test("of two overlapping saves the later sent one counts, also when answered first", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(DETAIL_KEY, flight());
+    queryClient.setQueryData(FLIGHTS_QUERY_KEY, listOf(flight()));
+    servePatches();
+    const first = saveFlight(FLIGHT_ID, { title: "first" }, queryClient);
+    const second = saveFlight(FLIGHT_ID, { title: "second" }, queryClient);
+    await vi.waitFor(() => expect(patches).toHaveLength(2));
+
+    patches[1](jsonResponse(flight({ title: "second" })));
+    await second;
+    patches[0](jsonResponse(flight({ title: "first" })));
+    await first;
+
+    expect(queryClient.getQueryData<FlightDetail>(DETAIL_KEY)?.title).toBe("second");
+    expect(queryClient.getQueryData<FlightList>(FLIGHTS_QUERY_KEY)?.items[0].title).toBe("second");
+  });
+
+  test("an unanswered save ends the GREEN also of a flight whose run the app does not hold", async () => {
+    const queryClient = new QueryClient();
+    serve(() => jsonResponse(flight()));
+    const early = nextReadNumber();
+
+    await readAfterUnclearSave(FLIGHT_ID, queryClient);
+
+    // the first view of data from before the save
+    const run = watch(queryClient, flight());
+    expect(run.current.report?.isReadDue).toBe(true);
+    act(() => void receiveFlight(queryClient, flight(), early));
+    expect(run.current.report?.isReadDue).toBe(true);
+    act(() => void receiveFlight(queryClient, flight(), nextReadNumber()));
+    expect(run.current.report?.isReadDue).toBe(false);
+  });
+
+  test("cached data which was never read since a profile save has no GREEN", async () => {
+    const queryClient = new QueryClient();
+    await readAfterProfileSave(queryClient);
+
+    const run = watch(queryClient, flight());
+
+    expect(run.current.report?.isReadDue).toBe(true);
+  });
+
+  test("a late answer with a higher sequence does not undo what a later read said", () => {
+    const queryClient = new QueryClient();
+    const early = nextReadNumber();
+    const run = watch(queryClient, null);
+    act(
+      () =>
+        void receiveFlight(
+          queryClient,
+          flight({ changed_profiles: ["personal_minima"] }),
+          nextReadNumber(),
+        ),
+    );
+
+    act(() => void receiveFlight(queryClient, flight({ briefing_sequence: 2 }), early));
+
+    expect(run.current.report?.changedProfiles).toEqual(["personal_minima"]);
+  });
+});
+
+describe("a read after an unanswered save", () => {
+  test("is made for the later of two only", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({})),
+    });
+    const queryClient = new QueryClient();
+    const read = vi.fn(async () => answer(makeRun("succeeded")));
+    queryClient.setQueryDefaults(flightDetailQueryKey(FLIGHT_ID), { queryFn: read });
+    queryClient.setQueryData(flightDetailQueryKey(FLIGHT_ID), answer(makeRun("succeeded")));
+
+    await Promise.all([
+      readAfterUnclearSave(FLIGHT_ID, queryClient),
+      readAfterUnclearSave(FLIGHT_ID, queryClient),
+    ]);
+
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a run which is taken in offline", () => {
+  test("has ended by the latest known time, also with the device clock set back", () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    vi.setSystemTime(now + 10 * 60_000);
+    latestNowMs(Date.now());
+    vi.setSystemTime(now);
+    setOnline(false);
+    const job = makeRun("running");
+    const queryClient = new QueryClient();
+    take(job);
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useBriefingRun(FLIGHT_ID, null), { wrapper });
+
+    expect(result.current.doubt).toBe("overdue");
+    setOnline(true);
+    vi.useRealTimers();
+  });
+});
+
+describe("a run which the app does not hold", () => {
+  test("is never shown without the read which a profile save made due", async () => {
+    const queryClient = new QueryClient();
+    await readAfterProfileSave(queryClient);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const shown = answer(makeRun("succeeded"));
+    const seen: (boolean | undefined)[] = [];
+
+    renderHook(() => seen.push(useBriefingRun(FLIGHT_ID, shown).report?.isReadDue), { wrapper });
+
+    expect(seen[0]).toBe(true);
+  });
+});
+
+describe("the reads which were pending when a save was answered", () => {
+  test.each([false, true])(
+    "are made once more, each once (another save unanswered meanwhile: %s)",
+    async (isUnclear) => {
+      const queryClient = new QueryClient();
+      const reads = { detail: 0, flights: 0, activity: 0 };
+      const keys = {
+        detail: flightDetailQueryKey(FLIGHT_ID),
+        flights: FLIGHTS_QUERY_KEY,
+        activity: ACTIVITY_QUERY_KEY,
+      };
+      const stops = (Object.keys(keys) as (keyof typeof keys)[]).map((name) =>
+        new QueryObserver(queryClient, {
+          queryKey: keys[name],
+          queryFn: () => {
+            reads[name] += 1;
+            return new Promise<never>(() => {});
+          },
+        }).subscribe(() => {}),
+      );
+      let release = () => {};
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(
+          () =>
+            new Promise<Response>((resolve) => {
+              release = () =>
+                resolve(jsonResponse({ ...answer(makeRun("succeeded")), version_floor: 0 }));
+            }),
+        ),
+      });
+      const save = saveFlight(FLIGHT_ID, { etd_utc: "2026-12-26T11:00:00Z" }, queryClient);
+      await vi.waitFor(() => expect(client.getConfig().fetch).toHaveBeenCalled());
+      if (isUnclear) {
+        await readAfterUnclearSave(FLIGHT_ID, queryClient);
+      }
+      const before = { ...reads };
+
+      release();
+      await save;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(reads).toEqual({
+        detail: before.detail + 1,
+        flights: before.flights + 1,
+        activity: before.activity + 1,
+      });
+      for (const stop of stops) {
+        stop();
+      }
+    },
+  );
 });

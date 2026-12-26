@@ -9,9 +9,9 @@ import type {
   FlightDetail,
   FlightSummary,
   Rating,
-  RatingSubType,
   SnapshotChangeItem,
 } from "@/api";
+
 import {
   type EffectiveDirection,
   type EffectiveRating,
@@ -21,10 +21,13 @@ import {
   isGreenWithoutCheck,
   isSnapshotClockBehind,
 } from "@/components/aviation/staleness";
+import type { AppRatingSubType } from "@/components/aviation/types";
 import {
+  deviceClockLagMs,
   getApiErrorStatus,
   isOfflineAbortError,
   latestNowMs,
+  serverNowMs,
   toServerTimeMs,
 } from "@/lib/api-client";
 import {
@@ -138,7 +141,7 @@ export interface ResolvedListTrust {
 
 export interface EffectiveSummaryDirection {
   rating: Rating;
-  subType: RatingSubType | null;
+  subType: AppRatingSubType | null;
   hasExceedsRed: boolean;
   isStale: boolean;
   isClockBehind: boolean;
@@ -158,6 +161,12 @@ export function isActiveRun(job: BriefingJob | null | undefined): boolean {
 
 export function isFailedRun(job: BriefingJob | null | undefined): boolean {
   return job?.state === "failed" || job?.state === "expired";
+}
+
+// the time by which a run ends: online the server's, offline the latest known one, which never goes
+// back
+export function runEndNowMs(isOffline: boolean, deviceMs = Date.now()): number {
+  return isOffline ? latestNowMs(deviceMs) : serverNowMs(deviceMs);
 }
 
 // offline nobody can tell how the run ended, so there is no grace
@@ -406,7 +415,7 @@ export function resolveFlightTrust({
   const isRunInDoubt =
     job != null &&
     isActiveRun(job) &&
-    (isInDoubt || hasRunExpired(job, toServerTimeMs(nowMs), isOffline));
+    (isInDoubt || hasRunExpired(job, runEndNowMs(isOffline, nowMs), isOffline));
   const serverFailure =
     shownId && report ? resolveServerFailure(report, nowMs, isRunInDoubt) : null;
   // a failed read does not hide the failed refresh which the server reports
@@ -415,15 +424,16 @@ export function resolveFlightTrust({
       ? { ...serverFailure, retrying: failureState.retrying }
       : (failureState ?? serverFailure ?? listFailureState ?? null);
 
+  // `nowMs` may be old, as after a sleep, which must not make newer data look like a clock behind
+  const latestNow = new Date(latestNowMs(nowMs));
+  // the two checks of the data's times are the only protection when no answer had a `Date`
   const summaryClockBehind = summary
-    ? isDeviceClockBehind(summary.oldest_input_at, deviceNow) ||
-      isDeviceClockBehind(summary.latest_snapshot_created_at, deviceNow)
+    ? isDeviceClockBehind(summary.oldest_input_at, latestNow) ||
+      isDeviceClockBehind(summary.latest_snapshot_created_at, latestNow)
     : false;
-  const snapshotClockBehind = snapshot ? isSnapshotClockBehind(snapshot, deviceNow) : false;
+  const snapshotClockBehind = snapshot ? isSnapshotClockBehind(snapshot, latestNow) : false;
   const isClockBehind =
-    toServerTimeMs(nowMs) - nowMs > CLOCK_SKEW_TOLERANCE_MS ||
-    summaryClockBehind ||
-    snapshotClockBehind;
+    deviceClockLagMs() > CLOCK_SKEW_TOLERANCE_MS || summaryClockBehind || snapshotClockBehind;
 
   const hasSessionFailure = isSessionExpired || effectiveFailure?.kind === "unauthorized";
   const hasOnlineFailure = effectiveFailure !== null;
@@ -534,7 +544,10 @@ export function resolveListTrust({
     isRetrying: !isOffline && Boolean(currentListFailure?.retrying),
     hasPriorOnlineFailure: currentListFailure?.kind === "error",
     errorMessage: currentListFailure?.kind === "error" ? currentListFailure.message : null,
-    asOfLabel: formatAsOfLabel(dataUpdatedAt, timeDisplay),
+    asOfLabel: formatAsOfLabel(
+      dataUpdatedAt ? toServerTimeMs(dataUpdatedAt) : dataUpdatedAt,
+      timeDisplay,
+    ),
   };
 }
 

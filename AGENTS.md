@@ -22,6 +22,8 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 - Official briefing sources remain mandatory, and the output says so.
 - Unknown is never green: missing, stale, unparseable or conflicting data can only make a result worse.
 - Ratings and calculations come from the backend; the frontend displays them and never computes or upgrades them; it only degrades `GREEN` to `PURPLE · stale`: past `stale_at`, when no end of the `GREEN` is known, after a failed read or a failed refresh the server reports, for a run which the server has not confirmed for 2 minutes or which should have ended, when another briefing than the reported one is shown, when the personal minima or the aircraft data changed after the briefing, after a save of either until the flight is read again, after an unanswered change of the departure time, aircraft or alternate until the flight is read again, with a skewed device clock and with an expired session. A briefing from before such a change is removed, not degraded (`docs/adr/0012-a-changed-flight-drops-its-earlier-briefing.md`).
+- Expiry is judged by the latest known time, so that no wrong device clock keeps a `GREEN` valid longer.
+- Nothing of a user outlives a switch to another one: data, drafts, dialogs, chosen files and running checks.
 - Show the source, timestamp and age of the data behind every flag, and the original text next to any summary.
 - List everything that could not be checked.
 

@@ -1,4 +1,4 @@
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import {
   createContext,
@@ -16,25 +16,30 @@ import { Button } from "@/components/ui/button";
 import {
   ApiRequestError,
   configureApiClient,
+  endSession,
   extractErrorMessage,
   isApiErrorCode,
   isApiErrorStatus,
   isUnanswered,
   setCsrfToken,
-  subscribeAccountRefused,
+  subscribeSessionRecheck,
   subscribeUnauthorized,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { pauseSignedOutRuns, resetBriefingRuns, resumeSignedOutRuns } from "@/lib/briefing-runs";
 import { resetBriefingTrustStore } from "@/lib/briefing-trust";
-import { closeErrorToasts } from "@/lib/error-toast";
+import { closeSessionToasts } from "@/lib/error-toast";
 import { quickCheckSubmit, routeSubmit } from "@/lib/flight-submit";
 import { useReconnectRefetch } from "@/lib/query";
 import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY } from "@/lib/query-keys";
+import { listenToOtherTabs, tellOtherTabs } from "@/lib/tab-messages";
 import { isThemePreference, useOptionalTheme } from "@/lib/theme";
+import { hasChosenTheme, resetThemeChoice } from "@/lib/theme-save";
 
 export const LOGIN_URL = "/api/auth/login";
 const NEXT_PATH_SENTINEL_ORIGIN = "https://app.invalid";
+// how often getting the focus checks the session, unless it has expired
+const FOCUS_CHECK_INTERVAL_MS = 30_000;
 
 export type AuthStatus =
   "loading" | "authenticated" | "unauthenticated" | "session-expired" | "error";
@@ -66,6 +71,11 @@ export interface AuthContextValue {
   // why the last check of a refused account did not get an answer about it
   recheckFailure: string | null;
   logoutFailed: boolean;
+  // cleared by a sign-out in another tab, until a session is there again
+  isSignedOutElsewhere: boolean;
+  // the name of another user who signed in in place of the previous one, until the notice is dismissed
+  switchedTo: string | null;
+  dismissSwitch: () => void;
   user: AuthUser | null;
   csrfToken: string | null;
   settings: Settings | null;
@@ -151,34 +161,14 @@ async function revokeServerSession(): Promise<boolean> {
   }
 }
 
-async function clearLocalCache(): Promise<void> {
-  try {
-    const { db } = await import("@/lib/db");
-    await db.plans.clear();
-    const extraTables = db.tables.filter((table) => table.name !== "plans");
-    await Promise.all(extraTables.map((table) => table.clear()));
-  } catch {
-    // indexedDB may be unavailable in private browsing or test environments
-  }
-}
-
 // everything a session keeps outside the query cache
 export function resetSessionStores(): void {
   quickCheckSubmit.reset();
   routeSubmit.reset();
   resetBriefingRuns();
   resetBriefingTrustStore();
-  closeErrorToasts();
-}
-
-async function runLogoutCleanup(queryClient: QueryClient): Promise<boolean> {
-  const serverRevoked = await revokeServerSession();
-  setCsrfToken(null);
-  resetSessionStores();
-  await queryClient.cancelQueries();
-  queryClient.clear();
-  await clearLocalCache();
-  return serverRevoked;
+  closeSessionToasts();
+  resetThemeChoice();
 }
 
 export function SessionExpiredBanner({ onSignIn }: { onSignIn: () => void }) {
@@ -214,6 +204,8 @@ export function AuthProvider({
   const [loggedOut, setLoggedOut] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutFailed, setLogoutFailed] = useState(false);
+  const [isSignedOutElsewhere, setSignedOutElsewhere] = useState(false);
+  const [switchedTo, setSwitchedTo] = useState<string | null>(null);
 
   // why the account was refused, and how often the data had been set then: only newer data, as a
   // success brings also for another user, or a sign-out ends that
@@ -225,6 +217,9 @@ export function AuthProvider({
   const isExpiredRef = useRef(false);
   const syncedServerThemeRef = useRef<string | null>(null);
   const lastAuthenticatedUserIdRef = useRef<string | null>(null);
+  const lastFocusCheckRef = useRef(Number.NEGATIVE_INFINITY);
+  // a sign-in is a full page load, so a page tells the others once, after its first session
+  const hasToldTabsRef = useRef(false);
 
   const meQuery = useQuery<MeResponse>({
     queryKey: ME_QUERY_KEY,
@@ -250,10 +245,19 @@ export function AuthProvider({
         lastAuthenticatedUserIdRef.current !== null &&
         lastAuthenticatedUserIdRef.current !== data.user_id
       ) {
+        // nothing of the previous user may stay, and nothing is sent with the new one's token before
+        // that: an aborted check leaves it to a later one
+        setCsrfToken(null);
+        const isTheirs = (query: { queryKey: readonly unknown[] }) =>
+          query.queryKey[0] !== ME_QUERY_KEY[0];
+        await queryClient.cancelQueries({ predicate: isTheirs });
+        // a later check does it again
+        if (signal.aborted || loggingOutRef.current) {
+          return data;
+        }
         resetSessionStores();
-        void queryClient.resetQueries({
-          predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0],
-        });
+        queryClient.removeQueries({ predicate: isTheirs });
+        setSwitchedTo(data.settings.display_name || data.email);
       } else if (isExpiredRef.current) {
         // only a read may end the failures which the expired session left
         void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, refetchType: "all" });
@@ -270,7 +274,12 @@ export function AuthProvider({
       hadSessionRef.current = true;
       setSessionExpired(false);
       setLogoutFailed(false);
+      setSignedOutElsewhere(false);
       resumeSignedOutRuns();
+      if (!hasToldTabsRef.current) {
+        hasToldTabsRef.current = true;
+        tellOtherTabs("session_changed");
+      }
       return data;
     },
     retry: (failureCount, error) => {
@@ -284,17 +293,24 @@ export function AuthProvider({
     },
   });
 
+  // the theme of another user counts also when it is the one of the previous account
   useEffect(() => {
     const serverTheme = meQuery.data?.settings.theme;
-    if (theme && isThemePreference(serverTheme) && syncedServerThemeRef.current !== serverTheme) {
-      syncedServerThemeRef.current = serverTheme;
+    const synced = `${meQuery.data?.user_id} ${serverTheme}`;
+    if (
+      theme &&
+      !hasChosenTheme() &&
+      isThemePreference(serverTheme) &&
+      syncedServerThemeRef.current !== synced
+    ) {
+      syncedServerThemeRef.current = synced;
       theme.setPreference(serverTheme);
     }
-  }, [meQuery.data?.settings.theme, theme]);
+  }, [meQuery.data?.user_id, meQuery.data?.settings.theme, theme]);
 
   // a refused request makes the session check say why, once for all refused at a time
   useEffect(() => {
-    return subscribeAccountRefused(() => {
+    return subscribeSessionRecheck(() => {
       if (!loggingOutRef.current && hadSessionRef.current) {
         void queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: false });
       }
@@ -316,15 +332,22 @@ export function AuthProvider({
     });
   }, []);
 
-  // signing in again in another tab is only noticed by asking
+  // what another tab did is also noticed by asking, without a message from it
   useEffect(() => {
-    if (!sessionExpired) {
-      return;
-    }
     const check = () => {
-      if (document.visibilityState === "visible" && navigator.onLine) {
-        void queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: false });
+      if (!hadSessionRef.current || document.visibilityState !== "visible" || !navigator.onLine) {
+        return;
       }
+      // the device clock, as the elapsed time may stand still while it sleeps
+      const now = Date.now();
+      if (
+        !isExpiredRef.current &&
+        Math.abs(now - lastFocusCheckRef.current) < FOCUS_CHECK_INTERVAL_MS
+      ) {
+        return;
+      }
+      lastFocusCheckRef.current = now;
+      void queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: false });
     };
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
@@ -332,7 +355,7 @@ export function AuthProvider({
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [queryClient, sessionExpired]);
+  }, [queryClient]);
 
   const login = useCallback(
     (nextPath?: string) => {
@@ -341,39 +364,71 @@ export function AuthProvider({
     [onRedirect],
   );
 
-  const logout = useCallback(async () => {
-    if (loggingOutRef.current) {
-      return;
-    }
-    loggingOutRef.current = true;
-    setLoggingOut(true);
-    resetSessionStores();
-    const cleanupPromise = runLogoutCleanup(queryClient);
-    let serverRevoked = false;
-    try {
-      serverRevoked = await cleanupPromise;
+  // clears everything of the session from this tab, also after a sign-out in another one
+  const signOutHere = useCallback(
+    async (revoke: () => Promise<boolean>): Promise<boolean> => {
+      loggingOutRef.current = true;
+      setLoggingOut(true);
+      resetSessionStores();
+      // neither the revocation nor the cache rejects, so the tab cannot stay in signing out
+      const serverRevoked = await revoke();
+      setCsrfToken(null);
+      resetSessionStores();
+      await queryClient.cancelQueries();
+      queryClient.clear();
       hadSessionRef.current = false;
       isExpiredRef.current = false;
       lastAuthenticatedUserIdRef.current = null;
       syncedServerThemeRef.current = null;
       setRefusal(null);
+      setSwitchedTo(null);
       setLogoutFailed(!serverRevoked);
       setSessionExpired(false);
       setLoggedOut(true);
-    } finally {
       loggingOutRef.current = false;
       setLoggingOut(false);
+      return serverRevoked;
+    },
+    [queryClient],
+  );
+
+  const logout = useCallback(async () => {
+    if (loggingOutRef.current) {
+      return;
     }
-    if (onLogoutComplete) {
-      onLogoutComplete({ serverRevoked });
-    }
-  }, [onLogoutComplete, queryClient]);
+    tellOtherTabs("signed_out");
+    const serverRevoked = await signOutHere(revokeServerSession);
+    onLogoutComplete?.({ serverRevoked });
+  }, [onLogoutComplete, signOutHere]);
+
+  useEffect(() => {
+    return listenToOtherTabs((message) => {
+      if (loggingOutRef.current) {
+        return;
+      }
+      if (message === "signed_out") {
+        // without a session, expired and refused ones included, there is nothing to end; a first
+        // check which is pending may still bring one from before the sign-out
+        const isPending = queryClient.getQueryState(ME_QUERY_KEY)?.fetchStatus === "fetching";
+        if (!hadSessionRef.current && !refusal && !isPending) {
+          return;
+        }
+        setSignedOutElsewhere(true);
+        void signOutHere(async () => true);
+        return;
+      }
+      setLoggedOut(false);
+      void queryClient.refetchQueries({ queryKey: ME_QUERY_KEY });
+    });
+  }, [queryClient, refusal, signOutHere]);
 
   const refresh = useCallback(async () => {
     setLoggedOut(false);
     setLogoutFailed(false);
     await queryClient.refetchQueries({ queryKey: ME_QUERY_KEY });
   }, [queryClient]);
+
+  const dismissSwitch = useCallback(() => setSwitchedTo(null), []);
 
   const activeMe = loggedOut ? null : (meQuery.data ?? null);
   const isPausedWithoutSession =
@@ -420,10 +475,13 @@ export function AuthProvider({
   // they name flights and aircraft, which the refused page does not show
   useEffect(() => {
     if (isRefused) {
-      closeErrorToasts();
+      closeSessionToasts();
       // nor does a creation which still waits say there how it went
       quickCheckSubmit.reset();
       routeSubmit.reset();
+      // and no other answer to a request sent so far says anything
+      endSession();
+      pauseSignedOutRuns();
     }
   }, [isRefused]);
 
@@ -460,6 +518,9 @@ export function AuthProvider({
       isChecking: meQuery.isFetching,
       recheckFailure,
       logoutFailed,
+      isSignedOutElsewhere,
+      switchedTo,
+      dismissSwitch,
       user: activeMe
         ? {
             id: activeMe.user_id,
@@ -491,6 +552,9 @@ export function AuthProvider({
       login,
       logout,
       logoutFailed,
+      isSignedOutElsewhere,
+      switchedTo,
+      dismissSwitch,
       meQuery.isFetching,
       recheckFailure,
       refresh,

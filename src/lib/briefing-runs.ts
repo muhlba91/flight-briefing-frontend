@@ -33,8 +33,8 @@ import {
   isNotSentError,
   isUnanswered,
   noLongerExists,
+  serverNowMs,
   sessionExpiredFailure,
-  toServerTimeMs,
   unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
@@ -52,6 +52,7 @@ import {
   RUN_FAILED_MESSAGE,
   recordFlightOnlineFailure,
   recordListOnlineFailure,
+  runEndNowMs,
   SILENT_RUN_AFTER_MS,
   stopFlightRetrying,
   toFlightReport,
@@ -105,8 +106,14 @@ interface Run {
   halted: boolean;
   // taken at the last save of this flight which got no answer
   unansweredSaveNumber: number;
-  // of the answer with the highest sequence; of several, from the read which started last
-  profiles: { sequence: number; readNumber: number; changed: ChangedProfile[] } | null;
+  // of the answer with the highest sequence; of several of one briefing, from the read which
+  // started last
+  profiles: {
+    sequence: number;
+    snapshotId: string | null;
+    readNumber: number;
+    changed: ChangedProfile[];
+  } | null;
   // the queries which were read again for the current report, to read each only once
   readAgain: Set<"detail" | "list">;
   // the reads of outdated data other than for a new briefing under a higher sequence, each for one
@@ -139,6 +146,8 @@ let readCount = 0;
 let lastSaveNumber = 0;
 
 interface SavedTexts {
+  // when the save was sent: of two, the one sent later says what is stored
+  sentNumber: number;
   // answers of reads which started earlier may still carry the texts from before the save
   readNumber: number;
   title: string | null;
@@ -190,14 +199,13 @@ function setView(run: Run, view: BriefingRunView): void {
 
 // a read is due after a save of profiles, and after a save of this flight which got no answer
 function withReadState(
-  { profiles, unansweredSaveNumber }: Run,
+  { profiles, unansweredSaveNumber }: Pick<Run, "profiles" | "unansweredSaveNumber">,
   report: FlightReport,
 ): FlightReport {
   return {
     ...report,
     ...(profiles ? { changedProfiles: profiles.changed } : {}),
-    isReadDue:
-      (profiles?.readNumber ?? 0) < Math.max(unansweredSaveNumber, profiles ? lastSaveNumber : 0),
+    isReadDue: (profiles?.readNumber ?? 0) < Math.max(unansweredSaveNumber, lastSaveNumber),
   };
 }
 
@@ -223,13 +231,20 @@ function updateReadState(run: Run): void {
 function takeInProfiles(run: Run, answer: FlightSummary | FlightDetail, readNumber: number): void {
   const known = run.profiles;
   const sequence = answer.briefing_sequence;
-  if (
-    known &&
-    (sequence < known.sequence || (sequence === known.sequence && readNumber < known.readNumber))
-  ) {
+  if (known && sequence < known.sequence) {
     return;
   }
-  run.profiles = { sequence, readNumber, changed: answer.changed_profiles };
+  const { snapshotId } = toFlightReport(answer);
+  // a late answer of the same briefing does not undo what a later read said, whatever run it brings
+  if (
+    known &&
+    readNumber < known.readNumber &&
+    (sequence === known.sequence || snapshotId === known.snapshotId)
+  ) {
+    known.sequence = sequence;
+    return;
+  }
+  run.profiles = { sequence, snapshotId, readNumber, changed: answer.changed_profiles };
   updateReadState(run);
 }
 
@@ -368,22 +383,22 @@ function toSummary(detail: FlightDetail, item: FlightSummary): FlightSummary {
   };
 }
 
-export async function saveFlight(
-  flightId: string,
-  patch: FlightPatch,
+// puts the answer to a save or refresh into the cached flight page and lists, so that no other read
+// is needed for it, and only then has outdated data read again. `patch` is what a save of fields sent
+export async function storeSavedFlight(
   queryClient: QueryClient,
+  answer: FlightDetail,
+  readNumber: number,
+  patch?: FlightPatch,
 ): Promise<void> {
+  const flightId = answer.id;
   const started = currentSession();
-  const readNumber = nextReadNumber();
-  const answer = unwrapApiResult(
-    await inSession(updateFlight({ path: { id: flightId }, body: patch })),
+  const detailKey = flightDetailQueryKey(flightId);
+  const keys = [detailKey, FLIGHTS_QUERY_KEY, ...(patch ? [ACTIVITY_QUERY_KEY] : [])];
+  // a pending read would restore older data when canceled, or store it when not, also a first one
+  const pending = keys.filter(
+    (queryKey) => queryClient.getQueryState(queryKey)?.fetchStatus === "fetching",
   );
-  const keys = [flightDetailQueryKey(flightId), FLIGHTS_QUERY_KEY, ACTIVITY_QUERY_KEY];
-  // a canceled read restores the data from before it started, so cancel before the patch
-  const pending = keys.filter((queryKey) => {
-    const state = queryClient.getQueryState(queryKey);
-    return state?.fetchStatus === "fetching" && state.data !== undefined;
-  });
   await Promise.all(
     pending.map((queryKey) => queryClient.cancelQueries({ queryKey, exact: true })),
   );
@@ -391,69 +406,100 @@ export async function saveFlight(
   if (currentSession() !== started) {
     throw new SessionEndedError();
   }
-  savedTexts.set(flightId, {
-    readNumber: nextReadNumber(),
-    title: answer.title ?? null,
-    description: answer.description ?? null,
-  });
-  const { flight } = receiveSavedFlight(queryClient, answer, readNumber);
+  if (patch && !((savedTexts.get(flightId)?.sentNumber ?? 0) > readNumber)) {
+    savedTexts.set(flightId, {
+      sentNumber: readNumber,
+      readNumber: nextReadNumber(),
+      title: answer.title ?? null,
+      description: answer.description ?? null,
+    });
+  }
+  const received = receiveSavedFlight(queryClient, answer, readNumber);
+  const { flight } = received;
   const isBriefingSent = isBriefingChange(patch);
   // the answer also brings what was changed elsewhere since the cached data
   const isNewerThan = (cached: FlightSummary | FlightDetail) =>
     flight.version_floor > cached.version_floor ||
     flight.briefing_sequence > cached.briefing_sequence;
-  patchCached<FlightDetail>(queryClient, flightDetailQueryKey(flightId), (detail) =>
-    isBriefingSent || isNewerThan(detail)
-      ? flight
-      : { ...detail, title: answer.title, description: answer.description },
-  );
+  if (patch) {
+    patchCached<FlightDetail>(queryClient, detailKey, (detail) =>
+      isBriefingSent || isNewerThan(detail)
+        ? flight
+        : { ...detail, title: flight.title, description: flight.description },
+    );
+  } else {
+    // a query made here would have no way to load, so a flight which was never opened gets none
+    queryClient.setQueryData<FlightDetail>(detailKey, (cached) => cached && flight);
+  }
   patchCached<FlightList>(queryClient, FLIGHTS_QUERY_KEY, (list) =>
     patchItems(list, (item) => {
       if (item.id !== flightId) {
         return item;
       }
-      const { etd_utc, registration_id, registration, alternate_icao } = flight;
-      let next = item;
-      if (isBriefingSent) {
-        // without what the change has removed, which would count as not read
-        next = withoutReplaced({
-          ...item,
-          etd_utc,
-          registration_id,
-          registration,
-          alternate_icao,
-        });
-      } else if (isNewerThan(item)) {
-        next = toSummary(flight, item);
+      const isKept =
+        item.briefing_sequence > flight.briefing_sequence ||
+        (patch !== undefined && !isBriefingSent && !isNewerThan(item));
+      if (isKept) {
+        return withSavedTitle(item, readNumber);
       }
+      // a newer flight than the answer is cached, whose briefing the list has not read
+      const { etd_utc, registration_id, registration, alternate_icao } = flight;
+      const next =
+        flight.briefing_sequence === answer.briefing_sequence
+          ? toSummary(flight, withoutReplaced(item))
+          : withoutReplaced({ ...item, etd_utc, registration_id, registration, alternate_icao });
       return withSavedTitle(next, readNumber);
     }),
   );
-  patchCached<BriefingJobList>(queryClient, ACTIVITY_QUERY_KEY, (list) =>
-    receiveActivity(
-      patchItems(list, (item) =>
-        isBriefingSent && item.flight.id === flightId
-          ? { ...item, flight: { ...item.flight, etd_utc: flight.etd_utc } }
-          : item,
+  if (patch) {
+    patchCached<BriefingJobList>(queryClient, ACTIVITY_QUERY_KEY, (list) =>
+      receiveActivity(
+        patchItems(list, (item) =>
+          isBriefingSent && item.flight.id === flightId
+            ? { ...item, flight: { ...item.flight, etd_utc: flight.etd_utc } }
+            : item,
+        ),
+        readNumber,
       ),
-      readNumber,
-    ),
-  );
-  for (const queryKey of pending) {
-    void queryClient.refetchQueries({ queryKey, exact: true });
+    );
+  }
+  // the reads from before the save were ended above, so that one which is pending by now may be
+  // joined, and each key is read once. This one first, as it restarts what it finds pending
+  if (runs.get(flightId)?.view.report?.isReadDue) {
+    // sent before a profile was saved or another save got no answer, so that it may not know of it
+    void readAndRecord([flightId], queryClient);
+  }
+  invalidateOutdated(queryClient, flightId);
+  // without a briefing there is no rating that an earlier failure would have to degrade
+  if (received.isCurrent && !flight.latest_snapshot && (!patch || isBriefingSent)) {
+    clearFlightFailure(flightId);
+  }
+  const join = { cancelRefetch: false };
+  if (!patch || isBriefingSent) {
+    void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true }, join);
   }
   if (isBriefingSent) {
-    // without a briefing there is no rating that an earlier failure would have to degrade
-    if (!flight.latest_snapshot) {
-      clearFlightFailure(flightId);
-    }
-    void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
-    void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY }, join);
+  }
+  for (const queryKey of pending) {
+    void queryClient.refetchQueries({ queryKey, exact: true }, join);
   }
 }
 
+export async function saveFlight(
+  flightId: string,
+  patch: FlightPatch,
+  queryClient: QueryClient,
+): Promise<void> {
+  const readNumber = nextReadNumber();
+  const answer = unwrapApiResult(
+    await inSession(updateFlight({ path: { id: flightId }, body: patch })),
+  );
+  await storeSavedFlight(queryClient, answer, readNumber, patch);
+}
+
 function expiryOnElapsedClock(job: BriefingJob | null): number {
-  return performance.now() + Date.parse(job?.expires_at ?? "") - toServerTimeMs();
+  return performance.now() + Date.parse(job?.expires_at ?? "") - serverNowMs();
 }
 
 // what is left of a report from before a change of the flight
@@ -487,7 +533,7 @@ function adopt(run: Run, report: FlightReport): void {
   }
   const isSameActiveRun = !isNewRun && isActiveRun(job);
   const hasEnded =
-    job !== null && isActiveRun(job) && hasRunExpired(job, toServerTimeMs(), !isOnline());
+    job !== null && isActiveRun(job) && hasRunExpired(job, runEndNowMs(!isOnline()), !isOnline());
   setView(run, {
     report: withReadState(run, report),
     unknown: isSameActiveRun ? run.view.unknown : null,
@@ -501,10 +547,7 @@ function adopt(run: Run, report: FlightReport): void {
   }
 }
 
-// keeps the report of the highest floor and, within it, sequence; returns false for an outdated one
-function takeIn(flightId: string, report: FlightReport): boolean {
-  // before anything else, as an outdated answer too can be the first to tell of a change
-  raiseVersionFloor(flightId, report.versionFloor);
+function runOf(flightId: string): Run {
   let run = runs.get(flightId);
   if (!run) {
     run = {
@@ -526,6 +569,14 @@ function takeIn(flightId: string, report: FlightReport): boolean {
     };
     runs.set(flightId, run);
   }
+  return run;
+}
+
+// keeps the report of the highest floor and, within it, sequence; returns false for an outdated one
+function takeIn(flightId: string, report: FlightReport): boolean {
+  // before anything else, as an outdated answer too can be the first to tell of a change
+  raiseVersionFloor(flightId, report.versionFloor);
+  const run = runOf(flightId);
   const known = run.view.report;
   const versionFloor = versionFloorOf(flightId);
   if (report.versionFloor < versionFloor) {
@@ -644,7 +695,10 @@ function receive<T extends FlightSummary | FlightDetail>(
   }
   takeInProfiles(run, answer, readNumber);
   alignCached(queryClient, answer.id, run);
-  invalidateOutdated(queryClient, answer.id);
+  // for the answer to a save, only once the caller has written it into the caches
+  if (isRead) {
+    invalidateOutdated(queryClient, answer.id);
+  }
   const isOlder = cached !== undefined && cached.briefing_sequence > answer.briefing_sequence;
   const flight = withSavedTitle(withKnownProfiles(isOlder ? cached : answer, run), readNumber);
   const latest = runs.get(answer.id)?.view.report;
@@ -771,12 +825,11 @@ export async function readAfterProfileSave(queryClient: QueryClient): Promise<vo
 // a save which got no answer may have changed the flight: its GREEN is unconfirmed until it has been
 // read by a request which starts from now on
 export async function readAfterUnclearSave(flightId: string, queryClient: QueryClient) {
-  const run = runs.get(flightId);
+  // also without a run, so that data from before the save which is taken in later is not GREEN
+  const run = runOf(flightId);
   const saveNumber = nextReadNumber();
-  if (run) {
-    run.unansweredSaveNumber = saveNumber;
-    updateReadState(run);
-  }
+  run.unansweredSaveNumber = saveNumber;
+  updateReadState(run);
   const started = currentSession();
   // a first read which is pending would be joined, and its answer may be from before the save
   await Promise.all(
@@ -784,9 +837,9 @@ export async function readAfterUnclearSave(flightId: string, queryClient: QueryC
       queryClient.cancelQueries({ queryKey, exact: true }),
     ),
   );
-  if (started === currentSession()) {
-    // a later save cancels these reads, which says nothing about the server
-    const isSuperseded = () => run !== undefined && run.unansweredSaveNumber !== saveNumber;
+  // a later save makes its own reads, and cancels these, which says nothing about the server
+  const isSuperseded = () => run.unansweredSaveNumber !== saveNumber;
+  if (started === currentSession() && !isSuperseded()) {
     void readAndRecord([flightId], queryClient, isSuperseded);
   }
 }
@@ -878,12 +931,17 @@ function applyStatus(flightId: string, status: BriefingStatus, queryClient: Quer
   return true;
 }
 
-// the milliseconds left until the run should have ended; the server's clock holds after a sleep, the
-// elapsed one over a changed device clock
-function endsInMs(run: Run, graceMs: number): number {
+// the milliseconds left until the run should have ended; the server's clock, offline the latest known
+// time, holds after a sleep, the elapsed one over a changed device clock
+function endsInMs(run: Run, graceMs: number, nowMs = runEndNowMs(!isOnline())): number {
   const expiresAt = Date.parse(run.view.report?.job?.expires_at ?? "");
-  const left = Math.min(run.expiresAtMs - performance.now(), expiresAt - toServerTimeMs());
-  return left + graceMs;
+  return Math.min(run.expiresAtMs - performance.now(), expiresAt - nowMs) + graceMs;
+}
+
+// always by the server's clock: the polling does not start again, so a device clock which is ahead
+// must not end it during an offline moment
+function pollingEndsInMs(run: Run): number {
+  return endsInMs(run, RUN_END_GRACE_MS, serverNowMs());
 }
 
 function endGraceMs(): number {
@@ -896,7 +954,7 @@ function isPastEnd(run: Run): boolean {
 
 // the backend has swept the run by now, also one which was doubted offline already
 function isPollingOver(run: Run): boolean {
-  return !(endsInMs(run, RUN_END_GRACE_MS) > 0);
+  return !(pollingEndsInMs(run) > 0);
 }
 
 function isSilent(run: Run): boolean {
@@ -987,7 +1045,7 @@ function armLimit(flightId: string, run: Run): void {
   }
   // after the offline end only the end of the polling is left
   const limits = run.overdue
-    ? [endsInMs(run, RUN_END_GRACE_MS)]
+    ? [pollingEndsInMs(run)]
     : [run.answeredAtMs + SILENT_RUN_AFTER_MS - performance.now(), endsInMs(run, endGraceMs())];
   const waits = limits.filter((wait) => wait > 0);
   if (waits.length) {
@@ -1240,7 +1298,15 @@ export function useBriefingRun(
     () => IDLE_VIEW,
   );
   // the data shown stands in until it is taken in; after that the store is never older
-  const report = view.report ?? (shown ? toFlightReport(withoutReplaced(shown)) : null);
+  let report = view.report;
+  if (!report && shown) {
+    report = toFlightReport(withoutReplaced(shown));
+    // also then a read may be due, as after a save which got no answer, or one of the profiles
+    report = withReadState(
+      runs.get(flightId) ?? { profiles: null, unansweredSaveNumber: 0 },
+      report,
+    );
+  }
   const job = report?.job ?? null;
   const active = isActiveRun(job);
 
@@ -1313,11 +1379,14 @@ export async function cancelBriefingRun(
   return status;
 }
 
-// a refused session, a full queue, missing reference data and an offline abort leave nothing to read
+// a refused session, account or security token, a full queue, missing reference data and an offline
+// abort leave nothing to read
 export function isNothingToRead(error: unknown): boolean {
   return (
     isOfflineNetworkFailure(error) ||
     isApiErrorStatus(error, 401) ||
+    isApiErrorCode(error, "csrf_rejected") ||
+    isApiErrorCode(error, "account_not_allowed") ||
     isApiErrorCode(error, "briefing_queue_full") ||
     isApiErrorCode(error, "reference_data_missing")
   );
@@ -1338,11 +1407,7 @@ export function cancelFailureMessage(error: unknown, name: string): string {
 
 // whether asking for a refresh again can help
 export function canRetryRefresh(error: unknown): boolean {
-  return !(
-    isGone(error) ||
-    isApiErrorCode(error, "account_not_allowed") ||
-    isApiErrorCode(error, "csrf_rejected")
-  );
+  return !(isGone(error) || isApiErrorCode(error, "account_not_allowed"));
 }
 
 // the error of a run whose aerodrome left the reference data. New reference data can bring it back, so
@@ -1411,17 +1476,7 @@ export async function requestRefresh(flightId: string, queryClient: QueryClient)
   }
   // an accepted run confirms nothing: a degradation stays
   stopFlightRetrying(flightId);
-  const { flight, isCurrent } = receiveSavedFlight(queryClient, answer.flight, readNumber);
-  // a query made here would have no way to load, so a flight which was never opened gets none
-  queryClient.setQueryData<FlightDetail>(
-    flightDetailQueryKey(flight.id),
-    (cached) => cached && flight,
-  );
-  // without a snapshot there is no rating that a failure would have to degrade
-  if (isCurrent && !flight.latest_snapshot) {
-    clearFlightFailure(flightId);
-  }
-  void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
+  await storeSavedFlight(queryClient, answer.flight, readNumber);
   return answer;
 }
 

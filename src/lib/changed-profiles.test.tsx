@@ -134,13 +134,15 @@ describe("reads with the same sequence", () => {
     },
   );
 
-  test("an answer with a higher sequence wins, also when it was started earlier", () => {
+  test("an answer with a higher sequence and another briefing wins, also when started earlier", () => {
     const client = new QueryClient();
     const run = watch(client);
     const early = nextReadNumber();
     act(() => readDetail(client, detail(MINIMA)));
 
-    act(() => readDetail(client, detail([], 2), early));
+    const newer = detail([], 2);
+    newer.latest_snapshot = { id: "snapshot-2" } as FlightDetail["latest_snapshot"];
+    act(() => readDetail(client, newer, early));
 
     expect(run.current.report?.changedProfiles).toEqual([]);
   });

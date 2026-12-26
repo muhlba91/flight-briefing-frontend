@@ -553,10 +553,8 @@ export function makeStubFlightDetail(options?: {
             ],
       not_checked: [
         {
-          scope: "Whole flight",
           item: "NOTAMs, AUP/UUP, GAFOR and Low-Level SWC",
           reason: "later_phase",
-          detail: "Check officially before flight",
         },
       ],
       references: [
@@ -581,7 +579,7 @@ export function makeStubFlightDetail(options?: {
   };
 }
 
-async function installDefaultApiStubs(page: Page) {
+export async function installDefaultApiStubs(page: Page) {
   const activity = makeStubActivity();
   let settings = structuredClone(STUB_SETTINGS);
   let regStatus: "unverified" | "confirmed" = "unverified";
@@ -654,11 +652,10 @@ async function installDefaultApiStubs(page: Page) {
       if ("time_display" in patch && typeof patch.time_display === "string") {
         next.time_display = patch.time_display;
       }
-      if ("clear_preferred_registration" in patch && patch.clear_preferred_registration === true) {
-        next.preferred_registration_id = null;
-      } else if (
+      if (
         "preferred_registration_id" in patch &&
-        typeof patch.preferred_registration_id === "string"
+        (typeof patch.preferred_registration_id === "string" ||
+          patch.preferred_registration_id === null)
       ) {
         next.preferred_registration_id = patch.preferred_registration_id;
       }

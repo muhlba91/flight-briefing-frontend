@@ -1,8 +1,14 @@
-import { QueryObserver } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, test, vi } from "vitest";
 
+import type { FlightSummary } from "@/api";
+import { client } from "@/api/client.gen";
+import { endSession } from "@/lib/api-client";
+import { SessionEndedError, withoutReplaced } from "@/lib/briefing-runs";
 import { getListFailureState, recordListOnlineFailure } from "@/lib/briefing-trust";
+import { flightsQueryOptions, saveSettings } from "@/lib/queries";
 import { attachOnlineReconnectRefetch, createQueryClient, shouldRetryQuery } from "@/lib/query";
+import { jsonResponse } from "@/test/runs";
 
 describe("shouldRetryQuery", () => {
   test("stops retrying after two failures", () => {
@@ -83,5 +89,111 @@ describe("attachOnlineReconnectRefetch", () => {
       detach();
       refetchSpy.mockRestore();
     }
+  });
+});
+
+describe("an aborted read of the flight list", () => {
+  test("writes nothing to the stores when its answer still comes", async () => {
+    let answer = () => {};
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = () =>
+              resolve(
+                jsonResponse({
+                  has_more: false,
+                  items: [
+                    { id: "f", version_floor: 5, briefing_sequence: 5, changed_profiles: [] },
+                  ],
+                }),
+              );
+          }),
+      ),
+    });
+    const queryClient = new QueryClient();
+    const read = queryClient.fetchQuery(flightsQueryOptions(queryClient)).catch(() => {});
+    await vi.waitFor(() => expect(client.getConfig().fetch).toHaveBeenCalled());
+
+    await queryClient.cancelQueries();
+    answer();
+    await read;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const cached = { id: "f", version_floor: 0 } as FlightSummary;
+    expect(withoutReplaced(cached)).toBe(cached);
+  });
+});
+
+describe("a save of the settings", () => {
+  test.each(["the request", "the cancel"])(
+    "whose session ends during %s fails, and ends no read of the next one",
+    async (during) => {
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async () => {
+          if (during === "the request") {
+            endSession();
+          }
+          return jsonResponse({ theme: "dark" });
+        }),
+      });
+      const queryClient = new QueryClient();
+      const cancel = vi.spyOn(queryClient, "cancelQueries").mockImplementation(async () => {
+        await Promise.resolve();
+        endSession();
+      });
+
+      await expect(saveSettings({ theme: "dark" }, queryClient)).rejects.toBeInstanceOf(
+        SessionEndedError,
+      );
+
+      expect(cancel).toHaveBeenCalledTimes(during === "the request" ? 0 : 1);
+    },
+  );
+
+  test("ends no read of the next session, whenever the session ends", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({ theme: "dark" })),
+    });
+    const read = Response.prototype.text;
+    let hasEnded = false;
+    let turns = 0;
+    const endLater = async () => {
+      for (let turn = 0; turn < turns; turn += 1) {
+        await null;
+      }
+      hasEnded = true;
+      endSession();
+    };
+    const text = vi.spyOn(Response.prototype, "text").mockImplementation(async function (
+      this: Response,
+    ) {
+      const body = await read.call(this);
+      void endLater();
+      return body;
+    });
+    let endedFirst = 0;
+
+    for (; turns < 40; turns += 1) {
+      hasEnded = false;
+      const queryClient = new QueryClient();
+      const cancel = vi.spyOn(queryClient, "cancelQueries").mockImplementation(async () => {
+        expect(hasEnded).toBe(false);
+      });
+
+      await saveSettings({ theme: "dark" }, queryClient).catch((error) => {
+        expect(error).toBeInstanceOf(SessionEndedError);
+      });
+      endedFirst += cancel.mock.calls.length ? 0 : 1;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    // the session ended before and after the cancel
+    expect(endedFirst).toBeGreaterThan(0);
+    expect(endedFirst).toBeLessThan(40);
+    text.mockRestore();
   });
 });

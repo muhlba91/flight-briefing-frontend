@@ -9,33 +9,23 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { AlertCircle, WifiOff } from "lucide-react";
+import { AlertCircle, WifiOff, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { type MeResponse, type NotCheckedItem, patchSettings } from "@/api";
 import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation/not-checked-card";
+import type { AppNotCheckedItem } from "@/components/aviation/types";
 import { ErrorPage } from "@/components/error-page";
 import { FlightSubmitBanner } from "@/components/flight-submit-banner";
 import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { Button } from "@/components/ui/button";
-import {
-  explainErrorCode,
-  isApiErrorStatus,
-  isUnanswered,
-  unwrapApiResult,
-} from "@/lib/api-client";
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
-import { inSession, SessionEndedError } from "@/lib/briefing-runs";
-import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
 import { loadFlightPage } from "@/lib/flight-page";
 import { useIsOffline } from "@/lib/online";
-import { ME_QUERY_KEY, SETTINGS_QUERY_KEY } from "@/lib/query-keys";
 import type { ThemePreference } from "@/lib/theme";
+import { saveTheme } from "@/lib/theme-save";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
-
-const THEME_TOAST_ID = "theme";
 
 export function NotFoundPage() {
   return (
@@ -74,13 +64,16 @@ function AuthenticatedLayout() {
   const safeNext = sanitizeNextPath(`${pathname}${searchStr}${hash}`);
   const isOffline = useIsOffline();
 
+  // after a sign-out the next one to sign in does not land on a page of the previous user
+  const keptNext = auth.isSignedOutElsewhere ? null : safeNext;
+
   useEffect(() => {
     if (auth.status === "unauthenticated" && pathname !== "/login") {
       const search: { error?: string; next?: string } = {};
       if (auth.logoutFailed) {
         search.error = "logout_failed";
-      } else if (safeNext) {
-        search.next = safeNext;
+      } else if (keptNext) {
+        search.next = keptNext;
       }
       void navigate({
         to: "/login",
@@ -88,39 +81,33 @@ function AuthenticatedLayout() {
         replace: true,
       });
     }
-  }, [auth.logoutFailed, auth.status, navigate, pathname, safeNext]);
+  }, [auth.logoutFailed, auth.status, keptNext, navigate, pathname]);
 
   const handleThemeChange = useCallback(
     (next: ThemePreference) => {
-      if (auth.status !== "authenticated") {
-        return;
-      }
-      closeErrorToast(THEME_TOAST_ID);
-      void inSession(patchSettings({ body: { theme: next } }))
-        .then((result) => unwrapApiResult(result))
-        .then((updated) => {
-          queryClient.setQueryData(SETTINGS_QUERY_KEY, updated);
-          queryClient.setQueryData<MeResponse | undefined>(ME_QUERY_KEY, (prev) =>
-            prev ? { ...prev, settings: updated } : prev,
-          );
-        })
-        .catch((error) => {
-          // the banner of the expired session covers a 401
-          if (!(error instanceof SessionEndedError) && !isApiErrorStatus(error, 401)) {
-            const reason = explainErrorCode(error);
-            showErrorToast(
-              THEME_TOAST_ID,
-              isUnanswered(error)
-                ? "The server did not answer, so the theme may not be saved to your account. Reload the page to check."
-                : `The theme was not saved to your account, so a reload brings back the previous one.${
-                    reason ? ` ${reason}` : ""
-                  }`,
-            );
-          }
-        });
+      void saveTheme(next, queryClient, auth.status === "session-expired");
     },
     [auth.status, queryClient],
   );
+
+  // another user starts at the flight list, told who is signed in now
+  const { switchedTo, dismissSwitch } = auth;
+  const [arrivedFor, setArrivedFor] = useState<string | null>(null);
+  if (switchedTo && pathname === "/" && arrivedFor !== switchedTo) {
+    setArrivedFor(switchedTo);
+  }
+  const isArriving = Boolean(switchedTo) && arrivedFor !== switchedTo && pathname !== "/";
+  useEffect(() => {
+    if (!switchedTo) {
+      setArrivedFor(null);
+    } else if (arrivedFor !== switchedTo) {
+      if (pathname !== "/") {
+        void navigate({ to: "/", replace: true });
+      }
+    } else if (pathname !== "/") {
+      dismissSwitch();
+    }
+  }, [arrivedFor, dismissSwitch, navigate, pathname, switchedTo]);
 
   if (auth.status === "loading") {
     return (
@@ -143,7 +130,7 @@ function AuthenticatedLayout() {
     } else if (auth.isAccountRefused && hasRechecked) {
       recheck = `Checked again. ${auth.recheckFailure ?? "The account is still not allowed."}`;
     }
-    const unavailableNotChecked: NotCheckedItem[] = [
+    const unavailableNotChecked: AppNotCheckedItem[] = [
       {
         scope: "Briefing",
         item: "Live weather, aerodrome data, and all automated briefing checks",
@@ -215,7 +202,7 @@ function AuthenticatedLayout() {
     return (
       <LoginPage
         errorCode={auth.logoutFailed ? "logout_failed" : undefined}
-        nextPath={auth.logoutFailed ? undefined : (safeNext ?? undefined)}
+        nextPath={auth.logoutFailed ? undefined : (keptNext ?? undefined)}
       />
     );
   }
@@ -251,8 +238,28 @@ function AuthenticatedLayout() {
         </Link>
       )}
     >
+      {/* there from the start, so that what is put in is announced */}
+      <div aria-live="polite" className="empty:sr-only">
+        {switchedTo && !isArriving ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-info-border/60 bg-info-bg px-4 py-2.5 text-sm text-foreground">
+            <p className="min-w-0 font-semibold wrap-anywhere">
+              You are now signed in as <bdi>{switchedTo}</bdi>.
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Dismiss sign-in notice"
+              onClick={dismissSwitch}
+              className="min-h-11 min-w-11 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        ) : null}
+      </div>
       {/* another user starts with fresh pages: no draft or open dialog of the previous one */}
-      <Outlet key={auth.user?.id} />
+      {isArriving ? null : <Outlet key={auth.user?.id} />}
     </AppShell>
   );
 }

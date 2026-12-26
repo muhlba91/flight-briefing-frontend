@@ -17,7 +17,7 @@ export type Error = {
 };
 
 /**
- * Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
+ * Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway and from the 503 of a transaction which ran into its limit. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
  */
 export type ErrorCode = 'refresh_cooldown' | 'rate_limited' | 'briefing_queue_full' | 'stale_revision' | 'duplicate_aircraft_type_code' | 'duplicate_registration' | 'revision_not_confirmable' | 'aircraft_type_in_use' | 'no_snapshot' | 'aerodrome_not_found' | 'registration_not_found' | 'aircraft_type_not_found' | 'snapshot_not_found' | 'reference_data_missing' | 'request_timeout' | 'csrf_rejected' | 'account_not_allowed';
 
@@ -40,7 +40,7 @@ export type RoutePreviewRequest = {
      */
     gpx_xml?: string | null;
     /**
-     * the aircraft of the times, instead of the one of the file; `null` keeps the one of the file
+     * the aircraft of the times, instead of the one of the file. `null` keeps the active aircraft of the file, else the preferred or the last used one is chosen
      */
     registration_id?: string | null;
     /**
@@ -286,12 +286,18 @@ export type SettingsPatch = {
      * `null` removes it, a missing field stays as it is
      */
     etd_default_rule?: EtdDefaultRule | null;
+    /**
+     * `null` removes it, a missing field stays as it is
+     */
     preferred_registration_id?: string | null;
-    clear_preferred_registration?: boolean;
+    /**
+     * `null` removes it, a missing field stays as it is
+     */
     etd_before_min_default?: number | null;
-    clear_etd_before_min_default?: boolean;
+    /**
+     * `null` removes it, a missing field stays as it is
+     */
     etd_after_min_default?: number | null;
-    clear_etd_after_min_default?: boolean;
 };
 
 export type MeResponse = {
@@ -782,7 +788,7 @@ export type SystemStatusResponse = {
 
 export type Rating = 'green' | 'amber' | 'red' | 'purple' | 'unknown';
 
-export type RatingSubType = 'incomplete' | 'judgement' | 'stale';
+export type RatingSubType = 'incomplete' | 'judgement';
 
 export type FindingBasis = 'legal' | 'aircraft' | 'safety' | 'personal';
 
@@ -793,7 +799,7 @@ export type FindingKind = 'check' | 'note';
  */
 export type CeilingState = 'measured' | 'no_ceiling' | 'unreadable' | 'unavailable';
 
-export type StationCategory = 'own' | 'reference' | 'distant_proxy' | 'taf';
+export type StationCategory = 'own' | 'reference' | 'distant_proxy';
 
 export type InputStatus = 'ok' | 'missing' | 'stale' | 'not_yet_available' | 'failed' | 'not_provided';
 
@@ -876,8 +882,6 @@ export type NotCheckedItem = {
      */
     subject_role?: SubjectRole | null;
     reason: NotCheckedReason;
-    scope?: string | null;
-    detail?: string | null;
     resolves_at?: string | null;
 };
 
@@ -1137,7 +1141,7 @@ export type FlightSummary = {
     refresh_failed: boolean;
     version_floor: VersionFloor;
     /**
-     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name does not raise it
+     * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
      */
     briefing_sequence: number;
 };
@@ -1236,7 +1240,7 @@ export type CreateFlightRequest = {
     etd_after_min?: number | null;
     registration_id?: string | null;
     /**
-     * one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in `LOAV → LOLW`, or `LOAV local` for a round trip. Control and text direction characters are refused, and a text without a visible character counts as empty
+     * one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in `LZZ1 → LZZ2`, or `LZZ1 local` for a round trip. Control and text direction characters are refused, and a text without a visible character counts as empty
      */
     title?: string | null;
     /**
@@ -1381,11 +1385,15 @@ export type AuthLogoutData = {
 
 export type AuthLogoutErrors = {
     /**
+     * the request failed
+     */
+    401: Error;
+    /**
      * validation or plausibility rules failed
      */
     422: ValidationError;
     /**
-     * too many requests
+     * too many requests of one client on `/api/auth*`: `rate_limited`, `Retry-After` holds the seconds to wait
      */
     429: Error;
     /**
@@ -2266,6 +2274,10 @@ export type CreateImportErrors = {
      */
     409: Error;
     /**
+     * the request failed
+     */
+    413: Error;
+    /**
      * import rejected due to validation or plausibility errors
      */
     422: ImportResponse;
@@ -2419,7 +2431,7 @@ export type CreateFlightErrors = {
      */
     422: ValidationError;
     /**
-     * nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+     * with a `code`, nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent. Without a `code`, the request ran longer than the limit of 10 s for a transaction, or a gateway answered, and whether the change was saved is unknown.
      */
     503: Error;
     /**
@@ -2589,7 +2601,7 @@ export type UpdateFlightErrors = {
      */
     422: ValidationError;
     /**
-     * nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+     * with a `code`, nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent. Without a `code`, the request ran longer than the limit of 10 s for a transaction, or a gateway answered, and whether the change was saved is unknown.
      */
     503: Error;
     /**
@@ -2636,7 +2648,7 @@ export type RefreshFlightErrors = {
      */
     429: Error;
     /**
-     * nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+     * with a `code`, nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent. Without a `code`, the request ran longer than the limit of 10 s for a transaction, or a gateway answered, and whether the change was saved is unknown.
      */
     503: Error;
     /**

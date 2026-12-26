@@ -1,4 +1,5 @@
-// Error messages which stay until they are closed, their action is tried again or the user changes.
+// Error messages which stay until they are closed, their action is tried again or the user changes,
+// and other messages which the next user must not see.
 import { toast } from "@/components/ui/toast";
 
 const shown = new Set<string>();
@@ -20,8 +21,13 @@ export function showErrorToast(id: string, title: string): void {
   shown.add(id);
 }
 
+// a passing message which names a profile
+export function showSessionToast(title: string): void {
+  shown.add(toast.add({ title }));
+}
+
 // they name flights and profiles, which the next user must not see
-export function closeErrorToasts(): void {
+export function closeSessionToasts(): void {
   for (const id of shown) {
     closeErrorToast(id);
   }

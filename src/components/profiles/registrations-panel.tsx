@@ -1,12 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Edit3, Plus, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
 
-import {
-  type AircraftTypeDetail,
-  patchSettings,
-  type RegistrationDetail,
-  type RegistrationList,
-} from "@/api";
+import type { AircraftTypeDetail, RegistrationDetail, RegistrationList } from "@/api";
 import {
   type ConfirmTarget,
   type DeleteTarget,
@@ -15,15 +11,14 @@ import {
 } from "@/components/profiles/aircraft-status";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
 import {
   explainErrorCode,
   isApiErrorStatus,
   isUnanswered,
   saveFailureMessage,
-  unwrapApiResult,
 } from "@/lib/api-client";
-import { closeErrorToast } from "@/lib/error-toast";
+import { closeErrorToast, showSessionToast } from "@/lib/error-toast";
+import { saveSettings } from "@/lib/queries";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
@@ -63,24 +58,19 @@ export function RegistrationsPanel({
 }: RegistrationsPanelProps) {
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const queryClient = useQueryClient();
   const reportLateFailure = useLateFailure(isHidden);
   const preferredMutation = useSessionMutation<unknown, RegistrationDetail>({
-    mutationFn: async (reg) =>
-      unwrapApiResult(
-        await patchSettings({
-          body: reg.is_preferred
-            ? { clear_preferred_registration: true }
-            : { preferred_registration_id: reg.id },
-        }),
-      ),
+    mutationFn: (reg) =>
+      saveSettings({ preferred_registration_id: reg.is_preferred ? null : reg.id }, queryClient),
     onSuccess: (_data, reg) => {
       setActionError(null);
       onDataChanged();
-      toast.add({
-        title: reg.is_preferred
+      showSessionToast(
+        reg.is_preferred
           ? `Cleared preferred aircraft (${reg.registration})`
           : `${reg.registration} set as preferred aircraft`,
-      });
+      );
     },
     onMutate: () => closeErrorToast(TOAST_ID),
     onError: (err, reg) => {

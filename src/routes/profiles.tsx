@@ -2,15 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileUp, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 
-import {
-  type AircraftTypeDetail,
-  type AircraftTypeList,
-  listAircraftTypes,
-  listRegistrations,
-  type PlausibilityMessage,
-  type RegistrationDetail,
-  type RegistrationList,
-} from "@/api";
+import type { AircraftTypeDetail, PlausibilityMessage, RegistrationDetail } from "@/api";
 import {
   AircraftTypeEditorDialog,
   RegistrationEditorDialog,
@@ -33,8 +25,10 @@ import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-import { extractErrorMessage, unwrapApiResult } from "@/lib/api-client";
+import { extractErrorMessage } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
+import { showSessionToast } from "@/lib/error-toast";
+import { aircraftTypesQueryOptions, registrationsQueryOptions } from "@/lib/queries";
 import {
   AIRCRAFT_TYPES_QUERY_KEY,
   ME_QUERY_KEY,
@@ -60,15 +54,9 @@ export function ProfilesPage() {
   const [aircraftWarnings, setAircraftWarnings] = useState<PlausibilityMessage[]>([]);
   const [importWarnings, setImportWarnings] = useState<PlausibilityMessage[]>([]);
 
-  const typesQuery = useQuery<AircraftTypeList>({
-    queryKey: AIRCRAFT_TYPES_QUERY_KEY,
-    queryFn: async ({ signal }) => unwrapApiResult(await listAircraftTypes({ signal })),
-  });
+  const typesQuery = useQuery(aircraftTypesQueryOptions);
 
-  const registrationsQuery = useQuery<RegistrationList>({
-    queryKey: REGISTRATIONS_QUERY_KEY,
-    queryFn: async ({ signal }) => unwrapApiResult(await listRegistrations({ signal })),
-  });
+  const registrationsQuery = useQuery(registrationsQueryOptions);
 
   const invalidateAllProfiles = () => {
     void queryClient.invalidateQueries({ queryKey: PILOT_PROFILE_QUERY_KEY });
@@ -259,7 +247,7 @@ export function ProfilesPage() {
         onReload={invalidateAllProfiles}
         onDeleted={(label) => {
           invalidateAllProfiles();
-          toast.add({ title: `Deleted ${label}` });
+          showSessionToast(`Deleted ${label}`);
         }}
       />
 

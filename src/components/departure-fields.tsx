@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { serverNow } from "@/lib/api-client";
 import {
   addUtcDays,
   combineUtcDateAndTime,
@@ -32,9 +33,10 @@ export function DepartureFields({
   timeError?: { message?: string };
   note?: string | null;
 }) {
+  const now = serverNow(deviceNow);
   const days = [
-    ["Today", formatUtcDate(deviceNow)],
-    ["Tomorrow", addUtcDays(deviceNow, 1)],
+    ["Today", formatUtcDate(now)],
+    ["Tomorrow", addUtcDays(now, 1)],
   ] as const;
   const etd = combineUtcDateAndTime(date.value, time.value);
   const preview = etd && timeDisplay === "local" ? formatAviationTime(etd, "local") : null;

@@ -15,7 +15,7 @@ import {
   resolveSameOriginApiUrl,
   setCsrfToken,
   setRequestTimeoutMs,
-  subscribeAccountRefused,
+  subscribeSessionRecheck,
   subscribeUnauthorized,
   toServerTimeMs,
   unwrapAccepted,
@@ -129,11 +129,12 @@ describe("api-client interceptors", () => {
 
   test.each([
     ["account_not_allowed", false, 1],
-    ["csrf_rejected", false, 0],
+    ["csrf_rejected", false, 1],
+    ["csrf_rejected", true, 0],
     ["account_not_allowed", true, 0],
   ])("hears of a refused change: %s, of an earlier session %s", async (code, isLate, calls) => {
     const listener = vi.fn();
-    const unsubscribe = subscribeAccountRefused(listener);
+    const unsubscribe = subscribeSessionRecheck(listener);
     let answer: (response: Response) => void = () => {};
     client.setConfig({
       baseUrl: window.location.origin,

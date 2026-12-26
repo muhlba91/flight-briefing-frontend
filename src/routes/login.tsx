@@ -86,6 +86,15 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
           </div>
         </div>
 
+        {auth.isSignedOutElsewhere ? (
+          <p
+            role="alert"
+            className="rounded-lg border border-info-border/60 bg-info-bg px-3 py-2.5 text-sm text-foreground"
+          >
+            You signed out in another tab.
+          </p>
+        ) : null}
+
         {errorMessage ? (
           <div
             role="alert"

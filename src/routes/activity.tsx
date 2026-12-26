@@ -25,11 +25,13 @@ import {
   isApiErrorStatus,
   isGone,
   isNotSentError,
+  serverNowMs,
   toServerTimeMs,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import {
+  inSession,
   isAerodromeGone,
   isNothingToRead,
   lateRefreshFailureMessage,
@@ -66,7 +68,7 @@ type RetryNotice =
 // what a run's place in the list, newest first, says about it
 function describePlaces(items: readonly BriefingJobListItem[]) {
   const seen = new Set<string>();
-  const withLaterResult = new Set<string>();
+  const withLaterResultOrEdit = new Set<string>();
   return items.map((item) => {
     const { flight, job } = item;
     const place = {
@@ -76,12 +78,13 @@ function describePlaces(items: readonly BriefingJobListItem[]) {
         !seen.has(flight.id) &&
         !isAerodromeGone(job) &&
         (isFailedRun(job) || job.state === "canceled"),
-      // the backend keeps the last failed or expired run until a later one ends with a result
-      isKept: isFailedRun(job) && !withLaterResult.has(flight.id),
+      // the backend keeps the last failed or expired run until a later one ends with a result or
+      // the flight is changed
+      isKept: isFailedRun(job) && !withLaterResultOrEdit.has(flight.id),
     };
     seen.add(flight.id);
-    if (job.state === "succeeded" || isFailedRun(job)) {
-      withLaterResult.add(flight.id);
+    if (job.state === "succeeded" || isFailedRun(job) || job.trigger === "edit") {
+      withLaterResultOrEdit.add(flight.id);
     }
     return place;
   });
@@ -172,7 +175,11 @@ export function ActivityPage() {
     queryKey: ACTIVITY_QUERY_KEY,
     queryFn: async ({ signal }) => {
       const readNumber = nextReadNumber();
-      const list = unwrapApiResult(await listBriefingJobs({ query: { limit: LIMIT }, signal }));
+      const list = unwrapApiResult(
+        await inSession(listBriefingJobs({ query: { limit: LIMIT }, signal })),
+      );
+      // of a read which was ended nothing is written
+      signal.throwIfAborted();
       reloadEndedRuns(list.items, queryClient);
       return receiveActivity(list, readNumber);
     },
@@ -447,7 +454,7 @@ export function ActivityPage() {
               isDeletedSoon={
                 !isKept &&
                 item.retain_until !== null &&
-                Date.parse(item.retain_until) - toServerTimeMs(deviceNow.getTime()) <
+                Date.parse(item.retain_until) - serverNowMs(deviceNow.getTime()) <
                   DELETION_NOTICE_MS
               }
               isRetryDisabled={

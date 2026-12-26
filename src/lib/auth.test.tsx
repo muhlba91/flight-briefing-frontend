@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
 import type { FlightDetail } from "@/api";
 import { getSettings, type MeResponse, patchSettings } from "@/api";
 import { client } from "@/api/client.gen";
@@ -10,9 +11,9 @@ import { getCsrfToken, setCsrfToken, unwrapApiResult } from "@/lib/api-client";
 import { AuthProvider, buildLoginUrl, SessionExpiredBanner, useAuth } from "@/lib/auth";
 import { nextReadNumber, receiveFlight } from "@/lib/briefing-runs";
 import { getFlightFailureState, recordFlightOnlineFailure } from "@/lib/briefing-trust";
-import { db } from "@/lib/db";
 import { showErrorToast } from "@/lib/error-toast";
 import { ThemeProvider } from "@/lib/theme";
+import { ThemeToggle } from "@/test/theme-toggle";
 
 const TEST_ME: MeResponse = {
   user_id: "00000000-0000-4000-8000-000000000001",
@@ -440,8 +441,6 @@ describe("AuthProvider", () => {
     const onLogoutComplete = vi.fn();
     const logoutRequests: Request[] = [];
 
-    const clearSpy = vi.spyOn(db.plans, "clear").mockResolvedValue();
-
     client.setConfig({
       baseUrl: window.location.origin,
       fetch: vi.fn(async (input: RequestInfo | URL) => {
@@ -486,14 +485,11 @@ describe("AuthProvider", () => {
     expect(logoutRequest?.headers.get("X-CSRF-Token")).toBe("test-csrf-token-123");
     expect(getCsrfToken()).toBeNull();
     expect(queryClient.getQueryData(["settings"])).toBeUndefined();
-    expect(clearSpy).toHaveBeenCalledTimes(1);
   });
 
   test("logout still clears local caches and reports serverRevoked=false when server returns 500", async () => {
     const user = userEvent.setup();
     const onLogoutComplete = vi.fn();
-    const clearSpy = vi.spyOn(db.plans, "clear").mockResolvedValue();
-
     client.setConfig({
       baseUrl: window.location.origin,
       fetch: vi.fn(async (input: RequestInfo | URL) => {
@@ -532,21 +528,13 @@ describe("AuthProvider", () => {
 
     expect(getCsrfToken()).toBeNull();
     expect(queryClient.getQueryData(["settings"])).toBeUndefined();
-    expect(clearSpy).toHaveBeenCalledTimes(1);
   });
 
-  test("logout guards re-entrancy and waits for clearLocalCache before transitioning to unauthenticated", async () => {
+  test("logout guards re-entrancy and waits for the server before transitioning to unauthenticated", async () => {
     const user = userEvent.setup();
     const onLogoutComplete = vi.fn();
     let logoutCalls = 0;
-    let resolveClear = () => {};
-    const clearPromise = new Promise<void>((resolve) => {
-      resolveClear = resolve;
-    });
-
-    const clearSpy = vi
-      .spyOn(db.plans, "clear")
-      .mockImplementation(() => clearPromise as ReturnType<typeof db.plans.clear>);
+    let answerLogout = () => {};
 
     client.setConfig({
       baseUrl: window.location.origin,
@@ -558,6 +546,9 @@ describe("AuthProvider", () => {
         }
         if (url.pathname === "/api/auth/logout") {
           logoutCalls += 1;
+          await new Promise<void>((resolve) => {
+            answerLogout = resolve;
+          });
           return new Response(null, { status: 204 });
         }
         return jsonResponse({ message: "not found" }, 404);
@@ -582,13 +573,12 @@ describe("AuthProvider", () => {
     await user.click(logoutButton);
 
     await waitFor(() => {
-      expect(clearSpy).toHaveBeenCalledTimes(1);
+      expect(logoutCalls).toBe(1);
     });
-    expect(logoutCalls).toBe(1);
     expect(screen.getByTestId("auth-status")).not.toHaveTextContent("unauthenticated");
     expect(onLogoutComplete).not.toHaveBeenCalled();
 
-    resolveClear();
+    answerLogout();
 
     await waitFor(() => {
       expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
@@ -717,6 +707,42 @@ describe("the end of a session", () => {
     expect(take(1)).toBe(true);
   });
 
+  test("shows the next user their theme, also when it is the one of the previous account", async () => {
+    const account = { ...TEST_ME, settings: { ...TEST_ME.settings, theme: "light" as const } };
+    let me = account;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        return request.method === "GET"
+          ? jsonResponse(me)
+          : jsonResponse({ ...account.settings, theme: "dark" });
+      }),
+    });
+    const queryClient = createTestQueryClient();
+    render(
+      <ThemeProvider defaultPreference="system">
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <AuthProbe />
+            <ThemeToggle queryClient={new QueryClient()} />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(document.documentElement).toHaveAttribute("data-theme", "light"));
+    await userEvent.click(screen.getByRole("button", { name: "Toggle dark" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    me = { ...account, user_id: "00000000-0000-4000-8000-000000000002", email: "b@example.test" };
+
+    await userEvent.click(screen.getByRole("button", { name: "Trigger refresh" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-email")).toHaveTextContent("b@example.test"),
+    );
+
+    await waitFor(() => expect(document.documentElement).toHaveAttribute("data-theme", "light"));
+  });
+
   test("forgets runs and trust when another user signs in without a reload", async () => {
     let me = TEST_ME;
     client.setConfig({
@@ -757,5 +783,56 @@ describe("the end of a session", () => {
 
     expect(getFlightFailureState("switch-flight")).toBeNull();
     expect(take(1)).toBe(true);
+  });
+
+  test("has no token of another user while the switch is under way, also when aborted", async () => {
+    let me = TEST_ME;
+    const saves: (string | null)[] = [];
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input as Request;
+        if (request.method !== "GET") {
+          saves.push(request.headers.get("X-CSRF-Token"));
+        }
+        return jsonResponse(request.method === "GET" ? me : me.settings);
+      }),
+    });
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AuthProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("auth-status")).toHaveTextContent("authenticated"),
+    );
+    const cancel = queryClient.cancelQueries.bind(queryClient);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let isSwitching = false;
+    vi.spyOn(queryClient, "cancelQueries").mockImplementation(async (filters, options) => {
+      if (filters?.predicate) {
+        isSwitching = true;
+        await gate;
+      }
+      return cancel(filters, options);
+    });
+    me = { ...TEST_ME, user_id: "another", csrf_token: "second-token" };
+
+    await userEvent.click(screen.getByRole("button", { name: "Trigger refresh" }));
+    await waitFor(() => expect(isSwitching).toBe(true));
+    await patchSettings({ body: { time_display: "local" } });
+    await act(async () => {
+      await cancel({ queryKey: ["me"] });
+      release();
+    });
+
+    expect(saves).toEqual([null]);
+    expect(getCsrfToken()).toBeNull();
   });
 });

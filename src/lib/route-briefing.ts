@@ -2,7 +2,6 @@ import type {
   BriefingSnapshotDetail,
   Finding,
   FlightRoute,
-  NotCheckedItem,
   SnapshotAerodrome,
   SubjectRole,
 } from "@/api";
@@ -10,6 +9,7 @@ import {
   type EffectiveDirection,
   getEffectiveAutoDirection,
 } from "@/components/aviation/staleness";
+import type { AppNotCheckedItem } from "@/components/aviation/types";
 import { resolveEffectiveFindingRating } from "@/lib/briefing-trust";
 import { formatSubject } from "@/lib/flights";
 import { type TimeDisplay, tryFormatFlightTime } from "@/lib/time";
@@ -137,9 +137,9 @@ export function describeDeciding(
 
 // each entry of an aerodrome names it and its role; the others stay as they are
 export function toRouteNotChecked(
-  items: readonly NotCheckedItem[],
+  items: readonly AppNotCheckedItem[],
   aerodromes: readonly SnapshotAerodrome[],
-): NotCheckedItem[] {
+): AppNotCheckedItem[] {
   return items.map((item) => {
     const aerodrome = aerodromes.find(({ role }) => role === item.subject_role);
     if (!aerodrome) {

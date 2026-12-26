@@ -361,6 +361,8 @@ describe("route briefing", () => {
       }),
     );
     expect(greens(container)).toBeGreaterThan(0);
+    // from here on the server answers nothing
+    client.setConfig({ fetch: vi.fn(() => new Promise<Response>(() => {})) });
 
     await act(() => vi.advanceTimersByTimeAsync(SILENT_RUN_AFTER_MS + 30_000));
 

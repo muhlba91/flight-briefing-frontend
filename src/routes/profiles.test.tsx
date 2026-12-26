@@ -282,7 +282,8 @@ describe("ProfilesPage", () => {
       }),
     });
 
-    const { container } = renderProfiles();
+    const { container, queryClient } = renderProfiles();
+    const cancel = vi.spyOn(queryClient, "cancelQueries");
 
     await waitFor(() => {
       expect(screen.getAllByText(/Aircraft profile unverified/i).length).toBeGreaterThanOrEqual(1);
@@ -299,6 +300,8 @@ describe("ProfilesPage", () => {
     await waitFor(() => {
       expect(preferredPatch).toEqual({ preferred_registration_id: "reg-1" });
     });
+    // a read of the settings from before the save is ended
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith({ queryKey: ["settings"] }));
 
     const reviewButtons = screen.getAllByRole("button", { name: "Review" });
     await user.click(reviewButtons[0]);
@@ -952,7 +955,7 @@ describe("ProfilesPage", () => {
     await user.click(unstarButton);
 
     await waitFor(() => {
-      expect(capturedPatch).toEqual({ clear_preferred_registration: true });
+      expect(capturedPatch).toEqual({ preferred_registration_id: null });
     });
   });
 
