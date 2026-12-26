@@ -230,7 +230,8 @@ export const STUB_AERODROMES = {
 };
 
 export const STUB_QUICK_CHECK_DEFAULTS = {
-  etd_utc: "2026-12-26T10:00:00Z",
+  // the next full hour, as from the backend: a departure which is over cannot be created
+  etd_utc: new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString(),
   etd_before_min: 15,
   etd_after_min: 60,
   recent_aerodromes: ["LZA1"],
