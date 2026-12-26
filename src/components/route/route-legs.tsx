@@ -3,6 +3,7 @@ import { ChevronDown } from "lucide-react";
 
 import type { FlightRoute, RouteLeg, RoutePoint } from "@/api";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { isolate } from "@/lib/bidi";
 import { placeLabel } from "@/lib/flights";
 import { isAlternateDestination } from "@/lib/route-briefing";
 import { formatDurationMinutes, type TimeDisplay, tryFormatFlightTime } from "@/lib/time";
@@ -33,7 +34,7 @@ function describeAlternate(route: LegsRoute, formatTime: (iso: string) => string
   if (isAlternateDestination(route)) {
     return null;
   }
-  const label = placeLabel(alternate) ?? "unknown";
+  const label = isolate(placeLabel(alternate) ?? "unknown");
   if (totals.alternate_distance_nm == null) {
     return `${label} · distance and time unknown: no aerodrome data`;
   }
@@ -83,7 +84,6 @@ export function RouteLegs({
   const end = (point: RoutePoint | undefined) => point?.icao || pointName(point);
   // only the values, so that the rest stays readable
   const dimmed = isDimmed ? "opacity-50" : undefined;
-  const ends = `${end(points[0])} to ${end(points.at(-1))}`;
 
   return (
     <section
@@ -92,7 +92,8 @@ export function RouteLegs({
       className="flex flex-col gap-2 rounded-xl border border-border-soft bg-card p-4 text-card-foreground shadow-card"
     >
       <h2 className="text-sm font-bold wrap-anywhere text-foreground">
-        {`${ends} · ${legs.length} ${legs.length === 1 ? "leg" : "legs"}`}
+        <bdi>{end(points[0])}</bdi> to <bdi>{end(points.at(-1))}</bdi>
+        {` · ${legs.length} ${legs.length === 1 ? "leg" : "legs"}`}
       </h2>
       <dl className={cn("grid grid-cols-3 gap-2", dimmed)}>
         {values.map(([label, value]) => (
@@ -141,7 +142,9 @@ export function RouteLegs({
                   const leg = legs.find(({ seq }) => seq === point.seq);
                   return (
                     <tr key={point.seq}>
-                      <td className="py-1 pr-2 font-sans wrap-anywhere">{pointName(point)}</td>
+                      <td dir="auto" className="py-1 pr-2 font-sans wrap-anywhere">
+                        {pointName(point)}
+                      </td>
                       <td className="py-1 pr-2">{leg ? formatLevel(leg) : "–"}</td>
                       <td className="py-1 pl-2 text-right">
                         {leg ? `${leg.distance_nm.toFixed(1)} NM` : "–"}

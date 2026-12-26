@@ -9,7 +9,7 @@ import {
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
 
-export interface AircraftTypesPanelProps {
+interface AircraftTypesPanelProps {
   types: readonly AircraftTypeDetail[];
   onReview: (target: ConfirmTarget) => void;
   onEditType: (type: AircraftTypeDetail) => void;
@@ -69,10 +69,17 @@ export function AircraftTypesPanel({
                 className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex flex-col gap-1">
+                  <div className="flex min-w-0 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-base font-bold">{type.code}</span>
-                      <span className="text-sm font-semibold">{type.name}</span>
+                      <span
+                        dir="auto"
+                        className="min-w-0 font-mono text-base font-bold wrap-anywhere"
+                      >
+                        {type.code}
+                      </span>
+                      <span dir="auto" className="min-w-0 text-sm font-semibold wrap-anywhere">
+                        {type.name}
+                      </span>
                       <span
                         className={
                           isUnverified

@@ -5,6 +5,7 @@ import { ChevronRight, Clock, RefreshCw, Trash2 } from "lucide-react";
 import type { ChangedProfile, FlightDetail, FlightSummary } from "@/api";
 import { Button } from "@/components/ui/button";
 import { serverNowMs } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import { resultUnknownReason, useBriefingRun, withoutReplaced } from "@/lib/briefing-runs";
 import {
   isActiveRun,
@@ -20,7 +21,7 @@ import { type TimeDisplay, tryFormatAviationDateTime, tryFormatAviationTime } fr
 
 import { DirectionChip } from "./rating-chip";
 
-export interface FlightListRowProps {
+interface FlightListRowProps {
   flight: FlightSummary;
   deviceNow: Date;
   timeDisplay: TimeDisplay;
@@ -147,9 +148,11 @@ export function FlightListRow({
         />
       ) : null}
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold wrap-anywhere text-foreground">{title}</p>
+        <p dir="auto" className="text-sm font-semibold wrap-anywhere text-foreground">
+          {title}
+        </p>
         <p className="mt-0.5 font-mono text-xs wrap-anywhere text-muted-foreground">
-          {(routeEnds ? [routeEnds, etdLabel] : [etdLabel, flight.registration])
+          {(routeEnds ? [routeEnds, etdLabel] : [etdLabel, isolate(flight.registration ?? "")])
             .filter(Boolean)
             .join(" · ")}
         </p>

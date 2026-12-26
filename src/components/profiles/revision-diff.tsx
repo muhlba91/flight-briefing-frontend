@@ -2,24 +2,24 @@ import { cn } from "cn";
 
 import type { RevisionDiffItem } from "@/api";
 
-export type DiffChangeKind = "added" | "removed" | "changed";
+type DiffChangeKind = "added" | "removed" | "changed";
 export type ConfirmationRowKind = DiffChangeKind | "unchanged";
 
-export interface DiffEntry {
+interface DiffEntry {
   path: string;
   kind: DiffChangeKind;
   previous: unknown;
   next: unknown;
 }
 
-export interface ConfirmationRow {
+interface ConfirmationRow {
   path: string;
   kind: ConfirmationRowKind;
   previous: unknown;
   next: unknown;
 }
 
-export interface RevisionDiffProps {
+interface RevisionDiffProps {
   previous?: object | null;
   next?: object;
   entries?: readonly DiffEntry[];
@@ -302,7 +302,7 @@ export function RevisionDiff({
                       {KIND_LABELS[entry.kind]}
                     </span>
                   </td>
-                  <td className="py-2 pr-3 font-mono text-xs tabular-nums">
+                  <td dir="auto" className="py-2 pr-3 font-mono text-xs tabular-nums">
                     {entry.kind === "added" ? (
                       <span className="text-muted-foreground">-</span>
                     ) : (
@@ -311,7 +311,7 @@ export function RevisionDiff({
                       </span>
                     )}
                   </td>
-                  <td className="py-2 font-mono text-xs tabular-nums">
+                  <td dir="auto" className="py-2 font-mono text-xs tabular-nums">
                     {entry.kind === "removed" ? (
                       <span className="text-muted-foreground">-</span>
                     ) : (

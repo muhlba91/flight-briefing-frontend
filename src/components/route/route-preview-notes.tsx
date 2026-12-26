@@ -1,6 +1,7 @@
 import { Info } from "lucide-react";
 
 import type { RoutePreview, RouteWarningCode } from "@/api";
+import { isolate } from "@/lib/bidi";
 import { placeLabel } from "@/lib/flights";
 
 interface Note {
@@ -27,7 +28,7 @@ function sentence(text: string): string {
 }
 
 function label(place: Parameters<typeof placeLabel>[0]): string {
-  return placeLabel(place) ?? "The aerodrome";
+  return isolate(placeLabel(place) ?? "The aerodrome");
 }
 
 function missingData(preview: RoutePreview): Note[] {
@@ -82,16 +83,16 @@ function describeNotes(preview: RoutePreview): Note[] {
     if (code === "unmatched_registration" && registration) {
       const selected =
         aircraft?.source === "preferred"
-          ? `${aircraft.registration}, your preferred one, is selected.`
+          ? `${isolate(aircraft.registration)}, your preferred one, is selected.`
           : aircraft?.source === "last_used"
-            ? `${aircraft.registration}, your last used one, is selected.`
+            ? `${isolate(aircraft.registration)}, your last used one, is selected.`
             : aircraft
-              ? `${aircraft.registration} is selected.`
+              ? `${isolate(aircraft.registration)} is selected.`
               : "Choose one.";
       return [
         {
           title: own.title,
-          text: `${registration} from the file is not one of your active aircraft. ${selected}`,
+          text: `${isolate(registration)} from the file is not one of your active aircraft. ${selected}`,
         },
       ];
     }
@@ -100,7 +101,7 @@ function describeNotes(preview: RoutePreview): Note[] {
       return [
         {
           title: own.title,
-          text: `The file says ${setting}. The times use the default cruise speed of the aircraft, ${Math.round(tas)} kt.`,
+          text: `The file says ${isolate(setting)}. The times use the default cruise speed of the aircraft, ${Math.round(tas)} kt.`,
         },
       ];
     }

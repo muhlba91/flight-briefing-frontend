@@ -10,6 +10,7 @@ import {
   getEffectiveAutoDirection,
 } from "@/components/aviation/staleness";
 import type { AppNotCheckedItem } from "@/components/aviation/types";
+import { isolate } from "@/lib/bidi";
 import { resolveEffectiveFindingRating } from "@/lib/briefing-trust";
 import { formatSubject } from "@/lib/flights";
 import { type TimeDisplay, tryFormatFlightTime } from "@/lib/time";
@@ -131,7 +132,7 @@ export function describeDeciding(
         (finding.sub_type ?? null) === (rating?.sub_type ?? null),
     ) ?? own[0];
   return quoted
-    ? `${ROLE_LABELS[deciding.role]} ${formatSubject(deciding.subject)}: ${quoted.reason}`
+    ? `${ROLE_LABELS[deciding.role]} ${isolate(formatSubject(deciding.subject))}: ${quoted.reason}`
     : `The ${deciding.role} cannot be checked.`;
 }
 
@@ -148,15 +149,15 @@ export function toRouteNotChecked(
         ? {
             ...item,
             scope: ROLE_LABELS.alternate,
-            item: formatSubject(item.subject),
+            item: isolate(formatSubject(item.subject)),
             detail: "Same as the destination",
           }
         : item;
     }
     const scope = ROLE_LABELS[aerodrome.role];
-    const subject = formatSubject(aerodrome.subject);
+    const subject = isolate(formatSubject(aerodrome.subject));
     if (!aerodrome.reference_data) {
-      const name = aerodrome.name ? `${subject} ${aerodrome.name}` : subject;
+      const name = aerodrome.name ? `${subject} ${isolate(aerodrome.name)}` : subject;
       return { ...item, scope, item: name, detail: "Not in the aerodrome data" };
     }
     // the backend names the aerodrome in some of its texts, which the subject in front already does

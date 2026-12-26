@@ -46,6 +46,24 @@ describe("the not checked list of a route", () => {
   });
 });
 
+describe("a name from right to left", () => {
+  const name = "\u05D0\u05D1";
+
+  test("is closed off in the not checked list and the deciding line", () => {
+    const [entry] = toRouteNotChecked(
+      [{ item: "x", reason: "not_provided", subject: name, subject_role: "destination" }],
+      [makeAerodrome("destination", { subject: name })],
+    );
+    const deciding = { role: "destination" as const, subject: name };
+    const checks = [makeRouteFinding("destination", name, { reason: "No report" })];
+
+    expect(entry?.item).toBe(`\u2068${name}\u2069: x`);
+    expect(describeDeciding(deciding, checks, { rating: "unknown" })).toContain(
+      `\u2068${name}\u2069`,
+    );
+  });
+});
+
 describe("the deciding aerodrome", () => {
   const checks = [
     makeRouteFinding("destination", "LZB2", {

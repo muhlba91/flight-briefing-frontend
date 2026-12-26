@@ -30,6 +30,7 @@ import {
   noLongerExists,
   rejectionReason,
 } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import {
   isBriefingChange,
   readAfterUnclearSave,
@@ -87,32 +88,33 @@ function saveFlightFailureMessage(error: unknown, patch: FlightPatch | undefined
 
 // for a failure which comes when the page is gone, with its dialog and text
 function lateFailureMessage(error: unknown, name: string): string {
+  const subject = isolate(name);
   if (isUnanswered(error)) {
-    return `The changes to ${name} may have been saved. Open the flight to check.`;
+    return `The changes to ${subject} may have been saved. Open the flight to check.`;
   }
   if (isApiErrorStatus(error, 401)) {
-    return `The changes to ${name} were not saved, as your session expired. Sign in again and save them again.`;
+    return `The changes to ${subject} were not saved, as your session expired. Sign in again and save them again.`;
   }
   if (isInactiveAircraft(error)) {
-    return `The changes to ${name} were not saved, as the aircraft is inactive. Open the flight and choose another one.`;
+    return `The changes to ${subject} were not saved, as the aircraft is inactive. Open the flight and choose another one.`;
   }
   if (isApiErrorCode(error, "aerodrome_not_found")) {
-    return `The changes to ${name} were not saved. ${AERODROME_GONE} Open the flight to save the name or description.`;
+    return `The changes to ${subject} were not saved. ${AERODROME_GONE} Open the flight to save the name or description.`;
   }
   const rejected = rejectionReason(error);
   if (rejected) {
-    return `The changes to ${name} were not saved. ${rejected} Correct them and save again.`;
+    return `The changes to ${subject} were not saved. ${rejected} Correct them and save again.`;
   }
-  const queueFull = describeQueueFull(error, `${name} was not changed`);
+  const queueFull = describeQueueFull(error, `${subject} was not changed`);
   if (queueFull) {
     return queueFull;
   }
   return isGone(error)
-    ? noLongerExists(name, "nothing was saved")
-    : `Could not save the changes to ${name}. ${explainErrorCode(error) ?? "Open the flight to try again."}`;
+    ? noLongerExists(subject, "nothing was saved")
+    : `Could not save the changes to ${subject}. ${explainErrorCode(error) ?? "Open the flight to try again."}`;
 }
 
-export interface EditFlightDialogProps {
+interface EditFlightDialogProps {
   open: boolean;
   onClose: () => void;
   flight: FlightDetail;
@@ -295,30 +297,35 @@ function EditFlightForm({
               <FieldLabel htmlFor="flight-title">Name</FieldLabel>
               <Input
                 id="flight-title"
+                dir="auto"
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 aria-invalid={titleLimit.isTooLong}
                 aria-describedby="flight-title-hint"
                 className="min-h-11"
               />
-              <FieldDescription id="flight-title-hint" aria-live="polite">
+              <FieldDescription id="flight-title-hint" aria-live="polite" className="wrap-anywhere">
                 {titleLimit.hint}
-                {titleLimit.isTooLong
-                  ? null
-                  : ` Empty: ${
-                      flight.route?.name ||
-                      formatFlightTitle({
-                        target_aerodrome: flight.target_aerodrome,
-                        departure: flight.departure,
-                        destination: flight.destination,
-                      })
-                    }`}
+                {titleLimit.isTooLong ? null : (
+                  <>
+                    {" Empty: "}
+                    <bdi>
+                      {flight.route?.name ||
+                        formatFlightTitle({
+                          target_aerodrome: flight.target_aerodrome,
+                          departure: flight.departure,
+                          destination: flight.destination,
+                        })}
+                    </bdi>
+                  </>
+                )}
               </FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="flight-description">Description (optional)</FieldLabel>
               <Textarea
                 id="flight-description"
+                dir="auto"
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 aria-invalid={descriptionLimit.isTooLong}

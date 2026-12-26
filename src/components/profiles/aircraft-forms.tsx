@@ -17,6 +17,7 @@ import {
 } from "@/api";
 import { LockedFields } from "@/components/locked-fields";
 import { MessageList } from "@/components/profiles/plausibility-messages";
+import { WRAPPING_ITEM, WRAPPING_TRIGGER } from "@/components/route/route-select";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -49,6 +50,7 @@ import {
   sessionExpiredFailure,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { parseFiniteNumber } from "@/lib/numbers";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
@@ -220,33 +222,34 @@ interface AircraftTypeDialogProps {
 
 // for a failure which comes when the page is gone, with its dialog
 function lateSaveFailureMessage(error: unknown, name: string, isNew: boolean): string {
+  const subject = isolate(name);
   if (isUnanswered(error)) {
-    return `${name} may have been saved. Check your aircraft before you try again.`;
+    return `${subject} may have been saved. Check your aircraft before you try again.`;
   }
   if (isApiErrorStatus(error, 401)) {
-    return sessionExpiredFailure(name, "saved", "save");
+    return sessionExpiredFailure(subject, "saved", "save");
   }
   const rejected = rejectionReason(error);
   if (rejected) {
-    return `${name} was not saved. ${rejected} Correct it and save again.`;
+    return `${subject} was not saved. ${rejected} Correct it and save again.`;
   }
   if (isApiErrorCode(error, "stale_revision")) {
-    return `${name} was updated elsewhere, so your changes were not saved. Edit it again, check your values and save them.`;
+    return `${subject} was updated elsewhere, so your changes were not saved. Edit it again, check your values and save them.`;
   }
   if (
     isApiErrorCode(error, "duplicate_aircraft_type_code") ||
     isApiErrorCode(error, "duplicate_registration")
   ) {
-    return `${name} was not saved, as another aircraft already uses that name. Use another one.`;
+    return `${subject} was not saved, as another aircraft already uses that name. Use another one.`;
   }
   const reason = explainErrorCode(error);
   if (reason) {
-    return `${name} was not saved. ${reason}`;
+    return `${subject} was not saved. ${reason}`;
   }
   if (!isNew && isGone(error)) {
-    return noLongerExists(name, "your changes were not saved");
+    return noLongerExists(subject, "your changes were not saved");
   }
-  return `Could not save ${name}. ${isNew ? "Add" : "Edit"} it again.`;
+  return `Could not save ${subject}. ${isNew ? "Add" : "Edit"} it again.`;
 }
 
 function AircraftTypeEditorForm({
@@ -323,7 +326,7 @@ function AircraftTypeEditorForm({
       }
       setIsRemoved(gone);
       if (gone) {
-        setFormError(noLongerExists(name, "your changes were not saved"));
+        setFormError(noLongerExists(isolate(name), "your changes were not saved"));
         return;
       }
       const isStale = isApiErrorCode(error, "stale_revision");
@@ -586,7 +589,7 @@ function AircraftTypeEditorForm({
               role="alert"
               className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
             >
-              <p className="font-semibold">{formError}</p>
+              <p className="font-semibold wrap-anywhere">{formError}</p>
               <MessageList messages={extractValidationMessages(mutation.error)} />
               {showReloadLatest ? (
                 <div>
@@ -644,7 +647,15 @@ export function AircraftTypeEditorDialog({
     <Dialog open={open} onOpenChange={(isOpen) => (!isOpen && !isPending ? onClose() : undefined)}>
       <DialogContent className="max-h-[85dvh] sm:max-w-lg" showCloseButton={!isPending}>
         <DialogHeader>
-          <DialogTitle>{editing ? `Edit ${editing.code}` : "Add aircraft type"}</DialogTitle>
+          <DialogTitle>
+            {editing ? (
+              <>
+                Edit <bdi>{editing.code}</bdi>
+              </>
+            ) : (
+              "Add aircraft type"
+            )}
+          </DialogTitle>
           <DialogDescription>
             Every saved aircraft type revision starts as unverified until confirmed against the POH.
           </DialogDescription>
@@ -794,7 +805,7 @@ function RegistrationEditorForm({
       }
       setIsRemoved(gone);
       if (gone) {
-        setFormError(noLongerExists(name, "your changes were not saved"));
+        setFormError(noLongerExists(isolate(name), "your changes were not saved"));
         return;
       }
       const isStale = isApiErrorCode(error, "stale_revision");
@@ -812,7 +823,7 @@ function RegistrationEditorForm({
 
   const typeOptions = types.map((type) => ({
     value: type.id,
-    label: `${type.code} (${type.name})`,
+    label: `${isolate(type.code)} (${isolate(type.name)})`,
   }));
 
   const parsedMassPreview = parseFiniteNumber(emptyMass);
@@ -931,7 +942,7 @@ function RegistrationEditorForm({
               />
             </Field>
 
-            <Field>
+            <Field className="min-w-0">
               <FieldLabel htmlFor="reg-type">Aircraft type</FieldLabel>
               <Select
                 items={typeOptions}
@@ -943,12 +954,12 @@ function RegistrationEditorForm({
                   }
                 }}
               >
-                <SelectTrigger id="reg-type" className="min-h-11 w-full">
+                <SelectTrigger id="reg-type" className={WRAPPING_TRIGGER}>
                   <SelectValue placeholder="Select aircraft type" />
                 </SelectTrigger>
                 <SelectContent>
                   {typeOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value} className="min-h-11">
+                    <SelectItem key={option.value} value={option.value} className={WRAPPING_ITEM}>
                       {option.label}
                     </SelectItem>
                   ))}
@@ -1051,7 +1062,7 @@ function RegistrationEditorForm({
               role="alert"
               className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
             >
-              <p className="font-semibold">{formError}</p>
+              <p className="font-semibold wrap-anywhere">{formError}</p>
               <MessageList messages={extractValidationMessages(mutation.error)} />
               {showReloadLatest ? (
                 <div>
@@ -1111,7 +1122,13 @@ export function RegistrationEditorDialog({
       <DialogContent className="max-h-[85dvh] sm:max-w-lg" showCloseButton={!isPending}>
         <DialogHeader>
           <DialogTitle>
-            {editing ? `Edit ${editing.registration}` : "Add aircraft registration"}
+            {editing ? (
+              <>
+                Edit <bdi>{editing.registration}</bdi>
+              </>
+            ) : (
+              "Add aircraft registration"
+            )}
           </DialogTitle>
           <DialogDescription>
             Every saved registration revision starts as unverified until confirmed against the
