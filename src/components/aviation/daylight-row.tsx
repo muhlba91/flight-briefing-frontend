@@ -7,7 +7,7 @@ import { formatDaylightEventTime, formatDaylightMargin, type TimeDisplay } from 
 import { RatingChip } from "./rating-chip";
 import { type Finding, parseDaylightValues } from "./types";
 
-export interface DaylightRowProps {
+interface DaylightRowProps {
   finding: Finding;
   deviceNow: Date;
   isClockBehind?: boolean;

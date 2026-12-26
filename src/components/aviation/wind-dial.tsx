@@ -2,7 +2,7 @@ import { cn } from "cn";
 
 import type { HeadingSource } from "./types";
 
-export interface RunwayWindDialProps {
+interface RunwayWindDialProps {
   runwayDesignator: string;
   reciprocalDesignator?: string | null;
   runwayHeadingTrueDeg: number;

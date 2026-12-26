@@ -1,6 +1,6 @@
 import { cn } from "cn";
 
-export interface BriefingSkeletonProps {
+interface BriefingSkeletonProps {
   className?: string;
 }
 

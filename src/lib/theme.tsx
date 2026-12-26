@@ -9,7 +9,7 @@ import {
 } from "react";
 
 export type ThemePreference = "system" | "light" | "dark";
-export type EffectiveTheme = "light" | "dark";
+type EffectiveTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "fb-theme";
 const DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
@@ -18,7 +18,7 @@ export function isThemePreference(value: unknown): value is ThemePreference {
   return value === "system" || value === "light" || value === "dark";
 }
 
-export function readStoredTheme(fallback: ThemePreference = "system"): ThemePreference {
+function readStoredTheme(fallback: ThemePreference = "system"): ThemePreference {
   if (typeof window === "undefined") {
     return fallback;
   }
@@ -30,7 +30,7 @@ export function readStoredTheme(fallback: ThemePreference = "system"): ThemePref
   }
 }
 
-export function writeStoredTheme(preference: ThemePreference): void {
+function writeStoredTheme(preference: ThemePreference): void {
   if (typeof window === "undefined") {
     return;
   }
@@ -41,7 +41,7 @@ export function writeStoredTheme(preference: ThemePreference): void {
   }
 }
 
-export function getSystemTheme(): EffectiveTheme {
+function getSystemTheme(): EffectiveTheme {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return "light";
   }
@@ -66,7 +66,7 @@ export function applyTheme(
   root.setAttribute("data-theme", effectiveTheme);
 }
 
-export interface ThemeContextValue {
+interface ThemeContextValue {
   preference: ThemePreference;
   effectiveTheme: EffectiveTheme;
   setPreference: (next: ThemePreference) => void;
@@ -74,7 +74,7 @@ export interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-export interface ThemeProviderProps {
+interface ThemeProviderProps {
   children: ReactNode;
   defaultPreference?: ThemePreference;
 }

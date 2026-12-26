@@ -2,7 +2,7 @@ import { cn } from "cn";
 
 import type { CeilingState, Rating } from "./types";
 
-export interface CeilingSkyLinesProps {
+interface CeilingSkyLinesProps {
   rating: Rating;
   ceilingState?: CeilingState | null;
   ceilingFieldFt?: number | null;

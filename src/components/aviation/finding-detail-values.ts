@@ -20,7 +20,7 @@ import {
   type StationCategory,
 } from "./types";
 
-export interface ValuePair {
+interface ValuePair {
   label: string;
   value: string;
 }
