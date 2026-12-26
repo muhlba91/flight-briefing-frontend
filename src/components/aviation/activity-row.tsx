@@ -37,10 +37,9 @@ import { focusAlertIfSafe } from "@/lib/focus";
 import { ACTIVITY_QUERY_KEY } from "@/lib/query-keys";
 import {
   formatAviationDateTime,
-  formatAviationTime,
   formatRunDuration,
-  formatUtcDate,
   type TimeDisplay,
+  tryFormatSinceToday,
 } from "@/lib/time";
 import { useWasLeft } from "@/lib/use-dialog-request";
 
@@ -122,14 +121,9 @@ export function formatEtd(iso: string, timeDisplay: TimeDisplay): string {
 }
 
 function describeRun(job: BriefingJob, timeDisplay: TimeDisplay, nowMs: number): string {
-  let queuedAt = job.enqueued_at;
-  try {
-    const isToday = formatUtcDate(job.enqueued_at) === formatUtcDate(serverNowMs(nowMs));
-    const format = isToday ? formatAviationTime : formatAviationDateTime;
-    queuedAt = keepLocalTimeTogether(format(job.enqueued_at, timeDisplay));
-  } catch {
-    // shown as sent
-  }
+  const queuedAt = keepLocalTimeTogether(
+    tryFormatSinceToday(job.enqueued_at, serverNowMs(nowMs), timeDisplay),
+  );
   const took = job.finished_at
     ? Date.parse(job.finished_at) - Date.parse(job.enqueued_at)
     : Number.NaN;
@@ -142,7 +136,7 @@ function describeRun(job: BriefingJob, timeDisplay: TimeDisplay, nowMs: number):
     .join(" · ");
 }
 
-export interface ActivityRowProps {
+interface ActivityRowProps {
   item: BriefingJobListItem;
   timeDisplay: TimeDisplay;
   nowMs: number;
@@ -228,7 +222,9 @@ export function ActivityRow({
           params={{ flightId: flight.id }}
           className="flex min-h-11 min-w-0 items-center gap-1 rounded-sm text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring lg:min-h-8"
         >
-          <span className="min-w-0 wrap-anywhere">{formatFlightTitle(flight)}</span>
+          <span dir="auto" className="min-w-0 wrap-anywhere">
+            {formatFlightTitle(flight)}
+          </span>
           <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
         </Link>
       </div>
@@ -276,7 +272,7 @@ export function ActivityRow({
               className="min-h-11 gap-1.5 bg-card px-3.5 font-semibold"
             >
               <X aria-hidden="true" />
-              Cancel
+              {cancelMutation.isPending ? "Canceling..." : "Cancel"}
             </Button>
           ) : (
             <Button

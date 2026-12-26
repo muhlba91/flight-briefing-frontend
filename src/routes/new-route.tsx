@@ -9,6 +9,7 @@ import { useDeviceClock } from "@/components/aviation/staleness";
 import { DepartureFields } from "@/components/departure-fields";
 import { LockedFields } from "@/components/locked-fields";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
+import { RetryButton } from "@/components/retry-button";
 import { NoAircraftNote } from "@/components/route/no-aircraft-note";
 import { RouteLegs } from "@/components/route/route-legs";
 import { RoutePreviewNotes } from "@/components/route/route-preview-notes";
@@ -26,6 +27,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
 import {
+  describeAerodromeOption,
   describeAircraftOption,
   describeAlternateOption,
   ETD_PAST,
@@ -53,6 +55,7 @@ import {
   tryFormatAviationDateTime,
 } from "@/lib/time";
 import { useRoutePreview } from "@/lib/use-route-preview";
+import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const ROUTE_TOAST_ID = "route-import";
 
@@ -210,7 +213,15 @@ function describeCreateRefusal(error: unknown): string | null {
   return problem && `No flight was created. ${problem.title}. ${problem.text}`;
 }
 
-function ProblemCard({ problem, onRetry }: { problem: RouteProblem; onRetry?: () => void }) {
+function ProblemCard({
+  problem,
+  onRetry,
+  isRetrying = false,
+}: {
+  problem: RouteProblem;
+  onRetry?: () => void;
+  isRetrying?: boolean;
+}) {
   return (
     <div
       role="alert"
@@ -223,11 +234,7 @@ function ProblemCard({ problem, onRetry }: { problem: RouteProblem; onRetry?: ()
           <p className="text-foreground">{problem.text}</p>
         </div>
       </div>
-      {onRetry ? (
-        <Button type="button" variant="outline" onClick={onRetry} className="min-h-11">
-          Try again
-        </Button>
-      ) : null}
+      {onRetry ? <RetryButton label="Try again" isRetrying={isRetrying} onClick={onRetry} /> : null}
     </div>
   );
 }
@@ -319,6 +326,8 @@ export function NewRoutePage() {
 
   const registrationsQuery = useQuery(registrationsQueryOptions);
   const aerodromesQuery = useQuery(aerodromesQueryOptions());
+  const registrationsError = useShownLoadError(registrationsQuery);
+  const aerodromesError = useShownLoadError(aerodromesQuery);
 
   // the list does not offer what the preview names, so it may have changed since it was read
   const listed = registrationsQuery.data?.items;
@@ -467,7 +476,7 @@ export function NewRoutePage() {
     ...(fileAlternate ? [{ value: "file", label: describeAlternateOption(fileAlternate) }] : []),
     ...(aerodromesQuery.data?.items ?? [])
       .filter(({ icao }) => icao !== fileAlternate?.icao)
-      .map(({ icao, name }) => ({ value: icao, label: `${icao} ${name}` })),
+      .map((item) => ({ value: item.icao, label: describeAerodromeOption(item) })),
   ];
   const alternateValue =
     entries.alternate === null ? (fileAlternate ? "file" : "none") : entries.alternate;
@@ -562,7 +571,7 @@ export function NewRoutePage() {
   const retry = () => {
     setFileProblem(null);
     if (files) {
-      void request(buildPreviewBody(files, entries));
+      void request(buildPreviewBody(files, entries), { isRetry: true });
     }
   };
   const isPickerDisabled = isOffline || isSessionExpired || isPending;
@@ -617,10 +626,14 @@ export function NewRoutePage() {
       ) : null}
       {/* with a preview the failure is said at the button, where the entries are changed */}
       {previewProblem && !preview ? (
-        <ProblemCard problem={previewProblem} onRetry={canRetry ? retry : undefined} />
+        <ProblemCard
+          problem={previewProblem}
+          onRetry={canRetry ? retry : undefined}
+          isRetrying={isUpdating}
+        />
       ) : null}
 
-      {isReading || (isUpdating && !preview) ? (
+      {isReading || (isUpdating && !preview && !previewProblem) ? (
         <p role="status" className="text-sm text-muted-foreground">
           Reading the route...
         </p>
@@ -660,7 +673,9 @@ export function NewRoutePage() {
             >
               <ul className="min-w-0 font-mono text-xs break-all">
                 {files.names.map((fileName) => (
-                  <li key={fileName}>{fileName}</li>
+                  <li key={fileName} dir="auto">
+                    {fileName}
+                  </li>
                 ))}
               </ul>
               <Button
@@ -712,6 +727,7 @@ export function NewRoutePage() {
                   <FieldLabel htmlFor="route-name">Name</FieldLabel>
                   <Input
                     id="route-name"
+                    dir="auto"
                     value={name}
                     onChange={(event) => change({ name: event.target.value })}
                     aria-invalid={nameLimit.isTooLong}
@@ -728,6 +744,7 @@ export function NewRoutePage() {
                   <FieldLabel htmlFor="route-description">Description (optional)</FieldLabel>
                   <Textarea
                     id="route-description"
+                    dir="auto"
                     value={entries.description}
                     onChange={(event) => change({ description: event.target.value })}
                     aria-invalid={descriptionLimit.isTooLong}
@@ -757,10 +774,12 @@ export function NewRoutePage() {
                   note={etdNote}
                 />
 
-                {registrationsQuery.isError ? (
+                {registrationsError !== null ? (
                   <ReadFailedNotice
+                    isOfflineSaid
                     subject="aircraft registrations"
                     hasData={Boolean(registrationsQuery.data)}
+                    error={registrationsError}
                     isRetrying={registrationsQuery.isFetching}
                     onRetry={() => void registrationsQuery.refetch()}
                   />
@@ -779,10 +798,12 @@ export function NewRoutePage() {
                   <NoAircraftNote />
                 ) : null}
 
-                {aerodromesQuery.isError ? (
+                {aerodromesError !== null ? (
                   <ReadFailedNotice
+                    isOfflineSaid
                     subject="aerodromes"
                     hasData={Boolean(aerodromesQuery.data)}
+                    error={aerodromesError}
                     isRetrying={aerodromesQuery.isFetching}
                     onRetry={() => void aerodromesQuery.refetch()}
                   />
@@ -831,9 +852,7 @@ export function NewRoutePage() {
                   {blockedReason}
                 </p>
                 {error && canRetry ? (
-                  <Button type="button" variant="outline" onClick={retry} className="min-h-11">
-                    Try again
-                  </Button>
+                  <RetryButton label="Try again" isRetrying={isUpdating} onClick={retry} />
                 ) : null}
               </div>
             ) : null}

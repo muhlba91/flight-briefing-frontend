@@ -463,9 +463,7 @@ describe("ProfilesPage", () => {
     const typeDialog = await screen.findByRole("dialog", {
       name: /Delete PA-28-TST: PA-28 Test Trainer/i,
     });
-    await user.click(
-      within(typeDialog).getByRole("button", { name: "Delete PA-28-TST: PA-28 Test Trainer" }),
-    );
+    await user.click(within(typeDialog).getByRole("button", { name: "Delete aircraft type" }));
 
     await waitFor(() => {
       expect(within(typeDialog).getByRole("alert")).toHaveTextContent("OE-TST1");
@@ -478,7 +476,7 @@ describe("ProfilesPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete OE-TST1" }));
     const regDialog = await screen.findByRole("dialog", { name: "Delete OE-TST1" });
-    await user.click(within(regDialog).getByRole("button", { name: "Delete OE-TST1" }));
+    await user.click(within(regDialog).getByRole("button", { name: "Delete registration" }));
 
     await waitFor(() => {
       expect(deletedRegId).toBe("reg-1");
@@ -1151,7 +1149,7 @@ const WRITES: Array<{ kind: string; send: (user: User) => Promise<void>; answer:
       send: async (user) => {
         await clickButton(user, "Delete OE-TST1");
         const dialog = await screen.findByRole("dialog", { name: "Delete OE-TST1" });
-        await user.click(within(dialog).getByRole("button", { name: "Delete OE-TST1" }));
+        await user.click(within(dialog).getByRole("button", { name: "Delete registration" }));
       },
       answer: () => null,
     },
@@ -1877,5 +1875,260 @@ describe("ProfilesPage requests and reads", () => {
     await screen.findByRole("button", { name: "Delete OE-TST1" });
 
     await waitFor(() => expect(screen.queryByText(/unverified/i)).not.toBeInTheDocument());
+  });
+});
+
+describe("ProfilesPage progress and times", () => {
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  const reads: Record<string, unknown> = {
+    "/api/me": ME_FIXTURE,
+    "/api/profiles/pilot": PILOT_FIXTURE,
+    "/api/profiles/minima": MINIMA_FIXTURE,
+    "/api/aircraft/types": makeTypesFixture(),
+    "/api/aircraft/registrations": makeRegistrationsFixture(),
+  };
+
+  function serve(handle: (request: Request, path: string) => Promise<Response> | undefined) {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input as Request;
+        const path = new URL(request.url).pathname;
+        return handle(request, path) ?? jsonResponse(reads[path]);
+      }),
+    });
+    return renderProfiles();
+  }
+
+  const never = () => new Promise<Response>(() => {});
+
+  test("says on the row that the preferred aircraft is being saved", async () => {
+    serve((request) => (request.method === "PATCH" ? never() : undefined));
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Set OE-TST1 as preferred aircraft" }),
+    );
+
+    expect(await screen.findByRole("button", { name: "Saving..." })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  const neverRead = [
+    ["Aircraft", "/api/aircraft/types", "aircraft data", "Loading aircraft data..."],
+    ["Pilot Profile", "/api/profiles/pilot", "pilot profile", "Loading pilot profile..."],
+    ["Personal Minima", "/api/profiles/minima", "personal minima", "Loading personal minima..."],
+  ] as const;
+
+  test.each(neverRead)(
+    "says on the tab %s why it cannot be retried offline",
+    async (tab, failing, subject) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      serve((_request, path) =>
+        path === failing ? Promise.resolve(jsonResponse({ message: "boom" }, 400)) : undefined,
+      );
+      await userEvent.click(await screen.findByRole("tab", { name: tab }));
+      await screen.findByRole("button", { name: "Retry" });
+
+      act(() => setOnline(false));
+
+      expect(screen.getByText(`Offline. Reconnect to load the ${subject}.`)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      act(() => setOnline(true));
+    },
+  );
+
+  test.each(neverRead)(
+    "offers no Retry on the tab %s after the session expired, and loads it once signed in again",
+    async (tab, failing, subject, loading) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let isSignedIn = true;
+      let isExpiring = false;
+      let isHeld = false;
+      serve((_request, path) => {
+        if (path === "/api/me") {
+          return isSignedIn
+            ? undefined
+            : Promise.resolve(jsonResponse({ message: "expired" }, 401));
+        }
+        if (path !== failing) {
+          return undefined;
+        }
+        if (isHeld) {
+          return never();
+        }
+        if (!isExpiring) {
+          return Promise.resolve(jsonResponse({ message: "boom" }, 400));
+        }
+        isSignedIn = false;
+        return Promise.resolve(jsonResponse({ message: "expired" }, 401));
+      });
+      await userEvent.click(await screen.findByRole("tab", { name: tab }));
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      isExpiring = true;
+      await userEvent.click(retry);
+      const message = `Could not load the ${subject}, as your session expired.`;
+      await screen.findByText(message);
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+      // signed in again in another tab, which this one notices on focus
+      isHeld = true;
+      isSignedIn = true;
+      await act(async () => {});
+      act(() => void window.dispatchEvent(new Event("focus")));
+
+      expect(await screen.findByText(loading)).toBeInTheDocument();
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    },
+  );
+
+  test.each([
+    ["Pilot Profile", "/api/profiles/pilot", "pilot profile", PILOT_PROFILE_QUERY_KEY],
+    ["Personal Minima", "/api/profiles/minima", "personal minima", PERSONAL_MINIMA_QUERY_KEY],
+  ])(
+    "says nothing beside the data of the tab %s while a new session reads it",
+    async (tab, failing, subject, queryKey) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let isSignedIn = true;
+      let isExpired = false;
+      let isHeld = false;
+      const { queryClient } = serve((_request, path) => {
+        if (path === "/api/me" && !isSignedIn) {
+          return Promise.resolve(jsonResponse({ message: "expired" }, 401));
+        }
+        if (path !== failing) {
+          return undefined;
+        }
+        if (isHeld) {
+          return never();
+        }
+        if (!isExpired) {
+          return undefined;
+        }
+        isSignedIn = false;
+        return Promise.resolve(jsonResponse({ message: "expired" }, 401));
+      });
+      await userEvent.click(await screen.findByRole("tab", { name: tab }));
+      await waitFor(() => expect(queryClient.getQueryData(queryKey)).toBeDefined());
+      isExpired = true;
+      await act(() => queryClient.invalidateQueries({ queryKey }));
+      const message = `Could not update the ${subject}.`;
+      await screen.findByText(message);
+
+      // signed in again in another tab, which this one notices on focus
+      isHeld = true;
+      isSignedIn = true;
+      await act(async () => {});
+      act(() => void window.dispatchEvent(new Event("focus")));
+
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+    },
+  );
+
+  test("isolates names without characters which would be copied with them", async () => {
+    const registration = "\u05D0\u05D1";
+    const name = "\u05D2\u05D3";
+    const types = makeTypesFixture("unverified");
+    Object.assign(types.items[0], { code: name, name });
+    const registrations = makeRegistrationsFixture("confirmed");
+    Object.assign(registrations.items[0], { registration, type_code: name });
+    const answers: Record<string, unknown> = {
+      "/api/aircraft/types": types,
+      "/api/aircraft/registrations": registrations,
+    };
+    serve((_request, path) =>
+      path in answers ? Promise.resolve(jsonResponse(answers[path])) : undefined,
+    );
+    const isolated = (element: HTMLElement) =>
+      Array.from(element.querySelectorAll("bdi bdi, h2 > bdi"), (bdi) => bdi.textContent);
+    const open = async (button: string) => {
+      await userEvent.click((await screen.findAllByRole("button", { name: button }))[0]);
+      return (await screen.findByRole("dialog")).querySelector<HTMLElement>(
+        '[data-slot="dialog-title"]',
+      ) as HTMLElement;
+    };
+    const close = async () => {
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    };
+
+    const banner = (await screen.findAllByRole("button", { name: /Review type/ }))[0]
+      .parentElement as HTMLElement;
+    expect(isolated(banner)).toEqual([registration, name]);
+    expect(banner.textContent).not.toContain("\u2068");
+
+    const reviewTitle = await open("Review type");
+    expect(reviewTitle).toHaveTextContent(`Review & confirm ${name} (${name})`);
+    expect(isolated(reviewTitle)).toEqual([name, name]);
+    await close();
+
+    const deleteTitle = await open(`Delete ${name}`);
+    expect(deleteTitle).toHaveTextContent(`Delete ${name}: ${name}`);
+    expect(isolated(deleteTitle)).toEqual([name, name]);
+    expect(deleteTitle.textContent).not.toContain("\u2068");
+  });
+
+  test("keeps the failure of the aircraft while they are read again", async () => {
+    let isHeld = false;
+    serve((_request, path) => {
+      if (path !== "/api/aircraft/types") {
+        return undefined;
+      }
+      return isHeld ? never() : Promise.resolve(jsonResponse({ message: "boom" }, 400));
+    });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    isHeld = true;
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: "Retrying..." })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  test.each([
+    ["Pilot Profile", "/api/profiles/pilot"],
+    ["Personal Minima", "/api/profiles/minima"],
+  ])("keeps the failure of the tab %s while it is read again", async (tab, failing) => {
+    let isHeld = false;
+    let answer = () => {};
+    serve((_request, path) => {
+      if (path !== failing) {
+        return undefined;
+      }
+      if (!isHeld) {
+        return Promise.resolve(jsonResponse({ message: "boom" }, 400));
+      }
+      return new Promise<Response>((resolve) => {
+        answer = () => resolve(jsonResponse(reads[path]));
+      });
+    });
+    await userEvent.click(await screen.findByRole("tab", { name: tab }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    isHeld = true;
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: "Retrying..." })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Please try again.");
+    await act(async () => answer());
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  test("shows the date of a profile revision", async () => {
+    serve(() => undefined);
+
+    await userEvent.click(await screen.findByRole("tab", { name: "Pilot Profile" }));
+
+    expect(await screen.findAllByText(/^\d{2} [A-Z][a-z]{2} \d{4}Z$/)).not.toHaveLength(0);
   });
 });

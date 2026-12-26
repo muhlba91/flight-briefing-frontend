@@ -34,11 +34,13 @@ import {
 } from "@/components/profiles/aircraft-status";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
+import { RetryButton } from "@/components/retry-button";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NumberField } from "@/components/ui/number-field";
-import { serverNow, serverNowMs, unwrapApiResult } from "@/lib/api-client";
+import { describeLoadFailure, serverNow, serverNowMs, unwrapApiResult } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import {
   hasSubmitBanner,
   quickCheckSubmit,
@@ -56,6 +58,7 @@ import {
   splitIsoToUtcDateAndTime,
   type TimeDisplay,
 } from "@/lib/time";
+import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const ICAO_PATTERN = /^[A-Z0-9]{4}$/;
 
@@ -117,7 +120,7 @@ export interface QuickCheckFormHandle {
   selectAerodrome: (icao: string) => void;
 }
 
-export interface QuickCheckFormProps {
+interface QuickCheckFormProps {
   formRef?: Ref<QuickCheckFormHandle>;
   deviceNow: Date;
   timeDisplay: TimeDisplay;
@@ -127,11 +130,13 @@ export interface QuickCheckFormProps {
   defaultsPending: boolean;
   defaultsFetchStatus?: "fetching" | "paused" | "idle";
   defaultsError: unknown;
+  isDefaultsFetching: boolean;
   onRetryDefaults: () => void;
   registrations: RegistrationList | undefined;
   registrationsPending: boolean;
   registrationsFetchStatus?: "fetching" | "paused" | "idle";
   registrationsError: unknown;
+  isRegistrationsFetching: boolean;
   onRetryRegistrations: () => void;
   typeById: ReadonlyMap<string, AircraftTypeDetail>;
   // then nothing is known about the types, so no aircraft is called unverified because of its type
@@ -150,11 +155,13 @@ export function QuickCheckForm({
   defaultsPending,
   defaultsFetchStatus = "idle",
   defaultsError,
+  isDefaultsFetching,
   onRetryDefaults,
   registrations,
   registrationsPending,
   registrationsFetchStatus = "idle",
   registrationsError,
+  isRegistrationsFetching,
   onRetryRegistrations,
   typeById,
   isTypesUnreadable = false,
@@ -194,32 +201,28 @@ export function QuickCheckForm({
   const defaultsOfflinePaused = defaultsPending && (isOffline || defaultsFetchStatus === "paused");
   const registrationsOfflinePaused =
     registrationsPending && (isOffline || registrationsFetchStatus === "paused");
-  const defaultsErrorText = isOffline
-    ? null
-    : defaultsOfflinePaused
-      ? "Offline: could not load quick check defaults."
-      : defaultsError
-        ? "Could not load quick check defaults. Please try again."
-        : null;
-  const registrationsErrorText = isOffline
-    ? null
-    : registrationsOfflinePaused
-      ? "Offline: could not load aircraft registrations."
-      : registrationsError
-        ? "Could not load aircraft registrations. Please try again."
-        : null;
-  const defaultsOnlyLoading = defaultsPending && !defaultsOfflinePaused;
-  const registrationsLoading = registrationsPending && !registrationsOfflinePaused;
+  const defaultsFailure =
+    !isOffline && defaultsError
+      ? describeLoadFailure(defaultsError, "quick check defaults", isSessionExpired)
+      : null;
+  const registrationsFailure =
+    !isOffline && registrationsError
+      ? describeLoadFailure(registrationsError, "aircraft registrations", isSessionExpired)
+      : null;
+  // a failed read which is tried again keeps its message instead
+  const defaultsOnlyLoading = defaultsPending && !defaultsOfflinePaused && !defaultsError;
+  const registrationsLoading =
+    registrationsPending && !registrationsOfflinePaused && !registrationsError;
 
   useEffect(() => {
     if (defaultsError) {
-      console.error("Failed to load quick check defaults:", defaultsError);
+      console.error("failed to load quick check defaults:", defaultsError);
     }
   }, [defaultsError]);
 
   useEffect(() => {
     if (registrationsError) {
-      console.error("Failed to load aircraft registrations:", registrationsError);
+      console.error("failed to load aircraft registrations:", registrationsError);
     }
   }, [registrationsError]);
 
@@ -333,7 +336,7 @@ export function QuickCheckForm({
 
   const hasExplicitNoAircraft = explicitNoAircraft && watchedRegistrationId === null;
   const blockedByRegistrationsPending = registrationsLoading && !hasExplicitNoAircraft;
-  const blockedByRegistrationsError = Boolean(registrationsErrorText) && !hasExplicitNoAircraft;
+  const blockedByRegistrationsError = Boolean(registrationsFailure) && !hasExplicitNoAircraft;
   const defaultsLoading = defaultsOnlyLoading || blockedByRegistrationsPending;
 
   const previewEtd = combineUtcDateAndTime(watchedDate ?? "", watchedTime ?? "");
@@ -431,10 +434,15 @@ export function QuickCheckForm({
     });
   });
 
+  const aerodromeDetailError = useShownLoadError(selectedAerodromeDetailQuery);
+
   const openRunways = (selectedAerodromeDetailQuery.data?.runways ?? []).filter(
     (rwy) => rwy.status === "open" && rwy.eligible_for_powered,
   );
 
+  const createdTitle =
+    submitState.createdFlightTitle ??
+    (submitState.icao ? `Quick check: ${submitState.icao}` : "Quick check");
   const submitLabel = isCreatePending
     ? "Checking weather..."
     : defaultsLoading
@@ -447,18 +455,18 @@ export function QuickCheckForm({
       className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card sm:p-5"
     >
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
-        {defaultsErrorText ? (
+        {defaultsFailure ? (
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
           >
             <div className="flex items-center gap-2">
               <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-              <span>{defaultsErrorText}</span>
+              <span>{defaultsFailure.text}</span>
             </div>
-            <Button type="button" variant="outline" onClick={onRetryDefaults} className="min-h-11">
-              Retry
-            </Button>
+            {defaultsFailure.canRetry ? (
+              <RetryButton isRetrying={isDefaultsFetching} onClick={onRetryDefaults} />
+            ) : null}
           </div>
         ) : null}
 
@@ -530,18 +538,20 @@ export function QuickCheckForm({
                   <span className="font-mono text-sm font-bold text-foreground">
                     {selectedAerodrome.icao}
                   </span>
-                  <span className="font-semibold text-foreground">{selectedAerodrome.name}</span>
+                  <bdi className="font-semibold text-foreground">{selectedAerodrome.name}</bdi>
                 </div>
                 <span className="font-mono text-muted-foreground tabular-nums">
                   {selectedAerodrome.elevation_ft} ft
                 </span>
               </div>
 
-              {selectedAerodromeDetailQuery.isError && !selectedAerodromeDetailQuery.data ? (
+              {aerodromeDetailError !== null && !selectedAerodromeDetailQuery.data ? (
                 <div className="mt-2">
                   <ReadFailedNotice
+                    isOfflineSaid
                     subject={`runways of ${selectedAerodrome.icao}`}
                     hasData={false}
+                    error={aerodromeDetailError}
                     isRetrying={selectedAerodromeDetailQuery.isFetching}
                     onRetry={() => void selectedAerodromeDetailQuery.refetch()}
                   />
@@ -677,23 +687,18 @@ export function QuickCheckForm({
 
         <fieldset className="flex flex-col gap-2.5">
           <legend className="text-sm font-medium text-foreground">Aircraft</legend>
-          {registrationsErrorText ? (
+          {registrationsFailure ? (
             <div
               role="alert"
               className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
             >
               <div className="flex items-center gap-2">
                 <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-                <span>{registrationsErrorText}</span>
+                <span>{registrationsFailure.text}</span>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onRetryRegistrations}
-                className="min-h-11"
-              >
-                Retry
-              </Button>
+              {registrationsFailure.canRetry ? (
+                <RetryButton isRetrying={isRegistrationsFetching} onClick={onRetryRegistrations} />
+              ) : null}
             </div>
           ) : null}
           {preferredInactive ? (
@@ -723,7 +728,7 @@ export function QuickCheckForm({
                     setValue("registrationId", reg.id, { shouldDirty: true });
                   }}
                   className={cn(
-                    "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    "inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                     selected
                       ? "border-primary bg-accent text-accent-foreground"
                       : "border-border bg-surface-subtle text-foreground hover:border-primary/50",
@@ -737,8 +742,12 @@ export function QuickCheckForm({
                   ) : (
                     <Plane className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   )}
-                  <span className="font-mono font-bold">{reg.registration}</span>
-                  <span className="text-muted-foreground">{reg.type_code}</span>
+                  <span dir="auto" className="min-w-0 font-mono font-bold wrap-anywhere">
+                    {reg.registration}
+                  </span>
+                  <span dir="auto" className="min-w-0 wrap-anywhere text-muted-foreground">
+                    {reg.type_code}
+                  </span>
                   {unverified ? (
                     <span className="rounded-full border border-dashed border-muted-foreground px-1.5 py-0 text-[10px] font-semibold text-foreground">
                       unverified
@@ -790,7 +799,7 @@ export function QuickCheckForm({
             <div className="flex items-center gap-2">
               <CheckCircle2 className="size-4 shrink-0 text-info-icon" aria-hidden="true" />
               <span className="font-semibold">
-                {`Weather check started for ${submitState.createdFlightTitle ?? (submitState.icao ? `Quick check: ${submitState.icao}` : "Quick check")}.`}
+                {`Weather check started for ${isolate(createdTitle)}.`}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -861,17 +870,13 @@ export function QuickCheckForm({
               className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
             >
               <span>Loading default departure time and aircraft...</span>
-              <Button
-                type="button"
-                variant="outline"
+              <RetryButton
+                isRetrying={false}
                 onClick={() => {
                   onRetryDefaults();
                   onRetryRegistrations();
                 }}
-                className="min-h-11"
-              >
-                Retry
-              </Button>
+              />
             </div>
           ) : isOffline ? (
             <div

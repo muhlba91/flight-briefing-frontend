@@ -613,6 +613,7 @@ describe("FlightBriefingPage", () => {
   });
 
   test("supports refresh, mark, change-since-mark diff, unmark, delete dialog and sends X-CSRF-Token on mutations", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-26T09:20:00Z") });
     const user = userEvent.setup();
     let currentDetail = makeFlightDetail();
     let deleted = false;
@@ -838,6 +839,7 @@ describe("FlightBriefingPage", () => {
   });
 
   test("keeps briefing visible on session expiry, preserves Briefed at, and shows sign-in copy instead of offline copy", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-26T09:20:00Z") });
     const user = userEvent.setup();
     const markedDetail = makeFlightDetail({
       briefed_snapshot_id: "00000000-0000-4000-8000-000000000801",
@@ -2548,5 +2550,78 @@ describe("an aborted read of a flight", () => {
 
     const cached = { id: FLIGHT_ID, version_floor: 0 } as FlightDetail;
     expect(withoutReplaced(cached)).toBe(cached);
+  });
+});
+
+describe("a briefing which was never read", () => {
+  function serve(flight: () => Response | Promise<Response>) {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) =>
+        new URL((input as Request).url).pathname === "/api/me" ? jsonResponse(makeMe()) : flight(),
+      ),
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderBriefingRoute();
+  }
+
+  test("loads again once signed in again after the session expired", async () => {
+    let isSignedIn = true;
+    let isHeld = false;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const isMe = new URL((input as Request).url).pathname === "/api/me";
+        if (isMe && isSignedIn) return jsonResponse(makeMe());
+        if (!isMe && isHeld) return new Promise<Response>(() => {});
+        isSignedIn = false;
+        return jsonResponse({ message: "expired" }, 401);
+      }),
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderBriefingRoute();
+    await screen.findByRole("heading", { name: "Briefing unavailable" });
+
+    // signed in again in another tab, which this one notices on focus
+    isHeld = true;
+    isSignedIn = true;
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("heading", { name: "Briefing unavailable" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/your session expired/i)).not.toBeInTheDocument();
+  });
+
+  test("keeps its failure and Retry while it is tried again", async () => {
+    let isHeld = false;
+    serve(() =>
+      isHeld ? new Promise<Response>(() => {}) : jsonResponse({ message: "boom" }, 500),
+    );
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    isHeld = true;
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: "Retrying..." })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("heading", { name: "Briefing unavailable" })).toBeInTheDocument();
+  });
+
+  test("offers no Retry after the session has expired", async () => {
+    serve(() => jsonResponse({ message: "expired" }, 401));
+
+    await screen.findByRole("heading", { name: "Briefing unavailable" });
+
+    expect(
+      screen.getAllByText("Could not load the briefing from the server, as your session expired.")
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });

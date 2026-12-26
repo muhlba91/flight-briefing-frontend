@@ -39,18 +39,21 @@ import {
   YourMarkCard,
 } from "@/components/aviation";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
+import { RetryButton } from "@/components/retry-button";
 import { RouteAerodromeLines } from "@/components/route/route-aerodrome-lines";
 import { RouteLegs } from "@/components/route/route-legs";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
   ApiRequestError,
+  describeLoadFailure,
   explainErrorCode,
   getApiErrorStatus,
   isApiErrorCode,
   isApiErrorStatus,
   isGone,
   isNotSentError,
+  isReadAgain,
   isTimeoutError,
   isUnanswered,
   noLongerExists,
@@ -59,6 +62,7 @@ import {
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
+import { isolate } from "@/lib/bidi";
 import {
   cancelBriefingRun,
   cancelFailureMessage,
@@ -134,19 +138,18 @@ import {
 } from "@/lib/run-notices";
 import { resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import {
-  formatAviationDateTime,
-  formatAviationTime,
   formatDataAge,
-  formatUtcDate,
   type TimeDisplay,
   tryFormatAviationDateTime,
   tryFormatAviationTime,
+  tryFormatSinceToday,
 } from "@/lib/time";
 import { useCooldown } from "@/lib/use-cooldown";
 import { useLateFailure, useWasLeft } from "@/lib/use-dialog-request";
+import { useLoadError } from "@/lib/use-load-error";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 
-export interface FlightBriefingPageProps {
+interface FlightBriefingPageProps {
   flightId?: string;
 }
 
@@ -164,12 +167,12 @@ function routeNotCheckedBefore(route: FlightRoute, isRunActive: boolean): AppNot
       return [];
     }
     const scope = ROLE_LABELS[role];
-    const label = placeLabel(end) ?? `the ${role}`;
+    const label = isolate(placeLabel(end) ?? `the ${role}`);
     if (role === "alternate" && isAlternateDestination(route)) {
       return [{ scope, item: label, reason: "not_provided", detail: "Same as the destination" }];
     }
     if (!end.reference_data) {
-      const item = end.name && end.icao ? `${label} ${end.name}` : label;
+      const item = end.name && end.icao ? `${label} ${isolate(end.name)}` : label;
       return [{ scope, item, reason: "missing", detail: "Not in the aerodrome data" }];
     }
     const reason = isRunActive ? "not_yet_available" : "missing";
@@ -201,16 +204,6 @@ function describeEmptyBlock(
   return hasAircraft
     ? "No arrival time, so nothing was checked here. Set a cruise speed for the aircraft in Aircraft & Profiles, then refresh."
     : "No arrival time, so nothing was checked here. The flight has no aircraft.";
-}
-
-// with the date unless it is from today
-function tryFormatSinceToday(iso: string, nowMs: number, timeDisplay: TimeDisplay): string {
-  try {
-    const isToday = formatUtcDate(iso) === formatUtcDate(serverNowMs(nowMs));
-    return (isToday ? formatAviationTime : formatAviationDateTime)(iso, timeDisplay);
-  } catch {
-    return iso;
-  }
 }
 
 function tryFormatWindow(
@@ -254,7 +247,7 @@ function tryFormatFetchAge(
 
 function formatChangeLabel(change: SnapshotChangeItem): string {
   if (change.subject !== "flight" && !change.label.startsWith(change.subject)) {
-    return `${change.subject} ${change.label}`;
+    return `${isolate(change.subject)} ${change.label}`;
   }
   return change.label;
 }
@@ -268,7 +261,6 @@ function RefetchErrorBanner({
   cachedTimestamp,
   deviceNow,
   isRetrying,
-  isOffline,
   isBlocked,
   isFetchFailure,
   refusal,
@@ -279,7 +271,6 @@ function RefetchErrorBanner({
   cachedTimestamp: string | null | undefined;
   deviceNow: Date;
   isRetrying: boolean;
-  isOffline: boolean;
   // no refresh may be requested at the moment
   isBlocked: boolean;
   // the flight could not be read, whatever its last refresh did
@@ -320,15 +311,12 @@ function RefetchErrorBanner({
         </div>
       </div>
       {canRetry ? (
-        <Button
-          type="button"
-          variant="outline"
-          disabled={isRetrying || isOffline || isBlocked}
+        <RetryButton
+          isRetrying={isRetrying}
+          disabled={isBlocked}
           onClick={onRetry}
-          className="min-h-11 shrink-0 bg-background text-foreground"
-        >
-          {isRetrying ? "Retrying..." : "Retry"}
-        </Button>
+          className="shrink-0 bg-background text-foreground"
+        />
       ) : null}
     </div>
   );
@@ -515,6 +503,7 @@ function FlightBreadcrumb({
       <h1
         ref={headingRef}
         tabIndex={-1}
+        dir="auto"
         className="min-w-0 flex-1 truncate pl-1 text-base font-bold tracking-tight text-foreground focus:outline-none"
       >
         {title}
@@ -649,7 +638,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           throw error;
         }
         if (!signal.aborted) {
-          console.error("Failed to load flight briefing:", error);
+          console.error("failed to load the flight briefing:", error);
         }
         if (!signal.aborted && !isOfflineNetworkFailure(error)) {
           const kind = isApiErrorStatus(error, 404)
@@ -675,6 +664,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       return failureCount < 1;
     },
   });
+  const loadError = useLoadError(flightQuery);
 
   const refreshMutation = useMutation({
     // the name is for a late failure, when the page may hold no flight
@@ -732,7 +722,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     const { message, isResultUnknown } = describeMarkFailure(action, error);
     // shown once: here, or as a message when the page was left
     if (wasLeft.current) {
-      reportLateFailure(markToastId, error, () => `${name}: ${message}`);
+      reportLateFailure(markToastId, error, () => `${isolate(name)}: ${message}`);
     } else {
       setMarkError({ action, message, isResultUnknown });
     }
@@ -767,7 +757,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       if (error instanceof SessionEndedError) {
         return;
       }
-      console.error("Failed to save briefing mark:", error);
+      console.error("failed to save the briefing mark:", error);
       showMarkError("mark", name, error);
     },
   });
@@ -784,7 +774,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       if (error instanceof SessionEndedError) {
         return;
       }
-      console.error("Failed to clear briefing mark:", error);
+      console.error("failed to clear the briefing mark:", error);
       showMarkError("unmark", name, error);
     },
   });
@@ -811,7 +801,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         setDeleteDialogOpen(false);
         return;
       }
-      console.error("Failed to delete flight:", error);
+      console.error("failed to delete the flight:", error);
       const isDeleted = isApiErrorStatus(error, 404);
       if (isDeleted) {
         removeFromLists(flightId, queryClient);
@@ -1034,10 +1024,17 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     );
   }
 
-  if (!flightQuery.data && (flightQuery.isError || isOffline)) {
+  // the failure of an expired session is over once a new one reads the flight
+  const isReadingAgain = isReadAgain(loadError, !isSessionExpired && flightQuery.isFetching);
+  if (!flightQuery.data && !isReadingAgain && (loadError !== null || isOffline)) {
+    const loadFailure = describeLoadFailure(
+      loadError,
+      "the briefing from the server",
+      isSessionExpired,
+    );
     const errorMessage = isOffline
       ? "Device is offline and no cached briefing is stored for this flight."
-      : "Could not load the briefing from the server. Please try again.";
+      : loadFailure.text;
     const failureNotChecked: AppNotCheckedItem[] = [
       {
         scope: "Briefing",
@@ -1064,13 +1061,14 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           </div>
           <p className="text-sm text-muted-foreground">{errorMessage}</p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button
-              type="button"
-              onClick={() => void flightQuery.refetch()}
-              className="min-h-11 px-4 font-semibold"
-            >
-              Retry
-            </Button>
+            {isOffline || loadFailure.canRetry ? (
+              <RetryButton
+                variant="default"
+                isRetrying={flightQuery.isFetching}
+                onClick={() => void flightQuery.refetch()}
+                className="px-4 font-semibold"
+              />
+            ) : null}
             <Link
               to="/"
               className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-semibold text-foreground transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-ring"
@@ -1159,14 +1157,15 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     </p>
   ) : null;
   const loadButton = (
-    <Button
-      type="button"
-      disabled={flightQuery.isFetching || mutationsBlocked}
+    <RetryButton
+      variant="default"
+      label="Load again"
+      pendingLabel="Loading..."
+      isRetrying={flightQuery.isFetching}
+      disabled={mutationsBlocked}
       onClick={() => void flightQuery.refetch()}
-      className="min-h-11 px-4 font-semibold"
-    >
-      Load again
-    </Button>
+      className="px-4 font-semibold"
+    />
   );
   // a recorded failure counts as a failed read, as in the list
   const readState = {
@@ -1288,8 +1287,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       >
         Your description
       </h2>
-      <p className="font-semibold wrap-anywhere text-foreground">{flightTitle}</p>
-      <p className="text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+      <p dir="auto" className="font-semibold wrap-anywhere text-foreground">
+        {flightTitle}
+      </p>
+      <p dir="auto" className="text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground">
         {flight.description}
       </p>
     </section>
@@ -1396,28 +1397,19 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           </div>
         </header>
 
-        {baseTrust.bannerMode === "refresh_failed" &&
-        !isRunActive &&
-        !isStarting &&
-        !(awaitsRead && isReadFailed) ? (
+        {isReadFailed && !isRunActive && !isStarting && !awaitsRead ? (
           <RunNotice
             ref={errorBannerRef}
             role="alert"
             tone="error"
-            title={isReadFailed ? "Could not load the flight." : "Could not start the check."}
-            detail={bannerRefusal ?? "Try again in a moment."}
+            title="Could not load the flight."
+            detail="Try again in a moment."
             actions={
-              baseTrust.failureSource !== "fetch" ? null : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isRefreshRetrying || isOffline}
-                  onClick={handleRetryRefresh}
-                  className="min-h-11 bg-background px-4 font-semibold text-foreground"
-                >
-                  Retry
-                </Button>
-              )
+              <RetryButton
+                isRetrying={isRefreshRetrying}
+                onClick={handleRetryRefresh}
+                className="bg-background px-4 font-semibold text-foreground"
+              />
             }
           />
         ) : null}
@@ -1693,8 +1685,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-soft pt-2.5 font-mono text-xs text-muted-foreground">
         <span>{`ETD ${etdDateTimeLabel}`}</span>
         {!routeViews && windowLabel ? <span>{`Window ${windowLabel}`}</span> : null}
-        <span className="inline-flex items-center gap-1.5">
-          <span>{flight.registration ?? "No aircraft selected"}</span>
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <bdi className="min-w-0 wrap-anywhere">
+            {flight.registration ?? "No aircraft selected"}
+          </bdi>
           {flight.registration && hasUnverifiedRef ? (
             <span className="rounded-full border border-dashed border-muted-foreground px-1.5 py-0 font-sans text-[11px] font-semibold text-foreground">
               unverified
@@ -1744,7 +1738,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       {!forceStale && isEndedBeforeDeparture ? (
         <RunNotice
           tone="info"
-          title={`Was GREEN at ${tryFormatSinceToday(snapshot.created_at, deviceNow.getTime(), timeDisplay)}, based on the forecast.`}
+          title={`Was GREEN at ${tryFormatSinceToday(snapshot.created_at, serverNowMs(deviceNow.getTime()), timeDisplay)}, based on the forecast.`}
           detail="Departure is within 2 h: refresh for current observations."
         />
       ) : null}
@@ -1838,7 +1832,6 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           deviceNow={deviceNow}
           isRetrying={isRefreshRetrying}
           isFetchFailure={isFetchFailure}
-          isOffline={isOffline}
           isBlocked={
             baseTrust.failureSource === "refresh" && (isCoolingDown || baseTrust.isOutdated)
           }

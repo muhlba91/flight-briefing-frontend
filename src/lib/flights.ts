@@ -1,19 +1,14 @@
-import type { FlightDetail, FlightSummary, RouteEnd } from "@/api";
-import {
-  type EffectiveSummaryDirection,
-  resolveEffectiveSummaryDirection,
-} from "@/lib/briefing-trust";
+import type { FlightSummary, RouteEnd } from "@/api";
+import { isolate } from "@/lib/bidi";
 import { formatAviationTime, formatUtcDate, type TimeDisplay } from "@/lib/time";
 
-export type { EffectiveSummaryDirection };
-
-export interface GroupedFlights {
+interface GroupedFlights {
   today: FlightSummary[];
   upcoming: FlightSummary[];
   earlier: FlightSummary[];
 }
 
-export function formatCoordinates(lat: number, lon: number): string {
+function formatCoordinates(lat: number, lon: number): string {
   const north = `${Math.abs(lat).toFixed(3)} ${lat < 0 ? "S" : "N"}`;
   return `${north} ${Math.abs(lon).toFixed(3)} ${lon < 0 ? "W" : "E"}`;
 }
@@ -47,7 +42,7 @@ export function formatRouteEnds(flight: {
   if (!departure || !destination) {
     return null;
   }
-  return `${placeLabel(departure)} → ${placeLabel(destination)}`;
+  return `${isolate(placeLabel(departure) ?? "")} → ${isolate(placeLabel(destination) ?? "")}`;
 }
 
 export function formatFlightTitle(flight: {
@@ -64,18 +59,6 @@ export function formatFlightTitle(flight: {
     return `Quick check: ${flight.target_aerodrome}`;
   }
   return formatRouteEnds(flight) ?? "Flight";
-}
-
-export function getEffectiveSummaryDirection(
-  flight: FlightSummary,
-  deviceNow: Date,
-  cachedDetail?: FlightDetail,
-  forceStale = false,
-): EffectiveSummaryDirection | null {
-  return resolveEffectiveSummaryDirection(flight, deviceNow, {
-    cachedDetail,
-    forceStale,
-  });
 }
 
 export function groupFlightsByDate(

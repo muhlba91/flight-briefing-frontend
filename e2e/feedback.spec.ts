@@ -1,7 +1,16 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, STUB_MINIMA, test } from "./fixtures.ts";
-import { overflow } from "./layout.ts";
+import {
+  expect,
+  makeStubFlightDetail,
+  makeStubRegistrations,
+  STUB_AIRCRAFT_TYPES,
+  STUB_FLIGHT_ID,
+  STUB_MINIMA,
+  STUB_STATION_PINS,
+  test,
+} from "./fixtures.ts";
+import { cutTexts, overflow } from "./layout.ts";
 
 const PHONE = { width: 375, height: 812 };
 
@@ -127,5 +136,105 @@ test.describe("on a phone", () => {
       page.getByRole("button", { name: /sign in/i }),
       page.getByRole("link", { name: "Austro Control Flugwetter" }),
     ]);
+  });
+
+  test("wraps a long aircraft name in the delete dialog, which keeps the focus", async ({
+    page,
+  }) => {
+    const registrations = makeStubRegistrations();
+    const [first] = registrations.items;
+    const registration = `OE-${"X".repeat(60)}`;
+    await page.route("**/api/aircraft/registrations", (route) =>
+      route.fulfill({ json: { ...registrations, items: [{ ...first, registration }] } }),
+    );
+    // never answered
+    await page.route("**/api/aircraft/registrations/*", (route) =>
+      route.request().method() === "DELETE" ? undefined : route.fallback(),
+    );
+    await page.goto("/profiles");
+    await page.getByRole("tab", { name: /Aircraft/ }).click();
+    await expect(page.getByRole("button", { name: `Delete ${registration}` })).toBeVisible();
+    expect(await overflow(page)).toBe(0);
+
+    await page.getByRole("button", { name: `Delete ${registration}` }).click();
+
+    const dialog = page.getByRole("dialog", { name: `Delete ${registration}` });
+    await expect(dialog).toBeVisible();
+    expect(await cutTexts(page, "[role=dialog]")).toEqual([]);
+    await dialog.getByRole("button", { name: "Delete registration" }).press("Enter");
+    await expect(dialog.getByRole("button", { name: "Deleting..." })).toBeDisabled();
+    await expect(dialog).toBeFocused();
+  });
+
+  test("keeps the focus in a dialog whose focused button is hidden", async ({ page }) => {
+    await page.goto("/profiles");
+    await page.getByRole("tab", { name: /Aircraft/ }).click();
+    await page
+      .getByRole("button", { name: /^Delete / })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog");
+    const button = dialog.getByRole("button", { name: /^Delete / });
+    await button.focus();
+    await expect(button).toBeFocused();
+
+    await button.evaluate((element) => element.setAttribute("hidden", ""));
+
+    await expect(dialog).toBeFocused();
+  });
+
+  test("wraps a long aircraft name in selects, buttons and the briefing", async ({ page }) => {
+    const registrations = makeStubRegistrations();
+    const [first] = registrations.items;
+    const registration = `OE-${"X".repeat(60)}`;
+    await page.route("**/api/aircraft/registrations", (route) =>
+      route.fulfill({ json: { ...registrations, items: [{ ...first, registration }] } }),
+    );
+    const [type] = STUB_AIRCRAFT_TYPES.items;
+    const code = `PA-${"Y".repeat(60)}`;
+    await page.route("**/api/aircraft/types", (route) =>
+      route.fulfill({ json: { items: [{ ...type, code }] } }),
+    );
+    await page.route(`**/api/flights/${STUB_FLIGHT_ID}`, (route) =>
+      route.fulfill({ json: makeStubFlightDetail({ registration }) }),
+    );
+    const expectWrapped = async (area: string) => {
+      expect(await overflow(page)).toBe(0);
+      expect(await cutTexts(page, area)).toEqual([]);
+    };
+
+    await page.goto("/settings");
+    await expect(page.locator("#preferred-aircraft")).toContainText(registration);
+    await expectWrapped("main");
+
+    await page.goto("/quick-check");
+    await expect(page.getByRole("button", { name: new RegExp(registration) })).toBeVisible();
+    await expectWrapped("main");
+
+    await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+    await expect(page.locator("main bdi", { hasText: registration }).first()).toBeVisible();
+    await expectWrapped("main");
+
+    await page.goto("/profiles");
+    await page.getByRole("button", { name: "Add registration" }).click();
+    await page.locator("#reg-type").click();
+    await page.getByRole("option", { name: new RegExp(code) }).click();
+    await expect(page.locator("#reg-type")).toContainText(code);
+    await expectWrapped("[role=dialog]");
+  });
+
+  test("wraps a long pin note", async ({ page }) => {
+    const note = "N".repeat(120);
+    await page.route("**/api/station-pins**", (route) =>
+      route.fulfill({
+        json: { items: STUB_STATION_PINS.items.map((pin) => ({ ...pin, note })) },
+      }),
+    );
+
+    await page.goto("/settings");
+
+    await expect(page.getByText(note)).toBeVisible();
+    expect(await overflow(page)).toBe(0);
+    expect(await cutTexts(page, "main")).toEqual([]);
   });
 });

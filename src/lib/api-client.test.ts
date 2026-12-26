@@ -452,32 +452,33 @@ describe("the limit and the aborts while the body is read", () => {
 
   // headers arrive, the body never ends; it errors with the request, as in a browser
   function stallBody(status: number) {
-    let sent = () => {};
-    const headersSent = new Promise<void>((resolve) => {
-      sent = resolve;
+    let read = () => {};
+    const isBodyRead = new Promise<void>((resolve) => {
+      read = resolve;
     });
     client.setConfig({
       baseUrl: window.location.origin,
       fetch: vi.fn(async (input: RequestInfo | URL) => {
         const { signal } = input as Request;
-        const body = new ReadableStream({
-          start(controller) {
-            signal.addEventListener("abort", () => controller.error(signal.reason));
+        const body = new ReadableStream(
+          {
+            start(controller) {
+              signal.addEventListener("abort", () => controller.error(signal.reason));
+            },
+            pull: () => read(),
           },
-        });
-        sent();
+          // nothing is pulled before a reader asks for it
+          { highWaterMark: 0 },
+        );
         return new Response(body, { status });
       }),
     });
-    return headersSent;
+    return isBodyRead;
   }
 
+  // a request which hangs runs into the time limit of the test
   async function failureOf(request: Promise<{ error?: unknown }>) {
-    const settled = await Promise.race([
-      request,
-      new Promise<"hangs">((resolve) => setTimeout(() => resolve("hangs"), 500)),
-    ]);
-    return settled === "hangs" ? "hangs" : (settled.error as Error).name;
+    return ((await request).error as Error).name;
   }
 
   describe.each([200, 500])("a stalled %i", (status) => {
@@ -488,20 +489,18 @@ describe("the limit and the aborts while the body is read", () => {
     });
 
     test("ends when the browser goes offline", async () => {
-      const headersSent = stallBody(status);
+      const isBodyRead = stallBody(status);
       const request = client.get({ url: "/api/settings" });
-      await headersSent;
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await isBodyRead;
       window.dispatchEvent(new Event("offline"));
       expect(await failureOf(request)).toBe("OfflineError");
     });
 
     test("ends when the caller aborts", async () => {
-      const headersSent = stallBody(status);
+      const isBodyRead = stallBody(status);
       const caller = new AbortController();
       const request = client.get({ url: "/api/settings", signal: caller.signal });
-      await headersSent;
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await isBodyRead;
       caller.abort();
       expect(await failureOf(request)).toBe("AbortError");
     });

@@ -7,6 +7,8 @@ export function isSafeToMoveFocus(): boolean {
     active === null ||
     active === document.body ||
     active === document.documentElement ||
+    // where the focus is put when what had it went away
+    active.tagName === "MAIN" ||
     !active.isConnected
   ) {
     return true;
@@ -29,4 +31,15 @@ export function focusAlertIfSafe(el: HTMLElement | null): boolean {
   }
   el.focus();
   return true;
+}
+
+// for a focus whose element went away, so that it does not fall to the page
+export function focusMain(): void {
+  const main = document.querySelector("main");
+  if (!main || !isSafeToMoveFocus()) {
+    return;
+  }
+  main.tabIndex = -1;
+  // the user stays where the retried part is
+  main.focus({ preventScroll: true });
 }

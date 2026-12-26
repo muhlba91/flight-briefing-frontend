@@ -280,7 +280,7 @@ describe("a confirmation which fails", () => {
     vi.restoreAllMocks();
   });
 
-  function open(answer: () => Response | Promise<Response>) {
+  function open(answer: () => Response | Promise<Response>, item = makeRegistration()) {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const writes: string[] = [];
     client.setConfig({
@@ -299,7 +299,7 @@ describe("a confirmation which fails", () => {
         <Toaster>
           {isOpen ? (
             <ConfirmAircraftDialog
-              target={{ kind: "registration", item: makeRegistration() }}
+              target={{ kind: "registration", item }}
               onClose={vi.fn()}
               onConfirmed={vi.fn()}
               onReload={onReload}
@@ -329,6 +329,10 @@ describe("a confirmation which fails", () => {
       await screen.findByText("OE-TST1 no longer exists, so it was not confirmed."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm against POH" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Reload latest" })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("alert")).getByRole("button", { name: "Close" }),
+    ).toBeInTheDocument();
     expect(onReload).toHaveBeenCalled();
   });
 
@@ -348,6 +352,28 @@ describe("a confirmation which fails", () => {
 
     expect(
       await screen.findByText("Could not confirm OE-TST1. Review it again to confirm it."),
+    ).toBeInTheDocument();
+  });
+
+  test("closes off a name from right to left in a late message", async () => {
+    let answer: (response: Response) => void = () => {};
+    const item = makeRegistration();
+    item.registration = "\u05D0\u05D1";
+    const view = open(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+      item,
+    );
+    await view.confirm();
+    await waitFor(() => expect(view.writes).toHaveLength(1));
+    view.leave();
+
+    await act(async () => answer(failure(401)));
+
+    expect(
+      await screen.findByText(/^\u2068\u05D0\u05D1\u2069 was not confirmed/),
     ).toBeInTheDocument();
   });
 });

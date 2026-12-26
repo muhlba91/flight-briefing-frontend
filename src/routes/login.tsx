@@ -4,6 +4,7 @@ import { useEffect } from "react";
 
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { OfficialBriefingLink } from "@/components/official-briefing-link";
+import { RetryButton } from "@/components/retry-button";
 import { Button } from "@/components/ui/button";
 import { sanitizeNextPath, useAuth } from "@/lib/auth";
 import { useIsOffline } from "@/lib/online";
@@ -72,7 +73,7 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-8 text-foreground">
-      <main className="flex w-full max-w-md flex-col gap-5 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card">
+      <main className="flex w-full max-w-md flex-col gap-5 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card focus:outline-none">
         <div className="flex items-center gap-3">
           <span
             aria-hidden="true"
@@ -109,14 +110,11 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
           <div className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
             <p role="alert">{auth.errorMessage}</p>
             {auth.isAccountRefused ? null : (
-              <Button
-                type="button"
-                variant="outline"
+              <RetryButton
+                isRetrying={auth.isChecking}
                 onClick={() => void auth.refresh()}
-                className="min-h-11 self-start bg-background px-4 text-foreground"
-              >
-                Retry
-              </Button>
+                className="self-start bg-background px-4 text-foreground"
+              />
             )}
           </div>
         ) : null}

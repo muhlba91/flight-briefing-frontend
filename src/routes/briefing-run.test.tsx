@@ -24,6 +24,7 @@ import {
   resetBriefingTrustStore,
 } from "@/lib/briefing-trust";
 import { createQueryClient } from "@/lib/query";
+import { flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { setOnline } from "@/test/online";
@@ -1747,7 +1748,12 @@ describe("a paused run", () => {
 
     await screen.findByText("Loading the new briefing", {}, { timeout: 3_000 });
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Load again" })).toBeDisabled());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Load again" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      ),
+    );
   });
 });
 
@@ -1902,7 +1908,14 @@ describe("messages of a failed refresh", () => {
     );
     await waitFor(() => expect(isBroken).toBe(true), { timeout: 3_000 });
     await screen.findByRole("alert");
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    // the read is tried once more before it counts as failed
+    await waitFor(
+      () =>
+        expect(view.queryClient.getQueryState(flightDetailQueryKey(FLIGHT_ID))?.status).toBe(
+          "error",
+        ),
+      { timeout: 3_000 },
+    );
 
     expect(screen.getByRole("alert")).toHaveTextContent(FAILED_TITLE);
     await view.user.click(await findButton("Retry"));
@@ -2296,7 +2309,7 @@ describe("Retry on the error banner", () => {
 
     await view.user.click(await findButton("Retry"));
 
-    expect(await findButton("Retrying...")).toBeDisabled();
+    expect(await findButton("Retrying...")).toHaveAttribute("aria-disabled", "true");
     expect(greens(view.container)).toBe(0);
   });
 });

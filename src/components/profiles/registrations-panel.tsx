@@ -17,12 +17,13 @@ import {
   isUnanswered,
   saveFailureMessage,
 } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import { closeErrorToast, showSessionToast } from "@/lib/error-toast";
 import { saveSettings } from "@/lib/queries";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
-export interface RegistrationsPanelProps {
+interface RegistrationsPanelProps {
   types: readonly AircraftTypeDetail[];
   registrationsData: RegistrationList | undefined;
   onReview: (target: ConfirmTarget) => void;
@@ -38,9 +39,9 @@ const TOAST_ID = "save:preferred";
 
 function latePreferredMessage(error: unknown, registration: string): string {
   if (isUnanswered(error)) {
-    return `The preferred aircraft may have been changed. Check ${registration} in Profiles.`;
+    return `The preferred aircraft may have been changed. Check ${isolate(registration)} in Profiles.`;
   }
-  const failure = `Could not change the preferred aircraft (${registration})`;
+  const failure = `Could not change the preferred aircraft (${isolate(registration)})`;
   return isApiErrorStatus(error, 401)
     ? `${failure}, as your session expired. Sign in again and change it again.`
     : `${failure}. ${explainErrorCode(error) ?? "Try it again in Profiles."}`;
@@ -68,8 +69,8 @@ export function RegistrationsPanel({
       onDataChanged();
       showSessionToast(
         reg.is_preferred
-          ? `Cleared preferred aircraft (${reg.registration})`
-          : `${reg.registration} set as preferred aircraft`,
+          ? `Cleared preferred aircraft (${isolate(reg.registration)})`
+          : `${isolate(reg.registration)} set as preferred aircraft`,
       );
     },
     onMutate: () => closeErrorToast(TOAST_ID),
@@ -79,7 +80,10 @@ export function RegistrationsPanel({
       }
       reportLateFailure(TOAST_ID, err, () => latePreferredMessage(err, reg.registration));
       setActionError(
-        saveFailureMessage(err, `Could not change the preferred aircraft (${reg.registration}).`),
+        saveFailureMessage(
+          err,
+          `Could not change the preferred aircraft (${isolate(reg.registration)}).`,
+        ),
       );
     },
   });
@@ -95,7 +99,7 @@ export function RegistrationsPanel({
           className="flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
         >
           <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-          <span>{actionError}</span>
+          <span className="min-w-0 wrap-anywhere">{actionError}</span>
         </div>
       ) : null}
 
@@ -140,6 +144,8 @@ export function RegistrationsPanel({
             const regOwnUnverified = isRevisionUnverified(reg.current_revision.status);
             const typeOwnUnverified = isTypeUnverified(matchedType);
             const isUnverified = regOwnUnverified || typeOwnUnverified;
+            const isSaving =
+              preferredMutation.isPending && preferredMutation.variables?.id === reg.id;
             const wb = reg.current_revision.data.weight_and_balance;
             const emptyMass =
               typeof wb?.empty_mass_kg === "number" && Number.isFinite(wb.empty_mass_kg)
@@ -157,10 +163,18 @@ export function RegistrationsPanel({
                 className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex flex-col gap-1">
+                  <div className="flex min-w-0 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-base font-bold">{reg.registration}</span>
-                      <span className="rounded-full border border-border bg-surface-subtle px-2 py-0.5 font-mono text-xs font-semibold">
+                      <span
+                        dir="auto"
+                        className="min-w-0 font-mono text-base font-bold wrap-anywhere"
+                      >
+                        {reg.registration}
+                      </span>
+                      <span
+                        dir="auto"
+                        className="min-w-0 rounded-full border border-border bg-surface-subtle px-2 py-0.5 font-mono text-xs font-semibold wrap-anywhere"
+                      >
                         {reg.type_code}
                       </span>
                       <span className="rounded-full border border-border px-2 py-0.5 text-xs font-semibold">
@@ -182,8 +196,8 @@ export function RegistrationsPanel({
                         </span>
                       ) : null}
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      {reg.type_name} · rev {reg.current_revision.rev_no}
+                    <p className="text-xs wrap-anywhere text-muted-foreground">
+                      <bdi>{reg.type_name}</bdi> · rev {reg.current_revision.rev_no}
                       {emptyMass !== null ? ` · empty ${emptyMass} kg` : ""}
                       {fuelFactor !== null
                         ? ` · fuel factor ${fuelFactor > 0 ? "+" : ""}${fuelFactor}%`
@@ -197,13 +211,18 @@ export function RegistrationsPanel({
                       variant={reg.is_preferred ? "secondary" : "outline"}
                       disabled={(!reg.active && !reg.is_preferred) || preferredMutation.isPending}
                       aria-pressed={reg.is_preferred}
+                      // while saving, the visible text names the button
                       aria-label={
-                        reg.is_preferred
-                          ? `Remove ${reg.registration} as preferred aircraft`
-                          : `Set ${reg.registration} as preferred aircraft`
+                        isSaving
+                          ? undefined
+                          : reg.is_preferred
+                            ? `Remove ${reg.registration} as preferred aircraft`
+                            : `Set ${reg.registration} as preferred aircraft`
                       }
+                      // disabled by its own request, it keeps the focus
+                      focusableWhenDisabled={isSaving}
                       onClick={() => preferredMutation.mutate(reg)}
-                      className="min-h-11 gap-1.5 px-3"
+                      className="min-h-11 gap-1.5 px-3 aria-disabled:opacity-50"
                     >
                       <Star
                         className={
@@ -213,7 +232,7 @@ export function RegistrationsPanel({
                         }
                         aria-hidden="true"
                       />
-                      <span>{reg.is_preferred ? "Starred" : "Star"}</span>
+                      <span>{isSaving ? "Saving..." : reg.is_preferred ? "Starred" : "Star"}</span>
                     </Button>
 
                     <Button
@@ -248,7 +267,12 @@ export function RegistrationsPanel({
                   />
                 ) : typeOwnUnverified ? (
                   <UnverifiedBanner
-                    registration={`${reg.registration} (${matchedType?.code ?? reg.type_code})`}
+                    registration={
+                      <>
+                        <bdi>{reg.registration}</bdi> (
+                        <bdi>{matchedType?.code ?? reg.type_code}</bdi>)
+                      </>
+                    }
                     onReview={
                       matchedType ? () => onReview({ kind: "type", item: matchedType }) : undefined
                     }

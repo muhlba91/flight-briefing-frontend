@@ -1,7 +1,7 @@
 export type TimeDisplay = "utc" | "local";
 export type DateInput = Date | string | number;
 
-export const LOCAL_TIME_ZONE = "Europe/Vienna";
+const LOCAL_TIME_ZONE = "Europe/Vienna";
 export const CLOCK_SKEW_TOLERANCE_MS = 2 * 60 * 1000;
 
 const UTC_MONTHS = [
@@ -95,6 +95,16 @@ export function tryFormatAviationDateTime(iso: string, display: TimeDisplay): st
   }
 }
 
+// with the date unless it is from the UTC day of `nowMs`, a time on the server's clock
+export function tryFormatSinceToday(iso: string, nowMs: number, display: TimeDisplay): string {
+  try {
+    const isToday = formatUtcDate(iso) === formatUtcDate(nowMs);
+    return (isToday ? formatAviationTime : formatAviationDateTime)(iso, display);
+  } catch {
+    return iso;
+  }
+}
+
 // short, with the date only for a time of another UTC day than the departure
 export function tryFormatFlightTime(
   iso: string,
@@ -128,7 +138,7 @@ export function formatUtcDate(value: DateInput): string {
   return `${year}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
 }
 
-export function tryFormatUtcDate(iso: string): string {
+function tryFormatUtcDate(iso: string): string {
   try {
     return formatUtcDate(iso);
   } catch {

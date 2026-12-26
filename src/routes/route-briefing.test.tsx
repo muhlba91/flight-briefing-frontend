@@ -128,6 +128,23 @@ function roundTrip(): FlightDetail {
 }
 
 describe("route briefing", () => {
+  test("isolates names and the description from the text around them", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const title = "\u05D0 \u05D1";
+    const description = "\u05D2 \u05D3.";
+    await renderFlight(makeRouteFlight({ title, description }));
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("dir", "auto");
+    expect(screen.getByText(description)).toHaveAttribute("dir", "auto");
+    const route = screen.getByRole("region", { name: "Route" });
+    expect(within(route).getByRole("heading").querySelectorAll("bdi")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: `Delete ${title}` }));
+
+    const dialog = await screen.findByRole("dialog", { name: `Delete ${title}?` });
+    expect(dialog.querySelector("h2 bdi")).toHaveTextContent(title);
+  });
+
   test("names the deciding aerodrome, one line each and that the route is not checked", async () => {
     const { container } = await renderFlight(makeRouteFlight());
 
@@ -347,9 +364,11 @@ describe("route briefing", () => {
     );
     expect(greens(container)).toBeGreaterThan(0);
 
-    setOnline(false);
+    // the listeners are added by effects
+    await act(async () => {});
+    act(() => setOnline(false));
     vi.setSystemTime(new Date("2026-12-26T09:16:00Z"));
-    window.dispatchEvent(new Event("focus"));
+    act(() => void window.dispatchEvent(new Event("focus")));
 
     await waitFor(() => expect(greens(container)).toBe(0));
   });
@@ -482,6 +501,32 @@ describe("what has no block or no data", () => {
     const notChecked = screen.getByRole("region", { name: "Not checked" });
     expect(notChecked).toHaveTextContent("DepartureLZA1 AlphaNot in the aerodrome data");
     expect(notChecked).toHaveTextContent("AlternateLZB2Same as the destination");
+  });
+
+  test("closes off the names of a route from right to left", async () => {
+    const route = makeRoute();
+    const name = "\u05D0\u05D1";
+    await renderFlight(
+      makeRouteFlight({
+        latest_snapshot: undefined,
+        briefing_job: makeRun("failed"),
+        route: makeRoute({
+          points: route.points.map((point) =>
+            point.seq === 0 ? { ...point, icao: null, name } : point,
+          ),
+        }),
+      }),
+    );
+
+    expect(screen.getByRole("region", { name: "Not checked" })).toHaveTextContent(
+      `\u2068${name}\u2069`,
+    );
+  });
+
+  test("isolates the aerodrome in its line", async () => {
+    await renderFlight(makeRouteFlight());
+
+    expect(within(lines()[0] as HTMLElement).getByText("LZA1")).toHaveAttribute("dir", "auto");
   });
 
   test("says that the alternate of a briefing is the destination", async () => {

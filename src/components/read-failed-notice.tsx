@@ -1,5 +1,8 @@
 import { RunNotice } from "@/components/aviation/run-state";
-import { Button } from "@/components/ui/button";
+import { RetryButton } from "@/components/retry-button";
+import { describeLoadFailure, explainErrorCode, isApiErrorCode } from "@/lib/api-client";
+import { useIsSessionExpired } from "@/lib/auth";
+import { useIsOffline } from "@/lib/online";
 
 // for a failed read which does not replace the screen around it
 export function ReadFailedNotice({
@@ -7,28 +10,51 @@ export function ReadFailedNotice({
   onRetry,
   isRetrying,
   hasData = true,
+  error,
+  isOfflineSaid = false,
 }: {
   subject: string;
   onRetry: () => void;
   isRetrying: boolean;
   hasData?: boolean;
+  error: unknown;
+  // by the page around it, which then does not say it twice
+  isOfflineSaid?: boolean;
 }) {
+  const isSessionExpired = useIsSessionExpired();
+  const isOffline = useIsOffline();
+  const loadFailure = describeLoadFailure(error, `the ${subject}`, isSessionExpired);
+  // trying again does not help a refused account
+  const isRefused = isApiErrorCode(error, "account_not_allowed");
+  const canRetry = !isSessionExpired && !isRefused && (hasData || loadFailure.canRetry);
+  let title = hasData ? `Could not update the ${subject}.` : loadFailure.text;
+  let detail = hasData ? "The data shown was loaded earlier." : undefined;
+  if (hasData && isRefused) {
+    detail = `${explainErrorCode(error)} ${detail}`;
+  } else if (canRetry && isOffline) {
+    if (isOfflineSaid) {
+      // nothing to try again is advised offline
+      title = hasData ? title : `Could not load the ${subject}.`;
+    } else if (hasData) {
+      detail = `Offline. Reconnect to update the ${subject}. ${detail}`;
+    } else {
+      title = `Offline. Reconnect to load the ${subject}.`;
+    }
+  }
   return (
     <RunNotice
       role="alert"
       tone="error"
-      title={`Could not ${hasData ? "update" : "load"} the ${subject}.`}
-      detail={hasData ? "The data shown was loaded earlier." : undefined}
+      title={title}
+      detail={detail}
       actions={
-        <Button
-          type="button"
-          variant="outline"
-          disabled={isRetrying}
-          onClick={onRetry}
-          className="min-h-11 bg-background px-4 font-semibold text-foreground"
-        >
-          {isRetrying ? "Retrying..." : "Retry"}
-        </Button>
+        canRetry ? (
+          <RetryButton
+            isRetrying={isRetrying}
+            onClick={onRetry}
+            className="bg-background px-4 font-semibold text-foreground"
+          />
+        ) : undefined
       }
     />
   );

@@ -25,7 +25,9 @@ import type { AppRatingSubType } from "@/components/aviation/types";
 import {
   deviceClockLagMs,
   getApiErrorStatus,
+  isApiErrorStatus,
   isOfflineAbortError,
+  isReadAgain,
   latestNowMs,
   serverNowMs,
   toServerTimeMs,
@@ -38,8 +40,8 @@ import {
   type TimeDisplay,
 } from "@/lib/time";
 
-export type TrustFailureKind = "error" | "unauthorized" | "not_found";
-export type TrustFailureSource = "refresh" | "fetch";
+type TrustFailureKind = "error" | "unauthorized" | "not_found";
+type TrustFailureSource = "refresh" | "fetch";
 
 export interface OnlineFailureState {
   kind: TrustFailureKind;
@@ -50,10 +52,9 @@ export interface OnlineFailureState {
   isTimeout?: boolean;
 }
 
-export type TrustBannerMode =
-  "none" | "offline" | "refresh_failed" | "session_expired" | "not_found";
+type TrustBannerMode = "none" | "offline" | "refresh_failed" | "session_expired" | "not_found";
 
-export interface ResolveFlightTrustInput {
+interface ResolveFlightTrustInput {
   flightId: string;
   snapshot?: BriefingSnapshotDetail | null;
   summary?: FlightSummary | null;
@@ -121,7 +122,7 @@ export interface ResolvedFlightTrust {
   isForcedByProfilesOnly: boolean;
 }
 
-export interface ResolveListTrustInput {
+interface ResolveListTrustInput {
   nowMs: number;
   isOffline: boolean;
   isSessionExpired?: boolean;
@@ -130,7 +131,7 @@ export interface ResolveListTrustInput {
   listFailure?: OnlineFailureState | null;
 }
 
-export interface ResolvedListTrust {
+interface ResolvedListTrust {
   forceStale: boolean;
   bannerMode: "none" | "offline" | "refresh_failed" | "session_expired";
   isRetrying: boolean;
@@ -551,6 +552,46 @@ export function resolveListTrust({
   };
 }
 
+// the causes of a list without entries, which must stay apart
+type ListState = "loading" | "unavailable" | "failed" | "empty" | "listed";
+
+export function resolveListState(
+  // undefined while the list was never read
+  count: number | undefined,
+  loadError: unknown,
+  trust: Pick<ResolvedListTrust, "bannerMode" | "hasPriorOnlineFailure">,
+  isPaused: boolean,
+  // a read which runs with a session
+  isReading: boolean,
+): ListState {
+  // what an expired session has left is not the answer anymore once it is read again
+  const isExpiredList = isReading && trust.bannerMode === "session_expired";
+  if (!count && (isExpiredList || isReadAgain(loadError, isReading))) {
+    return "loading";
+  }
+  if (count === undefined) {
+    if (isPaused || trust.bannerMode === "offline" || trust.bannerMode === "session_expired") {
+      return "unavailable";
+    }
+    // a failure which is recorded while the silent retry still runs is not the answer yet
+    return loadError !== null ? "failed" : "loading";
+  }
+  if (count > 0) {
+    return "listed";
+  }
+  // only a read which did not fail since confirms that there is nothing
+  if (isApiErrorStatus(loadError, 401)) {
+    return "unavailable";
+  }
+  if (!trust.hasPriorOnlineFailure) {
+    return "empty";
+  }
+  // offline and without a session nothing can be tried again, which one notice says
+  return trust.bannerMode === "offline" || trust.bannerMode === "session_expired"
+    ? "unavailable"
+    : "failed";
+}
+
 export function resolveEffectiveAutoDirection(
   snapshot: BriefingSnapshotDetail,
   deviceNow: Date,
@@ -633,14 +674,6 @@ interface SummaryOptions {
   isOffline?: boolean;
   isSessionExpired?: boolean;
   isInDoubt?: boolean;
-}
-
-export function resolveEffectiveSummaryDirection(
-  flight: FlightSummary,
-  deviceNow: Date,
-  options?: SummaryOptions,
-): EffectiveSummaryDirection | null {
-  return resolveSummaryTrust(flight, deviceNow, options).effective;
 }
 
 // one resolution for both, so that a list row's label and chip cannot disagree

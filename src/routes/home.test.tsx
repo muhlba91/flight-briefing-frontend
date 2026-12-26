@@ -446,7 +446,10 @@ describe("HomePage", () => {
       screen.getByRole("button", { name: "Retry" }).click();
     });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Retrying..." })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Retrying..." })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
     });
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
 
@@ -560,7 +563,10 @@ describe("HomePage", () => {
       screen.getByRole("button", { name: "Retry" }).click();
     });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Retrying..." })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Retrying..." })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
     });
 
     act(() => {
@@ -967,5 +973,206 @@ describe("a row of a cached route briefing", () => {
     await screen.findByText(flight.title ?? "");
     expect(container.querySelector('[data-rating="purple"]')).not.toBeNull();
     expect(container.querySelector('[data-rating="green"]')).toBeNull();
+  });
+});
+
+describe("what Home says without flights", () => {
+  const EMPTY = "No flights or quick checks yet";
+
+  function serveFlights(flights: () => Response | Promise<Response>) {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        return url.pathname === "/api/me" ? jsonResponse(TEST_ME) : flights();
+      }),
+    });
+  }
+
+  const emptyList = () => jsonResponse({ has_more: false, items: [] });
+
+  test("shows the offline notice above an empty list from the cache", async () => {
+    serveFlights(emptyList);
+    renderHome();
+    await screen.findByText(EMPTY);
+
+    act(() => setOnline(false));
+
+    expect(screen.getByRole("status")).toHaveTextContent("Offline, as of");
+    expect(screen.getByText(EMPTY)).toBeInTheDocument();
+  });
+
+  test("does not say that there is nothing when the last read failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fails = false;
+    serveFlights(() => (fails ? jsonResponse({ message: "boom" }, 400) : emptyList()));
+    const { queryClient } = renderHome();
+    await screen.findByText(EMPTY);
+
+    fails = true;
+    await act(() => queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your flights.");
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+    act(() => setOnline(false));
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+  });
+
+  test("says offline alone once a read of the empty list from the cache failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fails = false;
+    serveFlights(() => (fails ? jsonResponse({ message: "boom" }, 500) : emptyList()));
+    const { queryClient } = renderHome();
+    await screen.findByText(EMPTY);
+    fails = true;
+    await act(() => queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY }));
+    await screen.findByRole("alert");
+
+    act(() => setOnline(false));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Offline. Reconnect to load your flights.",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/cached/)).not.toBeInTheDocument();
+  });
+
+  test("does not speak of cached flights offline when there are none", async () => {
+    serveFlights(emptyList);
+    renderHome();
+    await screen.findByText(EMPTY);
+
+    act(() => setOnline(false));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^Offline, as of .*\. Reconnect to update the list\.$/,
+    );
+  });
+
+  test("offers no Retry to a refused account beside the list, and says why", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fails = false;
+    serveFlights(() =>
+      fails
+        ? jsonResponse({ message: "Forbidden", code: "account_not_allowed" }, 403)
+        : emptyList(),
+    );
+    const { queryClient } = renderHome();
+    await screen.findByText(EMPTY);
+
+    fails = true;
+    await act(() => queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load your flights. Your account is no longer allowed to use this app. Contact the administrator.",
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  test("says why an empty list from the cache is unconfirmed once the session has expired", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fails = false;
+    serveFlights(() => (fails ? jsonResponse({ message: "expired" }, 401) : emptyList()));
+    const { queryClient } = renderHome();
+    await screen.findByText(EMPTY);
+
+    fails = true;
+    await act(() => queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Could not load your flights, as your session expired.",
+    );
+    expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+  });
+
+  test("keeps the message and the focus while a failed first load is tried again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let answer: ((response: Response) => void) | null = null;
+    let isHeld = false;
+    serveFlights(() =>
+      isHeld
+        ? new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+        : jsonResponse({ message: "boom" }, 400),
+    );
+    renderHome();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    isHeld = true;
+
+    retry.focus();
+    act(() => retry.click());
+
+    const retrying = await screen.findByRole("button", { name: "Retrying..." });
+    expect(retrying).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load your flights.");
+    expect(document.activeElement).not.toBe(document.body);
+    await act(async () => answer?.(emptyList()));
+    expect(await screen.findByText(EMPTY)).toBeInTheDocument();
+  });
+
+  test.each([
+    ["without a list", false],
+    ["with an empty list from the cache", true],
+  ])("loads again once signed in again after the session expired, %s", async (_case, hasCache) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let flights = hasCache ? "empty" : "expired";
+    let isSignedIn = true;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const isMe = new URL((input as Request).url).pathname === "/api/me";
+        if (isMe && isSignedIn) return jsonResponse(TEST_ME);
+        if (!isMe && flights === "hang") return new Promise<Response>(() => {});
+        if (!isMe && flights === "empty") return emptyList();
+        isSignedIn = false;
+        return jsonResponse({ message: "expired" }, 401);
+      }),
+    });
+    const { queryClient } = renderHome();
+    if (hasCache) {
+      await screen.findByText(EMPTY);
+      flights = "expired";
+      await act(() => queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY }));
+    }
+    await screen.findByRole("button", { name: "Sign in" });
+    await screen.findAllByText("Could not load your flights, as your session expired.");
+
+    // signed in again in another tab, which this one notices on focus
+    flights = "hang";
+    isSignedIn = true;
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
+
+    expect(await screen.findByText("Loading flights...")).toBeInTheDocument();
+    expect(screen.queryByText(/your session expired/i)).not.toBeInTheDocument();
+  });
+
+  test("offers no Retry after the session has expired", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    serveFlights(() => jsonResponse({ message: "expired" }, 401));
+
+    renderHome();
+
+    expect(
+      await screen.findByText("Could not load your flights, as your session expired.", {
+        selector: "span",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Please try again/)).not.toBeInTheDocument();
+  });
+
+  test("disables Retry offline, where asking is not possible", async () => {
+    setOnline(false);
+    serveFlights(emptyList);
+
+    renderHome();
+
+    expect(await screen.findByRole("button", { name: "Retry" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 });

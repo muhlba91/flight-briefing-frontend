@@ -229,9 +229,16 @@ export const STUB_AERODROMES = {
   },
 };
 
-export const STUB_QUICK_CHECK_DEFAULTS = {
-  // the next full hour, as from the backend: a departure which is over cannot be created
-  etd_utc: new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString(),
+// computed per request, so that no run of the tests passes the hour of its departure
+export function makeStubQuickCheckDefaults() {
+  return {
+    ...QUICK_CHECK_DEFAULTS,
+    // the next full hour, as from the backend: a departure which is over cannot be created
+    etd_utc: new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString(),
+  };
+}
+
+const QUICK_CHECK_DEFAULTS = {
   etd_before_min: 15,
   etd_after_min: 60,
   recent_aerodromes: ["LZA1"],
@@ -695,7 +702,7 @@ export async function installDefaultApiStubs(page: Page) {
   await page.route("**/api/aerodromes", (route) => route.fulfill({ json: STUB_AERODROMES }));
   await page.route("**/api/aerodromes?*", (route) => route.fulfill({ json: STUB_AERODROMES }));
   await page.route("**/api/quick-check/defaults", (route) =>
-    route.fulfill({ json: STUB_QUICK_CHECK_DEFAULTS }),
+    route.fulfill({ json: makeStubQuickCheckDefaults() }),
   );
   await page.route("**/api/flights/*/refresh", (route) => {
     const parts = route.request().url().split("/");

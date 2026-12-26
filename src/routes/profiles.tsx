@@ -25,7 +25,6 @@ import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-import { extractErrorMessage } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import { showSessionToast } from "@/lib/error-toast";
 import { aircraftTypesQueryOptions, registrationsQueryOptions } from "@/lib/queries";
@@ -37,6 +36,7 @@ import {
   REGISTRATIONS_QUERY_KEY,
   SETTINGS_QUERY_KEY,
 } from "@/lib/query-keys";
+import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 export function ProfilesPage() {
   const auth = useAuth();
@@ -83,8 +83,13 @@ export function ProfilesPage() {
     return null;
   })();
 
-  const aircraftLoading = typesQuery.isPending || registrationsQuery.isPending;
-  const aircraftError = typesQuery.error ?? registrationsQuery.error;
+  const typesError = useShownLoadError(typesQuery);
+  const registrationsError = useShownLoadError(registrationsQuery);
+  // a failed read which is tried again keeps its message instead
+  const aircraftLoading =
+    (typesQuery.isPending && typesError === null) ||
+    (registrationsQuery.isPending && registrationsError === null);
+  const aircraftError = typesError ?? registrationsError;
   const types = typesQuery.data?.items ?? [];
   const hasAircraftData = Boolean(typesQuery.data && registrationsQuery.data);
   const retryAircraft = () => {
@@ -164,19 +169,18 @@ export function ProfilesPage() {
               Loading aircraft data...
             </p>
           ) : aircraftError && !hasAircraftData ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-            >
-              <span>{extractErrorMessage(aircraftError, "Could not load aircraft profiles.")}</span>
-              <Button type="button" variant="outline" onClick={retryAircraft} className="min-h-11">
-                Retry
-              </Button>
-            </div>
+            <ReadFailedNotice
+              subject="aircraft data"
+              hasData={false}
+              error={aircraftError}
+              isRetrying={typesQuery.isFetching || registrationsQuery.isFetching}
+              onRetry={retryAircraft}
+            />
           ) : (
             <div className="flex flex-col gap-6">
               {aircraftError ? (
                 <ReadFailedNotice
+                  error={aircraftError}
                   isRetrying={typesQuery.isFetching || registrationsQuery.isFetching}
                   subject="aircraft data"
                   onRetry={retryAircraft}

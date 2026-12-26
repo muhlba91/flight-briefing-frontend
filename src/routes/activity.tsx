@@ -11,6 +11,7 @@ import {
 } from "@/components/aviation/activity-row";
 import { RunNotice } from "@/components/aviation/run-state";
 import { useDeviceClock } from "@/components/aviation/staleness";
+import { RetryButton } from "@/components/retry-button";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,9 +23,12 @@ import {
 } from "@/components/ui/dialog";
 import {
   ApiRequestError,
+  describeLoadFailure,
+  isApiErrorCode,
   isApiErrorStatus,
   isGone,
   isNotSentError,
+  isReadAgain,
   serverNowMs,
   toServerTimeMs,
   unwrapApiResult,
@@ -51,6 +55,7 @@ import { ACTIVITY_QUERY_KEY } from "@/lib/query-keys";
 import type { TimeDisplay } from "@/lib/time";
 import { useCooldown } from "@/lib/use-cooldown";
 import { useLateFailure } from "@/lib/use-dialog-request";
+import { useLoadError } from "@/lib/use-load-error";
 
 const LIMIT = 50;
 const POLL_INTERVAL_MS = 5_000;
@@ -119,7 +124,7 @@ function RetryDialog({
           <DialogHeader className="pr-4">
             <DialogTitle>Check the weather again?</DialogTitle>
             <DialogDescription className="break-words">
-              This starts a new check for {formatFlightTitle(item.flight)}, ETD{" "}
+              This starts a new check for <bdi>{formatFlightTitle(item.flight)}</bdi>, ETD{" "}
               {formatEtd(item.flight.etd_utc, timeDisplay)}. The previous check stays in the list.
             </DialogDescription>
           </DialogHeader>
@@ -326,7 +331,16 @@ export function ActivityPage() {
     }
   });
 
-  const isFailed = activityQuery.isError && !isPaused;
+  const loadError = useLoadError(activityQuery);
+  // the failure of an expired session is over once a new one reads the list
+  const isReadingAgain = isReadAgain(loadError, !isPaused && activityQuery.isFetching);
+  const isFailed = loadError !== null && !isPaused && !isReadingAgain;
+  // trying again does not help a refused account
+  const refusal = isApiErrorCode(loadError, "account_not_allowed")
+    ? describeLoadFailure(loadError, "the activity", isSignedOut).text
+    : null;
+  // only a read which did not fail confirms that there is nothing
+  const isListMissing = !items || (items.length === 0 && loadError !== null);
   // by the server's clock, like the times of the rows
   const { dataUpdatedAt } = activityQuery;
   const asOf = dataUpdatedAt ? formatAsOfLabel(toServerTimeMs(dataUpdatedAt), timeDisplay) : "";
@@ -351,7 +365,7 @@ export function ActivityPage() {
         >
           <WifiOff className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
           <span>
-            {items
+            {!isListMissing
               ? `Offline${asOf ? `, as of ${asOf}` : ""}. Showing the last known checks.`
               : "Offline. Reconnect to load the activity."}
           </span>
@@ -393,27 +407,32 @@ export function ActivityPage() {
       ) : null}
 
       {isFailed ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs font-semibold text-destructive"
-        >
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs font-semibold text-destructive">
+          {/* without the button, whose label changes with every read and would be announced */}
+          <div role="alert" className="flex items-center gap-2">
             <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-            <span>Could not load the activity.</span>
+            <span>{refusal ?? "Could not load the activity."}</span>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={activityQuery.isFetching}
-            onClick={() => void activityQuery.refetch()}
-            className="min-h-11 bg-background text-foreground"
-          >
-            Try again
-          </Button>
+          {refusal ? null : (
+            <RetryButton
+              label="Try again"
+              isRetrying={activityQuery.isFetching}
+              onClick={() => void activityQuery.refetch()}
+              className="bg-background text-foreground"
+            />
+          )}
         </div>
       ) : null}
 
-      {activityQuery.isPending && !isPaused ? (
+      {isSignedOut && isListMissing && !isOffline ? (
+        <RunNotice
+          tone="info"
+          title="Your session expired."
+          detail="Sign in again to load the checks."
+        />
+      ) : null}
+
+      {(activityQuery.isPending || (isReadingAgain && !items?.length)) && !isPaused && !isFailed ? (
         <div
           role="status"
           className="space-y-3 rounded-xl border border-border-soft bg-card p-3 shadow-card"
@@ -425,7 +444,7 @@ export function ActivityPage() {
         </div>
       ) : null}
 
-      {items?.length === 0 && !isFailed ? (
+      {items?.length === 0 && loadError === null ? (
         <section className="flex flex-col items-center gap-2 rounded-xl border border-border-soft bg-card px-4 py-7 text-center shadow-card">
           <Activity className="size-6 text-muted-foreground" aria-hidden="true" />
           <p className="text-sm font-semibold">No recent checks</p>

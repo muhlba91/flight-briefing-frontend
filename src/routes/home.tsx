@@ -20,10 +20,15 @@ import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation
 import { useDeviceClock } from "@/components/aviation/staleness";
 import type { AppNotCheckedItem } from "@/components/aviation/types";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
-import { Button } from "@/components/ui/button";
-import { serverNow, toServerTimeMs } from "@/lib/api-client";
+import { RetryButton } from "@/components/retry-button";
+import { describeLoadFailure, isApiErrorCode, serverNow, toServerTimeMs } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
-import { markListRetrying, resolveListTrust, useListFailureState } from "@/lib/briefing-trust";
+import {
+  markListRetrying,
+  resolveListState,
+  resolveListTrust,
+  useListFailureState,
+} from "@/lib/briefing-trust";
 import { groupFlightsByDate } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
@@ -31,6 +36,7 @@ import { flightsQueryOptions } from "@/lib/queries";
 import { flightDetailQueryKey } from "@/lib/query-keys";
 import { formatSeedDate, resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import { formatDataAge, type TimeDisplay } from "@/lib/time";
+import { useLoadError } from "@/lib/use-load-error";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 
 const HOME_SLOW_LOADING_MS = 5_000;
@@ -111,12 +117,7 @@ export function HomePage() {
 
   const flightsQuery = useQuery(flightsQueryOptions(queryClient));
 
-  const hasCachedFlights = flightsQuery.data !== undefined;
-  const isUnavailableWithoutCache =
-    !hasCachedFlights &&
-    (flightsQuery.isError || isOffline || flightsQuery.fetchStatus === "paused");
-  const isInitialFlightsPending = !isUnavailableWithoutCache && flightsQuery.isPending;
-  const isInitialFlightsSlow = useSlowPendingNotice(isInitialFlightsPending, HOME_SLOW_LOADING_MS);
+  const loadError = useLoadError(flightsQuery);
   const listTrust = resolveListTrust({
     nowMs: deviceNow.getTime(),
     isOffline,
@@ -125,7 +126,16 @@ export function HomePage() {
     timeDisplay,
     listFailure,
   });
-  const isListRetrying = !isOffline && (listTrust.isRetrying || flightsQuery.isRefetching);
+  const listState = resolveListState(
+    flightsQuery.data?.items.length,
+    loadError,
+    listTrust,
+    flightsQuery.fetchStatus === "paused",
+    flightsQuery.isFetching && !isSessionExpired,
+  );
+  const isUnavailableWithoutCache = flightsQuery.data === undefined && listState !== "loading";
+  const isInitialFlightsSlow = useSlowPendingNotice(listState === "loading", HOME_SLOW_LOADING_MS);
+  const isListRetrying = listTrust.isRetrying || flightsQuery.isFetching;
   const forceStale = listTrust.forceStale;
   const cachedAge = tryFormatCachedAge(flightsQuery.dataUpdatedAt, deviceNow);
   const handleRetryFlights = () => {
@@ -138,7 +148,7 @@ export function HomePage() {
     if (!userRetryRef.current) {
       return;
     }
-    if (flightsQuery.isRefetching) {
+    if (flightsQuery.isFetching) {
       focusAlertIfSafe(errorBannerRef.current);
       return;
     }
@@ -146,20 +156,24 @@ export function HomePage() {
     if (listTrust.bannerMode === "refresh_failed") {
       focusAlertIfSafe(errorBannerRef.current);
     } else if (listTrust.bannerMode === "offline") {
-      focusAlertIfSafe(offlineBannerRef.current);
+      focusAlertIfSafe(offlineBannerRef.current ?? errorBannerRef.current);
     } else {
       focusAlertIfSafe(sectionHeadingRef.current);
     }
-  }, [flightsQuery.isRefetching, listTrust.bannerMode]);
+  }, [flightsQuery.isFetching, listTrust.bannerMode]);
 
   const flights = flightsQuery.data?.items ?? [];
   const grouped = groupFlightsByDate(flights, serverNow(deviceNow));
   const getCachedDetail = (flightId: string) =>
     queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(flightId));
 
+  const loadFailure = describeLoadFailure(loadError, "your flights", isSessionExpired);
+  // trying again does not help a refused account
+  const isRefused = isApiErrorCode(loadError, "account_not_allowed");
+  const failure = isRefused ? loadFailure.text : "Could not load your flights.";
   const unavailableMessage = isOffline
     ? "Device is offline and no cached flights are stored."
-    : "Could not load your flights. Please try again.";
+    : loadFailure.text;
 
   const unavailableNotChecked: AppNotCheckedItem[] = [
     {
@@ -221,8 +235,10 @@ export function HomePage() {
         {isUnavailableWithoutCache ? (
           <div className="flex flex-col gap-4">
             <div
+              ref={errorBannerRef}
+              tabIndex={-1}
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive focus:outline-2 focus:outline-ring"
             >
               <div className="flex items-center gap-2">
                 {isOffline ? (
@@ -232,14 +248,9 @@ export function HomePage() {
                 )}
                 <span>{unavailableMessage}</span>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleRetryFlights}
-                className="min-h-11"
-              >
-                Retry
-              </Button>
+              {isOffline || loadFailure.canRetry ? (
+                <RetryButton isRetrying={isListRetrying} onClick={handleRetryFlights} />
+              ) : null}
             </div>
             <NotCheckedCard items={unavailableNotChecked} timeDisplay={timeDisplay} />
             <BeforeYouGoCard
@@ -248,7 +259,7 @@ export function HomePage() {
               isSessionExpired={isSessionExpired}
             />
           </div>
-        ) : flightsQuery.isPending ? (
+        ) : listState === "loading" ? (
           <div role="status" className="space-y-2.5 py-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
               <RefreshCw
@@ -264,49 +275,6 @@ export function HomePage() {
             <div className="h-14 w-full animate-pulse rounded-lg bg-skeleton" />
             <div className="h-14 w-full animate-pulse rounded-lg bg-skeleton" />
           </div>
-        ) : flights.length === 0 ? (
-          <div className="flex flex-col gap-3">
-            {listTrust.bannerMode === "refresh_failed" ? (
-              <div
-                ref={errorBannerRef}
-                tabIndex={-1}
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive focus:outline-2 focus:outline-ring"
-              >
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-                  <span>Could not load your flights. Please try again.</span>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isListRetrying || isOffline}
-                  onClick={handleRetryFlights}
-                  className="min-h-11 bg-background text-foreground"
-                >
-                  {isListRetrying ? "Retrying..." : "Retry"}
-                </Button>
-              </div>
-            ) : null}
-            <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border-strong bg-surface-subtle px-4 py-6 text-center">
-              <Compass className="size-5 text-muted-foreground" aria-hidden="true" />
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-foreground">
-                  No flights or quick checks yet
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Start with a single-aerodrome quick check to inspect weather, runway crosswind and
-                  daylight.
-                </p>
-              </div>
-              <Link
-                to="/quick-check"
-                className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                Run your first quick check
-              </Link>
-            </div>
-          </div>
         ) : (
           <div className="flex flex-col gap-4">
             {listTrust.bannerMode === "refresh_failed" ? (
@@ -318,23 +286,21 @@ export function HomePage() {
               >
                 <div className="flex items-start gap-2">
                   <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <div className="space-y-0.5">
-                    <p className="font-semibold">
-                      {cachedAge && cachedAge !== "device clock behind server"
-                        ? `Could not load your flights. Showing cached flights from ${cachedAge}; cached GREEN ratings are shown as stale.`
-                        : "Could not load your flights. Showing cached flights; cached GREEN ratings are shown as stale."}
-                    </p>
-                  </div>
+                  <p className="font-semibold">
+                    {flights.length === 0
+                      ? loadFailure.text
+                      : cachedAge && cachedAge !== "device clock behind server"
+                        ? `${failure} Showing cached flights from ${cachedAge}; cached GREEN ratings are shown as stale.`
+                        : `${failure} Showing cached flights; cached GREEN ratings are shown as stale.`}
+                  </p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isListRetrying || isOffline}
-                  onClick={handleRetryFlights}
-                  className="min-h-11 shrink-0 bg-background text-foreground"
-                >
-                  {isListRetrying ? "Retrying..." : "Retry"}
-                </Button>
+                {isRefused ? null : (
+                  <RetryButton
+                    isRetrying={isListRetrying}
+                    onClick={handleRetryFlights}
+                    className="shrink-0 bg-background text-foreground"
+                  />
+                )}
               </div>
             ) : null}
             {listTrust.bannerMode === "offline" ? (
@@ -346,17 +312,48 @@ export function HomePage() {
               >
                 <WifiOff className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
                 <span>
-                  {listTrust.hasPriorOnlineFailure
-                    ? listTrust.asOfLabel
-                      ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached flights are shown as stale until you reconnect.`
-                      : "Offline. The last load of the list failed, so cached flights are shown as stale until you reconnect."
-                    : listTrust.asOfLabel
-                      ? `Offline, as of ${listTrust.asOfLabel}. Showing cached flights with live device clock.`
-                      : "Offline. Showing cached flights with live device clock."}
+                  {flights.length === 0
+                    ? listState === "unavailable"
+                      ? "Offline. Reconnect to load your flights."
+                      : `Offline${listTrust.asOfLabel ? `, as of ${listTrust.asOfLabel}` : ""}. Reconnect to update the list.`
+                    : listTrust.hasPriorOnlineFailure
+                      ? listTrust.asOfLabel
+                        ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached flights are shown as stale until you reconnect.`
+                        : "Offline. The last load of the list failed, so cached flights are shown as stale until you reconnect."
+                      : listTrust.asOfLabel
+                        ? `Offline, as of ${listTrust.asOfLabel}. Showing cached flights with live device clock.`
+                        : "Offline. Showing cached flights with live device clock."}
                 </span>
               </div>
             ) : null}
 
+            {/* an expired session has no banner here, so an unconfirmed empty list says why */}
+            {listState === "unavailable" && listTrust.bannerMode === "session_expired" ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {loadFailure.text}
+              </p>
+            ) : null}
+
+            {listState === "empty" ? (
+              <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border-strong bg-surface-subtle px-4 py-6 text-center">
+                <Compass className="size-5 text-muted-foreground" aria-hidden="true" />
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-foreground">
+                    No flights or quick checks yet
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Start with a single-aerodrome quick check to inspect weather, runway crosswind
+                    and daylight.
+                  </p>
+                </div>
+                <Link
+                  to="/quick-check"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  Run your first quick check
+                </Link>
+              </div>
+            ) : null}
             <FlightGroupSection
               label="Today"
               flights={grouped.today}

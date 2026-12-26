@@ -411,6 +411,91 @@ describe("the activity list", () => {
     });
   });
 
+  test.each([
+    ["went offline after a failed read", 500, "Offline. Reconnect to load the activity."],
+    ["got 401 on the last read", 401, "Sign in again to load the checks."],
+  ])("does not say that there is nothing once it %s", async (_case, status, reason) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let broken = false;
+    const view = open(
+      () => [],
+      (_request, path) =>
+        broken && (path === "/api/briefing-jobs" || (status === 401 && path === "/api/me"))
+          ? jsonResponse({ message: "x" }, status)
+          : undefined,
+    );
+    await screen.findByText("No recent checks");
+
+    broken = true;
+    await act(() => view.queryClient.refetchQueries({ queryKey: ["briefing-jobs"] }));
+    if (status !== 401) {
+      await screen.findByRole("alert");
+      act(() => setOnline(false));
+    }
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText("No recent checks")).not.toBeInTheDocument();
+  });
+
+  test("loads again once signed in again after a read got 401", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isSignedIn = true;
+    let isHeld = false;
+    open(
+      () => [],
+      (request, path) => {
+        if (path === "/api/briefing-jobs" && isHeld) return hang(request);
+        if (path === "/api/briefing-jobs" || (path === "/api/me" && !isSignedIn)) {
+          isSignedIn = false;
+          return jsonResponse({ message: "expired" }, 401);
+        }
+        return undefined;
+      },
+    );
+    await screen.findByText("Sign in again to load the checks.");
+
+    // signed in again in another tab, which this one notices on focus
+    isHeld = true;
+    isSignedIn = true;
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
+
+    expect(await screen.findByText("Loading activity...")).toBeInTheDocument();
+    expect(screen.queryByText(/session expired/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("keeps the button out of the alert, so that a new read is not announced again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    open(
+      () => [],
+      (_request, path) =>
+        path === "/api/briefing-jobs" ? jsonResponse({ message: "boom" }, 500) : undefined,
+    );
+
+    const alert = await screen.findByRole("alert");
+
+    expect(alert).toHaveTextContent("Could not load the activity.");
+    expect(within(alert).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  test("offers no new read to a refused account, and says why", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    open(
+      () => [],
+      (_request, path) =>
+        path === "/api/briefing-jobs"
+          ? jsonResponse({ message: "Forbidden", code: "account_not_allowed" }, 403)
+          : undefined,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load the activity. Your account is no longer allowed to use this app. Contact the administrator.",
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
   test("keeps the rows under a load error and tries again", async () => {
     let broken = false;
     const view = open(
@@ -687,6 +772,8 @@ describe("retry", () => {
 
     // the dialog stays open until the server answers
     expect(await screen.findByRole("button", { name: "Starting..." })).toBeDisabled();
+    // both buttons of the dialog are disabled, which must not drop the focus to the page
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
     await waitFor(() => {
       const buttons = screen.getAllByRole("button", { name: "Retry", hidden: true });
       expect(buttons).toHaveLength(2);
@@ -2831,5 +2918,54 @@ describe("an aborted read of the activity", () => {
 
     const cached = { id: FLIGHT_ID, version_floor: 0 } as FlightSummary;
     expect(withoutReplaced(cached)).toBe(cached);
+  });
+});
+
+describe("what the activity says about a wait", () => {
+  test("says after the session expired that signing in loads the checks", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    open(
+      () => [],
+      (_request, path) =>
+        path === "/api/briefing-jobs" ? jsonResponse({ message: "expired" }, 401) : undefined,
+    );
+
+    expect(await screen.findByText("Sign in again to load the checks.")).toBeInTheDocument();
+    expect(screen.getByText("Your session expired.")).toHaveAttribute("role", "status");
+  });
+
+  test("keeps the failure of the first load while it is tried again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isHeld = false;
+    open(
+      () => [],
+      (request, path) => {
+        if (path !== "/api/briefing-jobs") {
+          return undefined;
+        }
+        return isHeld ? hang(request) : jsonResponse({ message: "boom" }, 400);
+      },
+    );
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    isHeld = true;
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: "Retrying..." })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load the activity.");
+  });
+
+  test("says that a cancel is pending", async () => {
+    open(
+      () => [item(run("running", "j1"))],
+      (request) => (request.method === "POST" ? hang(request) : undefined),
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    expect(await screen.findByRole("button", { name: "Canceling..." })).toBeDisabled();
   });
 });

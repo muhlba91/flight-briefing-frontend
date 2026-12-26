@@ -22,10 +22,10 @@ import { type ThemePreference, useOptionalTheme } from "@/lib/theme";
 export const ADVISORY_NOTICE =
   "Advisory only. This tool does not replace the official Austro Control briefing (MET, AIS/NOTAM) and never makes a go/no-go decision. Final responsibility rests with the pilot-in-command.";
 
-export type AppNavIconName =
+type AppNavIconName =
   "flights" | "quick-check" | "new-route" | "activity" | "profiles" | "settings";
 
-export interface AppNavItem {
+interface AppNavItem {
   id: string;
   label: string;
   shortLabel?: string;
@@ -35,12 +35,12 @@ export interface AppNavItem {
   group?: string;
 }
 
-export interface AppShellUser {
+interface AppShellUser {
   email: string;
   displayName?: string | null;
 }
 
-export interface AppNavLinkRenderProps {
+interface AppNavLinkRenderProps {
   className: string;
   isActive: boolean;
   "aria-current"?: "page";
@@ -49,7 +49,7 @@ export interface AppNavLinkRenderProps {
   children: ReactNode;
 }
 
-export interface AppShellProps {
+interface AppShellProps {
   navItems?: readonly AppNavItem[];
   activePath: string;
   user?: AppShellUser | null;
@@ -65,7 +65,7 @@ export interface AppShellProps {
   children: ReactNode;
 }
 
-export const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
+const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
   { id: "flights", label: "Flights", href: "/", icon: "flights", group: "flights" },
   {
     id: "quick-check",
@@ -319,11 +319,13 @@ export function AppShell({
                 {user && !collapsed ? (
                   <div className="min-w-0 py-1">
                     {user.displayName ? (
-                      <p className="truncate text-sm font-semibold text-foreground">
+                      <p dir="auto" className="truncate text-sm font-semibold text-foreground">
                         {user.displayName}
                       </p>
                     ) : null}
-                    <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                    <p dir="auto" className="truncate text-xs text-muted-foreground">
+                      {user.email}
+                    </p>
                   </div>
                 ) : null}
                 {onLogout ? (
@@ -372,7 +374,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-3 pt-4 pb-24 md:px-6 md:py-6">
+        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-3 pt-4 pb-24 focus:outline-none md:px-6 md:py-6">
           {sessionExpiredBanner ? <div role="alert">{sessionExpiredBanner}</div> : null}
           {submitBanner}
           <div className="flex flex-1 flex-col gap-4">{children}</div>

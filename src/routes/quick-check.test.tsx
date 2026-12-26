@@ -7,7 +7,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -304,7 +304,13 @@ function renderQuickCheck() {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 
-  const rootRoute = createRootRoute({ component: () => <Outlet /> });
+  const rootRoute = createRootRoute({
+    component: () => (
+      <main>
+        <Outlet />
+      </main>
+    ),
+  });
   const quickCheckRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/quick-check",
@@ -2647,8 +2653,8 @@ describe("QuickCheckPage", () => {
   });
 
   test.each([
-    ["/api/aircraft/types", "Could not load the aircraft types."],
-    ["/api/aerodromes/LZA1", "Could not load the runways of LZA1."],
+    ["/api/aircraft/types", "Could not load the aircraft types. Please try again."],
+    ["/api/aerodromes/LZA1", "Could not load the runways of LZA1. Please try again."],
   ])("says when %s cannot be read", async (failing, message) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     client.setConfig({
@@ -2696,6 +2702,33 @@ describe("QuickCheckPage", () => {
     await vi.waitFor(() => expect(quickCheckSubmit.getState().status).toBe("failed"));
     expect(quickCheckSubmit.getState().errorMessage).toMatch(message);
     expect(quickCheckSubmit.getState().errorMessage).not.toMatch(/try again/i);
+  });
+
+  test("leaves the focus on the main content when the defaults arrive after a retry", async () => {
+    let isHeld = true;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (pathname === "/api/quick-check/defaults") {
+          return isHeld ? new Promise<Response>(() => {}) : jsonResponse(makeDefaults());
+        }
+        if (pathname === "/api/aircraft/registrations") return jsonResponse(makeRegistrations());
+        if (pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    renderQuickCheck();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    isHeld = false;
+
+    await userEvent.click(retry);
+
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
   });
 
   test("says when the aircraft types shown could not be read again", async () => {
@@ -2754,4 +2787,345 @@ describe("QuickCheckPage", () => {
     expect(await screen.findByText("Could not update the aerodromes.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "LZA1" })).toBeInTheDocument();
   });
+});
+
+describe("recent quick checks which are not there", () => {
+  const list = () => screen.findByRole("region", { name: "Recent quick checks" });
+
+  function serveFlights(flights: () => Response | Promise<Response>) {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/flights") return flights();
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+  }
+
+  test("show a skeleton while they load", async () => {
+    serveFlights(() => new Promise<Response>(() => {}));
+
+    renderQuickCheck();
+
+    expect(await list()).toHaveTextContent("Loading recent quick checks...");
+  });
+
+  test("leave the focus on the main content when a retry finds none", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fails = true;
+    serveFlights(() =>
+      fails ? jsonResponse({ message: "boom" }, 400) : jsonResponse({ has_more: false, items: [] }),
+    );
+    renderQuickCheck();
+    const retry = await within(await list()).findByRole("button", { name: "Retry" });
+    fails = false;
+
+    await userEvent.click(retry);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Recent quick checks" })).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+  });
+
+  test("load again once signed in again after the session expired", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isSignedIn = true;
+    let isHeld = false;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL((input as Request).url);
+        if (pathname === "/api/me" && isSignedIn) return jsonResponse(makeMe());
+        if (pathname === "/api/flights" && isHeld) return new Promise<Response>(() => {});
+        if (pathname !== "/api/me" && pathname !== "/api/flights") {
+          return jsonResponse({ message: "not found" }, 404);
+        }
+        isSignedIn = false;
+        return jsonResponse({ message: "expired" }, 401);
+      }),
+    });
+    renderQuickCheck();
+    await waitFor(async () => expect(await list()).toHaveTextContent("your session expired"));
+
+    // signed in again in another tab, which this one notices on focus
+    isHeld = true;
+    isSignedIn = true;
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
+
+    await waitFor(async () =>
+      expect(await list()).toHaveTextContent("Loading recent quick checks..."),
+    );
+    expect(await list()).not.toHaveTextContent("not available");
+  });
+
+  test("say offline without a cached list that they are not available", async () => {
+    setOnline(false);
+    serveFlights(() => jsonResponse(SAMPLE_FLIGHTS));
+
+    renderQuickCheck();
+
+    expect(await list()).toHaveTextContent("Recent quick checks are not available offline.");
+  });
+
+  test("say with an expired session that they are not available", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    serveFlights(() => jsonResponse({ message: "expired" }, 401));
+
+    renderQuickCheck();
+
+    await waitFor(async () =>
+      expect(await list()).toHaveTextContent(
+        "Recent quick checks are not available, as your session expired.",
+      ),
+    );
+    expect(within(await list()).queryByRole("button")).not.toBeInTheDocument();
+  });
+});
+
+describe("an empty list of recent quick checks whose last read failed", () => {
+  const list = () => screen.getByRole("region", { name: "Recent quick checks" });
+
+  async function failOnEmptyList(failure: () => Response) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const server = { isFailing: false, isSignedIn: true };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL((input as Request).url);
+        if (pathname === "/api/me") {
+          return server.isSignedIn
+            ? jsonResponse(makeMe())
+            : jsonResponse({ message: "expired" }, 401);
+        }
+        if (pathname !== "/api/flights") return jsonResponse({ message: "not found" }, 404);
+        return server.isFailing ? failure() : jsonResponse({ has_more: true, items: [] });
+      }),
+    });
+    const view = renderQuickCheck();
+    await screen.findByText("Older quick checks are not shown.");
+    server.isFailing = true;
+    await act(() => view.queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY }));
+    await within(list()).findByRole("alert");
+    return server;
+  }
+
+  const boom = () => jsonResponse({ message: "boom" }, 500);
+
+  test("is not available offline, which one notice says", async () => {
+    await failOnEmptyList(boom);
+
+    act(() => setOnline(false));
+
+    expect(within(list()).getByRole("status")).toHaveTextContent(
+      "Recent quick checks are not available offline.",
+    );
+    expect(within(list()).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(list()).queryByRole("button")).not.toBeInTheDocument();
+    expect(list()).not.toHaveTextContent("cached");
+  });
+
+  test("is not available with an expired session, which one notice says", async () => {
+    const server = await failOnEmptyList(boom);
+    server.isSignedIn = false;
+
+    act(() => void window.dispatchEvent(new Event("focus")));
+
+    await waitFor(() =>
+      expect(within(list()).getByRole("status")).toHaveTextContent(
+        "Recent quick checks are not available, as your session expired.",
+      ),
+    );
+    expect(within(list()).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(list()).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("offers no Retry to a refused account, and says why", async () => {
+    await failOnEmptyList(() =>
+      jsonResponse({ message: "Forbidden", code: "account_not_allowed" }, 403),
+    );
+
+    expect(within(list()).getByRole("alert")).toHaveTextContent(
+      "Could not load recent quick checks. Your account is no longer allowed to use this app. Contact the administrator.",
+    );
+    expect(within(list()).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("does not speak of cached quick checks offline when there are none", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL((input as Request).url);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname !== "/api/flights") return jsonResponse({ message: "not found" }, 404);
+        return jsonResponse({ has_more: true, items: [] });
+      }),
+    });
+    renderQuickCheck();
+    await screen.findByText("Older quick checks are not shown.");
+
+    act(() => setOnline(false));
+
+    expect(within(list()).getByRole("status")).toHaveTextContent(
+      /^Offline, as of .*\. Reconnect to update the list\.$/,
+    );
+  });
+});
+
+describe("a read of the quick check page which failed", () => {
+  const reads: Record<string, () => unknown> = {
+    "/api/me": () => makeMe(),
+    "/api/aerodromes": () => makeAerodromes("ok"),
+    "/api/aerodromes/LZA1": () => SAMPLE_AERODROME_DETAIL,
+    "/api/quick-check/defaults": () => makeDefaults(),
+    "/api/aircraft/registrations": () => makeRegistrations(),
+    "/api/aircraft/types": () => SAMPLE_TYPES,
+    "/api/flights": () => SAMPLE_FLIGHTS,
+  };
+
+  test.each([
+    ["/api/aerodromes", "Could not load aerodromes. Please try again."],
+    ["/api/quick-check/defaults", "Could not load quick check defaults. Please try again."],
+    ["/api/aircraft/registrations", "Could not load aircraft registrations. Please try again."],
+    ["/api/aerodromes/LZA1", "Could not load the runways of LZA1. Please try again."],
+    ["/api/flights", "Could not load recent quick checks."],
+  ])("keeps what it said while %s is read again", async (failing, message) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isHeld = false;
+    let answer = () => {};
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        const read = reads[path];
+        if (path !== failing) {
+          return read ? jsonResponse(read()) : jsonResponse({ message: "not found" }, 404);
+        }
+        if (!isHeld) {
+          return jsonResponse({ message: "boom" }, 400);
+        }
+        return new Promise<Response>((resolve) => {
+          answer = () => resolve(jsonResponse(read?.()));
+        });
+      }),
+    });
+    renderQuickCheck();
+    if (failing.endsWith("/LZA1")) {
+      await userEvent.click(await screen.findByRole("button", { name: "LZA1" }));
+    }
+    const said = await screen.findByText(message, undefined, { timeout: 3_000 });
+    // of a failed runway read the title alone carries the role
+    const notice =
+      said.closest<HTMLElement>('[data-slot="run-notice"]') ??
+      (said.closest('[role="alert"]') as HTMLElement);
+    const retry = within(notice).getByRole("button");
+    isHeld = true;
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: "Retrying..." })).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
+    await act(async () => answer());
+    await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+  });
+});
+
+describe("a read of the quick check page after the session expired", () => {
+  const reads: Record<string, () => unknown> = {
+    "/api/me": () => makeMe(),
+    "/api/aerodromes": () => makeAerodromes("ok"),
+    "/api/aerodromes/LZA1": () => SAMPLE_AERODROME_DETAIL,
+    "/api/quick-check/defaults": () => makeDefaults(),
+    "/api/aircraft/registrations": () => makeRegistrations(),
+    "/api/aircraft/types": () => SAMPLE_TYPES,
+    "/api/flights": () => SAMPLE_FLIGHTS,
+  };
+
+  test("says nothing beside the aerodromes while a new session reads them", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isSignedIn = true;
+    let isExpired = false;
+    let isHeld = false;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL((input as Request).url);
+        if (pathname === "/api/me" && !isSignedIn) {
+          return jsonResponse({ message: "expired" }, 401);
+        }
+        if (pathname === "/api/aerodromes" && isHeld) return new Promise<Response>(() => {});
+        if (pathname === "/api/aerodromes" && isExpired) {
+          isSignedIn = false;
+          return jsonResponse({ message: "expired" }, 401);
+        }
+        return jsonResponse(reads[pathname]?.());
+      }),
+    });
+    const { queryClient } = renderQuickCheck();
+    await screen.findByRole("list", { name: "Reference aerodromes" });
+    isExpired = true;
+    await act(() => queryClient.invalidateQueries({ queryKey: ["aerodromes"] }));
+    const message = "Could not update the aerodromes.";
+    await screen.findByText(message);
+
+    // signed in again in another tab, which this one notices on focus
+    isHeld = true;
+    isSignedIn = true;
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
+
+    await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+  });
+
+  test.each([
+    ["/api/quick-check/defaults", "quick check defaults"],
+    ["/api/aircraft/registrations", "aircraft registrations"],
+    ["/api/aircraft/types", "the aircraft types"],
+    ["/api/aerodromes", "aerodromes"],
+    ["/api/aerodromes/LZA1", "the runways of LZA1"],
+  ])(
+    "offers no Retry for %s, and says nothing while a new session reads it",
+    async (failing, what) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let isSignedIn = true;
+      let answer = () => Promise.resolve(jsonResponse({ message: "boom" }, 400));
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async (input: RequestInfo | URL) => {
+          const { pathname } = new URL((input as Request).url);
+          if (pathname === "/api/me" && !isSignedIn) {
+            return jsonResponse({ message: "expired" }, 401);
+          }
+          return pathname === failing ? answer() : jsonResponse(reads[pathname]?.());
+        }),
+      });
+      renderQuickCheck();
+      // the page is complete, so that nothing replaces the button under the click
+      await screen.findByText("Quick check: LZA1");
+      if (failing === "/api/aerodromes/LZA1") {
+        await userEvent.click(await screen.findByRole("button", { name: "LZA1" }));
+      }
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      answer = () => {
+        isSignedIn = false;
+        return Promise.resolve(jsonResponse({ message: "expired" }, 401));
+      };
+      await userEvent.click(retry);
+      await screen.findByText(`Could not load ${what}, as your session expired.`);
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+      // signed in again in another tab, which this one notices on focus
+      answer = () => new Promise<Response>(() => {});
+      isSignedIn = true;
+      await act(async () => {});
+      act(() => void window.dispatchEvent(new Event("focus")));
+
+      await waitFor(() =>
+        expect(screen.queryByText(new RegExp(`Could not load ${what}`))).not.toBeInTheDocument(),
+      );
+    },
+  );
 });

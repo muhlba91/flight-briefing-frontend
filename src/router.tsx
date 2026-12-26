@@ -18,6 +18,7 @@ import { ErrorPage } from "@/components/error-page";
 import { FlightSubmitBanner } from "@/components/flight-submit-banner";
 import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { OfficialBriefingLink } from "@/components/official-briefing-link";
+import { RetryButton } from "@/components/retry-button";
 import { Button } from "@/components/ui/button";
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
 import { loadFlightPage } from "@/lib/flight-page";
@@ -30,7 +31,7 @@ import { LoginPage } from "@/routes/login";
 export function NotFoundPage() {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-8 text-foreground">
-      <main className="flex w-full max-w-md flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card">
+      <main className="flex w-full max-w-md flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card focus:outline-none">
         <h1 className="text-xl font-bold tracking-tight">Page not found</h1>
         <p className="text-sm text-muted-foreground">
           The requested page does not exist or has moved.
@@ -113,7 +114,7 @@ function AuthenticatedLayout() {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-background p-6 text-foreground">
         <p role="status" className="text-sm text-muted-foreground">
-          Checking session...
+          {auth.isSigningOut ? "Signing out..." : "Checking session..."}
         </p>
       </div>
     );
@@ -146,7 +147,7 @@ function AuthenticatedLayout() {
 
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-8 text-foreground">
-        <main className="flex w-full max-w-xl flex-col gap-4">
+        <main className="flex w-full max-w-xl flex-col gap-4 focus:outline-none">
           <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card">
             <div className="flex items-center gap-2 text-destructive">
               {isOffline ? (
@@ -164,16 +165,15 @@ function AuthenticatedLayout() {
               {recheck}
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
+              <RetryButton
+                variant="default"
+                isRetrying={auth.isChecking}
                 onClick={() => {
                   setHasRechecked(true);
                   void auth.refresh();
                 }}
-                className="min-h-11 px-4 font-semibold"
-              >
-                Retry
-              </Button>
+                className="px-4 font-semibold"
+              />
               {auth.isAccountRefused ? (
                 <Button
                   type="button"

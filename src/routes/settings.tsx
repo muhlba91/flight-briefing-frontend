@@ -23,6 +23,7 @@ import {
 import { LockedFields } from "@/components/locked-fields";
 import { isRegistrationEffectiveUnverified } from "@/components/profiles/aircraft-status";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
+import { WRAPPING_ITEM, WRAPPING_TRIGGER } from "@/components/route/route-select";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -43,7 +44,6 @@ import {
 import { toast } from "@/components/ui/toast";
 import {
   explainErrorCode,
-  extractErrorMessage,
   extractValidationMessages,
   isApiErrorStatus,
   isUnanswered,
@@ -51,6 +51,7 @@ import {
   saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { parseStrictInteger } from "@/lib/numbers";
 import { aircraftTypesQueryOptions, registrationsQueryOptions, saveSettings } from "@/lib/queries";
@@ -65,6 +66,7 @@ import { countThemeChoices, keepDeviceTheme, subscribeThemeChoice } from "@/lib/
 import { formatAviationTime } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const NONE_AIRCRAFT_VALUE = "__none__";
 const TIME_PREVIEW_INSTANT = new Date("2026-12-19T12:00:00Z");
@@ -224,6 +226,14 @@ export function SettingsPage() {
   );
   const choicesAtSaveRef = useRef(0);
 
+  const settingsError = useShownLoadError(settingsQuery);
+  const registrationsError = useShownLoadError(registrationsQuery);
+  const typesError = useShownLoadError(typesQuery);
+  const pinsError = useShownLoadError(pinsQuery);
+  // of the aircraft which are shown from an earlier read
+  const listError =
+    (registrationsQuery.data ? registrationsError : null) ?? (typesQuery.data ? typesError : null);
+
   const reportLateFailure = useLateFailure();
   const saveMutation = useSessionMutation<Settings, SettingsPatch>({
     mutationFn: (patch) => saveSettings(patch, queryClient),
@@ -267,25 +277,15 @@ export function SettingsPage() {
   });
 
   if (settingsQuery.isPending || !settingsQuery.data) {
-    if (settingsQuery.isError) {
+    if (settingsError !== null) {
       return (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-        >
-          <div className="flex items-center gap-2">
-            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-            <span>{extractErrorMessage(settingsQuery.error, "Could not load settings.")}</span>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void settingsQuery.refetch()}
-            className="min-h-11"
-          >
-            Retry
-          </Button>
-        </div>
+        <ReadFailedNotice
+          subject="settings"
+          hasData={false}
+          error={settingsError}
+          isRetrying={settingsQuery.isFetching}
+          onRetry={() => void settingsQuery.refetch()}
+        />
       );
     }
     return (
@@ -323,8 +323,8 @@ export function SettingsPage() {
           {
             value: inactivePreferred.id,
             label: isRegistrationEffectiveUnverified(inactivePreferred, typeById)
-              ? `${inactivePreferred.registration} (${inactivePreferred.type_code}, inactive, unverified)`
-              : `${inactivePreferred.registration} (${inactivePreferred.type_code}, inactive)`,
+              ? `${isolate(inactivePreferred.registration)} (${isolate(inactivePreferred.type_code)}, inactive, unverified)`
+              : `${isolate(inactivePreferred.registration)} (${isolate(inactivePreferred.type_code)}, inactive)`,
           },
         ]
       : []),
@@ -333,8 +333,8 @@ export function SettingsPage() {
       return {
         value: reg.id,
         label: unverified
-          ? `${reg.registration} (${reg.type_code}, unverified)`
-          : `${reg.registration} (${reg.type_code})`,
+          ? `${isolate(reg.registration)} (${isolate(reg.type_code)}, unverified)`
+          : `${isolate(reg.registration)} (${isolate(reg.type_code)})`,
       };
     }),
   ];
@@ -409,8 +409,9 @@ export function SettingsPage() {
         </p>
       </header>
 
-      {settingsQuery.isError ? (
+      {settingsError !== null ? (
         <ReadFailedNotice
+          error={settingsError}
           isRetrying={settingsQuery.isFetching}
           subject="settings"
           onRetry={() => void settingsQuery.refetch()}
@@ -429,6 +430,7 @@ export function SettingsPage() {
                 <FieldLabel htmlFor="settings-display-name">Display name</FieldLabel>
                 <Input
                   id="settings-display-name"
+                  dir="auto"
                   type="text"
                   value={draft.displayName}
                   onChange={(event) => {
@@ -699,29 +701,14 @@ export function SettingsPage() {
                   <Star className="size-4 text-star" aria-hidden="true" />
                   <span>Preferred aircraft</span>
                 </FieldLabel>
-                {registrationsQuery.isError && !registrationsQuery.data ? (
-                  <div
-                    role="alert"
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-                  >
-                    <div className="flex items-center gap-2">
-                      <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-                      <span>
-                        {extractErrorMessage(
-                          registrationsQuery.error,
-                          "Could not load aircraft registrations.",
-                        )}
-                      </span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void registrationsQuery.refetch()}
-                      className="min-h-11"
-                    >
-                      Retry
-                    </Button>
-                  </div>
+                {registrationsError !== null && !registrationsQuery.data ? (
+                  <ReadFailedNotice
+                    subject="aircraft registrations"
+                    hasData={false}
+                    error={registrationsError}
+                    isRetrying={registrationsQuery.isFetching}
+                    onRetry={() => void registrationsQuery.refetch()}
+                  />
                 ) : (
                   <Select
                     items={aircraftItems}
@@ -731,29 +718,34 @@ export function SettingsPage() {
                       updateDraft({ preferredRegistrationId: value });
                     }}
                   >
-                    <SelectTrigger id="preferred-aircraft" className="min-h-11 w-full">
+                    <SelectTrigger id="preferred-aircraft" className={WRAPPING_TRIGGER}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       {aircraftItems.map((option) => (
-                        <SelectItem key={option.value} value={option.value} className="min-h-11">
+                        <SelectItem
+                          key={option.value}
+                          value={option.value}
+                          className={WRAPPING_ITEM}
+                        >
                           {option.label}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 )}
-                {typesQuery.isError && !typesQuery.data ? (
+                {typesError !== null && !typesQuery.data ? (
                   <ReadFailedNotice
                     subject="aircraft types"
                     hasData={false}
+                    error={typesError}
                     isRetrying={typesQuery.isFetching}
                     onRetry={() => void typesQuery.refetch()}
                   />
                 ) : null}
-                {(registrationsQuery.isError && registrationsQuery.data) ||
-                (typesQuery.isError && typesQuery.data) ? (
+                {listError !== null ? (
                   <ReadFailedNotice
+                    error={listError}
                     subject="aircraft list"
                     isRetrying={registrationsQuery.isFetching || typesQuery.isFetching}
                     onRetry={() => {
@@ -844,9 +836,10 @@ export function SettingsPage() {
           <span>Station pins are currently read-only.</span>
         </div>
 
-        {pinsQuery.isError && pinsQuery.data ? (
+        {pinsError !== null && pinsQuery.data ? (
           <div className="mb-4">
             <ReadFailedNotice
+              error={pinsError}
               isRetrying={pinsQuery.isFetching}
               subject="station pins"
               onRetry={() => void pinsQuery.refetch()}
@@ -854,14 +847,15 @@ export function SettingsPage() {
           </div>
         ) : null}
 
-        {pinsQuery.isPending ? (
+        {pinsQuery.isPending && pinsError === null ? (
           <p role="status" className="text-sm text-muted-foreground">
             Loading station pins...
           </p>
-        ) : pinsQuery.isError && !pinsQuery.data ? (
+        ) : pinsError !== null && !pinsQuery.data ? (
           <ReadFailedNotice
             subject="station pins"
             hasData={false}
+            error={pinsError}
             isRetrying={pinsQuery.isFetching}
             onRetry={() => void pinsQuery.refetch()}
           />
@@ -891,7 +885,12 @@ export function SettingsPage() {
                         </span>
                       </div>
                       {pin.note ? (
-                        <span className="text-xs text-muted-foreground">{pin.note}</span>
+                        <span
+                          dir="auto"
+                          className="min-w-0 text-xs wrap-anywhere text-muted-foreground"
+                        >
+                          {pin.note}
+                        </span>
                       ) : null}
                     </li>
                   ))}

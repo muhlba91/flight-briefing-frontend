@@ -516,7 +516,7 @@ export function isImportResponse(value: unknown): value is ImportResponse {
   return isOptionalStringOrNull(value.import_id) && isOptionalImportKind(value.kind);
 }
 
-export function isValidationError(value: unknown): value is ValidationError {
+function isValidationError(value: unknown): value is ValidationError {
   return (
     isRecord(value) &&
     typeof value.message === "string" &&
@@ -629,6 +629,27 @@ export function explainErrorCode(error: unknown): string | null {
   return error instanceof ApiRequestError && error.code
     ? (CODE_MESSAGES[error.code] ?? null)
     : null;
+}
+
+// a 401 which is read again with a session is a load which runs, not one which failed
+export function isReadAgain(error: unknown, isReadingWithSession: boolean): boolean {
+  return isReadingWithSession && isApiErrorStatus(error, 401);
+}
+
+// why a first load failed, and whether trying again can help; `what` as in "your flights"
+export function describeLoadFailure(
+  error: unknown,
+  what: string,
+  isSessionExpired: boolean,
+): { text: string; canRetry: boolean } {
+  const failure = `Could not load ${what}`;
+  if (isSessionExpired || isApiErrorStatus(error, 401)) {
+    return { text: `${failure}, as your session expired.`, canRetry: false };
+  }
+  return {
+    text: `${failure}. ${explainErrorCode(error) ?? "Please try again."}`,
+    canRetry: !isApiErrorCode(error, "account_not_allowed"),
+  };
 }
 
 // the backend and gateways send these where they have no sentence

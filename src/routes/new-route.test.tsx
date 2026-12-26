@@ -56,6 +56,8 @@ interface Server {
   isRefused?: boolean;
   isSignedOut?: boolean;
   isListBroken?: boolean;
+  // answers a broken list instead of the server error
+  brokenList?: () => Response | Promise<Response>;
   aircraft: ReturnType<typeof registration>[];
 }
 
@@ -96,7 +98,9 @@ async function open(overrides?: Partial<Server>, path = "/new-route") {
           : jsonResponse(server.me);
       }
       const isList = ["/api/aircraft/registrations", "/api/aerodromes"].includes(pathname);
-      if (isList && server.isListBroken) return jsonResponse({ message: "x" }, 500);
+      if (isList && server.isListBroken) {
+        return server.brokenList?.() ?? jsonResponse({ message: "x" }, 500);
+      }
       if (pathname === "/api/routes/preview") {
         const body = await request.json();
         previews.push(body);
@@ -280,6 +284,29 @@ describe("the preview", () => {
     await view.user.click(screen.getByRole("button", { name: "Try again" }));
 
     await screen.findByRole("region", { name: "Route" });
+  });
+
+  test("keeps only the failure card while the first preview is tried again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isHeld = false;
+    const view = await open({
+      preview: () =>
+        isHeld
+          ? new Promise<Response>(() => {})
+          : jsonResponse({ message: "x", code: "request_timeout" }, 408),
+    });
+    await choose(view);
+    await screen.findByRole("alert");
+    isHeld = true;
+
+    await view.user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("button", { name: "Retrying..." })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Sending the request took too long");
+    expect(screen.queryByText("Reading the route...")).not.toBeInTheDocument();
   });
 
   test("shows a past ETD of the file without taking it over", async () => {
@@ -617,6 +644,25 @@ describe("the creation", () => {
     await act(async () => release?.());
 
     expect(await screen.findByText("Weather check started for Alpha - Bravo.")).toBeInTheDocument();
+  });
+
+  test("closes off a title from right to left in the notice of the start", async () => {
+    let release: (() => void) | undefined;
+    const view = await imported({
+      create: () =>
+        new Promise<Response>((resolve) => {
+          release = () => resolve(accepted(makeRouteFlight({ title: "\u05D0\u05D1" })));
+        }),
+    });
+    await view.user.click(createButton());
+    await waitFor(() => expect(release).toBeDefined());
+    await act(() => view.appRouter.navigate({ to: "/" }));
+
+    await act(async () => release?.());
+
+    expect(
+      await screen.findByText("Weather check started for \u2068\u05D0\u05D1\u2069."),
+    ).toBeInTheDocument();
   });
 
   test("leaves nothing of the route for another user", async () => {
@@ -1311,9 +1357,11 @@ describe("what a failure says", () => {
     const view = await imported({ isListBroken: true });
 
     expect(
-      await screen.findByText("Could not load the aircraft registrations."),
+      await screen.findByText("Could not load the aircraft registrations. Please try again."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Could not load the aerodromes.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Could not load the aerodromes. Please try again."),
+    ).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Aircraft" })).toHaveTextContent("ZZ-TST1");
     expect(view.previews).toHaveLength(1);
   });
@@ -1831,4 +1879,31 @@ describe("a quick check refused for an ended session", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText(/sign in again/i).length).toBeGreaterThan(0);
   });
+});
+
+describe("a list which a new session reads again", () => {
+  test.each(["aircraft registrations", "aerodromes"])(
+    "does not say that the %s could not be loaded",
+    async (subject) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const view = await imported({ isListBroken: true });
+      const message = new RegExp(`Could not load the ${subject}`);
+      await screen.findByText(message);
+      view.server.isSignedOut = true;
+      view.server.brokenList = () => jsonResponse({ message: "expired" }, 401);
+      // both at once, as the first answer takes the other button away
+      for (const retry of screen.getAllByRole("button", { name: "Retry" })) {
+        fireEvent.click(retry);
+      }
+      await screen.findByText(`Could not load the ${subject}, as your session expired.`);
+
+      // signed in again in another tab, which this one notices on focus
+      view.server.brokenList = () => new Promise<Response>(() => {});
+      view.server.isSignedOut = false;
+      await act(async () => {});
+      act(() => void window.dispatchEvent(new Event("focus")));
+
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+    },
+  );
 });

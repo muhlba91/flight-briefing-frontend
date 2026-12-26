@@ -10,7 +10,6 @@ import {
   putPersonalMinima,
 } from "@/api";
 import { LockedFields } from "@/components/locked-fields";
-import { formatRevisionTime } from "@/components/profiles/aircraft-status";
 import {
   MessageList,
   PlausibilityWarningsBanner,
@@ -23,7 +22,6 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import {
   explainErrorCode,
-  extractErrorMessage,
   extractValidationMessages,
   isApiErrorCode,
   isApiErrorStatus,
@@ -35,8 +33,10 @@ import {
 import { closeErrorToast } from "@/lib/error-toast";
 import { parseFiniteNumber, parseStrictInteger } from "@/lib/numbers";
 import { PERSONAL_MINIMA_QUERY_KEY } from "@/lib/query-keys";
+import { tryFormatAviationDateTime } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 interface MinimaDraftStrings {
   ceiling_aal_green_min_ft: string;
@@ -141,7 +141,7 @@ function validateRequiredFloat(
   return value;
 }
 
-export function validateMinimaDraft(draft: MinimaDraftStrings): {
+function validateMinimaDraft(draft: MinimaDraftStrings): {
   data: PersonalMinimaData | null;
   fieldErrors: MinimaFieldErrors;
 } {
@@ -275,6 +275,8 @@ export function PersonalMinimaPanel({
     queryFn: async ({ signal }) => unwrapApiResult(await getPersonalMinima({ signal })),
   });
 
+  const loadError = useShownLoadError(minimaQuery);
+
   const [editedState, setEditedState] = useState<{
     draft: MinimaDraftStrings;
     baseRevNo: number;
@@ -314,22 +316,15 @@ export function PersonalMinimaPanel({
   });
 
   if (minimaQuery.isPending || !minimaQuery.data) {
-    if (minimaQuery.isError) {
+    if (loadError !== null) {
       return (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-        >
-          <span>{extractErrorMessage(minimaQuery.error, "Could not load personal minima.")}</span>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void minimaQuery.refetch()}
-            className="min-h-11"
-          >
-            Retry
-          </Button>
-        </div>
+        <ReadFailedNotice
+          subject="personal minima"
+          hasData={false}
+          error={loadError}
+          isRetrying={minimaQuery.isFetching}
+          onRetry={() => void minimaQuery.refetch()}
+        />
       );
     }
     return (
@@ -402,8 +397,9 @@ export function PersonalMinimaPanel({
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
       <LockedFields isLocked={saveMutation.isPending}>
-        {minimaQuery.isError ? (
+        {loadError !== null ? (
           <ReadFailedNotice
+            error={loadError}
             isRetrying={minimaQuery.isFetching}
             subject="personal minima"
             onRetry={() => void minimaQuery.refetch()}
@@ -425,7 +421,7 @@ export function PersonalMinimaPanel({
               <span className="rounded-full border border-border bg-surface-subtle px-2 py-0.5 font-semibold text-foreground">
                 rev {currentRevision.rev_no}
               </span>
-              <span>{formatRevisionTime(currentRevision.created_at, timeDisplay)}</span>
+              <span>{tryFormatAviationDateTime(currentRevision.created_at, timeDisplay)}</span>
             </div>
           </div>
 

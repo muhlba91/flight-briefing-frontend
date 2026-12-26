@@ -24,15 +24,16 @@ import {
   sessionExpiredFailure,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 function formatTargetName(target: DeleteTarget): string {
   if (target.kind === "registration") {
-    return target.item.registration;
+    return isolate(target.item.registration);
   }
-  return `${target.item.code}: ${target.item.name}`;
+  return `${isolate(target.item.code)}: ${isolate(target.item.name)}`;
 }
 
 // for a failure which comes when the page is gone, with its dialog
@@ -124,11 +125,30 @@ function DeleteAircraftDialogBody({
   return (
     <DialogContent className="sm:max-w-md" showCloseButton={!deleteMutation.isPending}>
       <DialogHeader>
-        <DialogTitle>Delete {label}</DialogTitle>
+        <DialogTitle>
+          Delete{" "}
+          {target.kind === "registration" ? (
+            <bdi>{target.item.registration}</bdi>
+          ) : (
+            <>
+              <bdi>{target.item.code}</bdi>: <bdi>{target.item.name}</bdi>
+            </>
+          )}
+        </DialogTitle>
         <DialogDescription>
-          {target.kind === "registration"
-            ? `Remove registration ${target.item.registration} (${target.item.type_code}) from your aircraft list, pickers, and preferred aircraft setting.`
-            : `Remove aircraft type ${target.item.code} (${target.item.name}) from your aircraft list. Types with active or inactive registrations cannot be deleted until those registrations are removed.`}
+          {target.kind === "registration" ? (
+            <>
+              Remove registration <bdi>{target.item.registration}</bdi> (
+              <bdi>{target.item.type_code}</bdi>) from your aircraft list, pickers, and preferred
+              aircraft setting.
+            </>
+          ) : (
+            <>
+              Remove aircraft type <bdi>{target.item.code}</bdi> (<bdi>{target.item.name}</bdi>)
+              from your aircraft list. Types with active or inactive registrations cannot be deleted
+              until those registrations are removed.
+            </>
+          )}
         </DialogDescription>
       </DialogHeader>
 
@@ -140,14 +160,16 @@ function DeleteAircraftDialogBody({
           >
             <div className="flex items-start gap-2 font-semibold">
               <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span>{deleteError}</span>
+              <span className="min-w-0 wrap-anywhere">{deleteError}</span>
             </div>
             {blockingRegistrations.length > 0 ? (
               <div className="pl-6 text-xs">
                 <p className="font-medium">Delete these registrations first:</p>
                 <ul className="mt-1 list-disc pl-4 font-mono">
                   {blockingRegistrations.map((regName) => (
-                    <li key={regName}>{regName}</li>
+                    <li key={regName} dir="auto" className="wrap-anywhere">
+                      {regName}
+                    </li>
                   ))}
                 </ul>
               </div>
@@ -175,7 +197,13 @@ function DeleteAircraftDialogBody({
           className="min-h-11 gap-2 font-semibold"
         >
           <Trash2 className="size-4" aria-hidden="true" />
-          <span>{deleteMutation.isPending ? "Deleting..." : `Delete ${label}`}</span>
+          <span>
+            {deleteMutation.isPending
+              ? "Deleting..."
+              : target.kind === "registration"
+                ? "Delete registration"
+                : "Delete aircraft type"}
+          </span>
         </Button>
       </DialogFooter>
     </DialogContent>
