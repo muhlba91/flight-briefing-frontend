@@ -3,17 +3,9 @@ import type { AddressInfo } from "node:net";
 
 import { expect, test } from "./fixtures.ts";
 
-test("the form, its data, the fonts and the map work offline", async ({
-  page,
-  context,
-  findings,
-}) => {
-  await page.goto("/form");
-  await page.getByRole("combobox", { name: "Departure" }).fill("Alp");
-  await page.getByRole("option", { name: "Alpha Field" }).click();
-  await page.getByRole("textbox", { name: "Fuel (liters)" }).fill("60");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Alpha Field, Local, 60 l")).toBeVisible();
+test("the app shell, the fonts and the map work offline", async ({ page, context, findings }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Flights", exact: true })).toBeVisible();
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
@@ -21,7 +13,8 @@ test("the form, its data, the fonts and the map work offline", async ({
   await context.setOffline(true);
   await page.reload();
 
-  await expect(page.getByText("Alpha Field, Local, 60 l")).toBeVisible();
+  // the service worker served the app again
+  await expect(page.getByRole("heading", { name: "Flights", exact: true })).toBeVisible();
   const loaded = await page.evaluate(async () => {
     const fonts = await Promise.all([
       document.fonts.load('16px "Inter Variable"'),

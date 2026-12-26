@@ -3591,23 +3591,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"dexie-react-hooks@npm:4.4.0":
-  version: 4.4.0
-  resolution: "dexie-react-hooks@npm:4.4.0"
-  peerDependencies:
-    dexie: ">=4.2.0-alpha.1 <5.0.0"
-    react: ">=16"
-  checksum: 10c0/78c8dfb294868e805efa888e2ea88fa3489f9883fcaaa3c744540f06f7d2d904dd2e0b9e616038fb366e4d2f3d9f80bf27442e2a702e3bbe8731ff7ecaedf3dc
-  languageName: node
-  linkType: hard
-
-"dexie@npm:4.4.7":
-  version: 4.4.7
-  resolution: "dexie@npm:4.4.7"
-  checksum: 10c0/5de6b45d928d61f8fd77dbb92ff206928007392c92c5500486655d2bed918eefb2c00ec07a932488bc09948463f91e7679607b241e2cd51930721a6e294da06c
-  languageName: node
-  linkType: hard
-
 "diff@npm:^8.0.2":
   version: 8.0.4
   resolution: "diff@npm:8.0.4"
@@ -4072,8 +4055,6 @@ __metadata:
     "@vitejs/plugin-react": "npm:6.4.0"
     class-variance-authority: "npm:0.7.1"
     cn: "npm:0.5.2"
-    dexie: "npm:4.4.7"
-    dexie-react-hooks: "npm:4.4.0"
     jsdom: "npm:31.3.0"
     lucide-react: "npm:1.96.0"
     maplibre-gl: "npm:6.23.1"

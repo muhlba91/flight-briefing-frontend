@@ -331,11 +331,6 @@ const routeTree = rootRoute.addChildren([
       path: "/map",
       component: lazyRouteComponent(() => import("@/routes/map"), "MapPage"),
     }),
-    createRoute({
-      getParentRoute: () => authenticatedRoute,
-      path: "/form",
-      component: lazyRouteComponent(() => import("@/routes/form"), "FormPage"),
-    }),
   ]),
 ]);
 

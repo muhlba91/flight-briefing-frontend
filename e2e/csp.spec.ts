@@ -56,24 +56,18 @@ test("overlays and tabs stay within the policy", async ({ page, findings }) => {
   expect(findings).toEqual(clean);
 });
 
-test("the form validates, saves and undoes within the policy", async ({ page, findings }) => {
-  await page.goto("/form");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("select a departure")).toBeVisible();
-  await expect(page.getByText("enter the fuel in liters")).toBeVisible();
+test("comboboxes, a form and a toast stay within the policy", async ({ page, findings }) => {
+  await page.goto("/settings");
+  await page.getByRole("combobox", { name: "Distance" }).click();
+  await page.getByRole("option").first().click();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Settings saved")).toBeVisible();
 
-  await page.getByRole("combobox", { name: "Departure" }).fill("Bra");
-  await page.getByRole("option", { name: "Bravo Field" }).click();
-  await page.getByRole("combobox", { name: "Flight type" }).click();
-  await page.getByRole("option", { name: "Cross country" }).click();
-  await page.getByRole("textbox", { name: "Fuel (liters)" }).fill("80");
-  await page.getByRole("button", { name: "Save" }).click();
-
-  const saved = page.getByRole("region", { name: "Saved plans" });
-  await expect(saved.getByText("Bravo Field, Cross country, 80 l")).toBeVisible();
-  await page.getByRole("button", { name: "Undo" }).click();
-  await expect(saved.getByText("None yet")).toBeVisible();
-  await expect(page.getByText("Saved on this device")).toHaveCount(0);
+  await page.goto("/quick-check");
+  await page.getByRole("button", { name: "LZA1", exact: true }).click();
+  await page.getByLabel("ETD (UTC)").fill("");
+  await page.getByRole("button", { name: "Run quick check" }).click();
+  await expect(page.getByRole("alert").first()).toBeVisible();
 
   expect(findings).toEqual(clean);
 });
