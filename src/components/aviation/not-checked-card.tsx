@@ -57,6 +57,7 @@ const REASON_TAGS: Readonly<Record<NotCheckedReason, string>> = {
   unknown_group: "Unknown group",
   not_yet_available: "Not yet available",
   not_provided: "Not provided",
+  not_rated: "Not rated",
 };
 
 function formatExplanation(item: AppNotCheckedItem, timeDisplay: TimeDisplay): string {
@@ -84,6 +85,8 @@ function formatExplanation(item: AppNotCheckedItem, timeDisplay: TimeDisplay): s
       return "Station or forecast window not yet open";
     case "not_provided":
       return "Not supplied for this briefing";
+    case "not_rated":
+      return "Reported hazard without a check of its own";
   }
 }
 

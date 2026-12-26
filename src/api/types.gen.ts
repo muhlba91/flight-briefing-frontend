@@ -803,7 +803,10 @@ export type StationCategory = 'own' | 'reference' | 'distant_proxy';
 
 export type InputStatus = 'ok' | 'missing' | 'stale' | 'not_yet_available' | 'failed' | 'not_provided';
 
-export type NotCheckedReason = 'later_phase' | 'missing' | 'stale' | 'unknown_group' | 'not_yet_available' | 'not_provided';
+/**
+ * `not_rated`: a reported hazard which no check rates
+ */
+export type NotCheckedReason = 'later_phase' | 'missing' | 'stale' | 'unknown_group' | 'not_yet_available' | 'not_provided' | 'not_rated';
 
 export type SnapshotTrigger = 'create' | 'refresh' | 'edit' | 'scheduled';
 
