@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { serverNow } from "@/lib/api-client";
 import { formatDataAge } from "@/lib/time";
 
-export interface BeforeYouGoCardProps {
+interface BeforeYouGoCardProps {
   oldestInputAt?: string | null;
   etdUtc?: string | null;
   deviceNow: Date;

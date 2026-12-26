@@ -1,6 +1,6 @@
 // What one tab tells the others of this browser about the session: the kind of event only, never a
 // name, a token or an id.
-export type SessionMessage = "signed_out" | "session_changed";
+type SessionMessage = "signed_out" | "session_changed";
 
 let channel: BroadcastChannel | null = null;
 

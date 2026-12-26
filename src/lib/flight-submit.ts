@@ -26,12 +26,12 @@ import {
   REGISTRATIONS_QUERY_KEY,
 } from "@/lib/query-keys";
 
-export type FlightSubmitStatus =
+type FlightSubmitStatus =
   "idle" | "pending" | "succeeded" | "failed" | "timed_out" | "unanswered" | "offline_aborted";
 
-export type FlightSubmitErrorKind = "validation" | "timeout" | "offline" | "error";
+type FlightSubmitErrorKind = "validation" | "timeout" | "offline" | "error";
 
-export interface FlightSubmitState {
+interface FlightSubmitState {
   status: FlightSubmitStatus;
   icao: string | null;
   etdUtc: string | null;
@@ -42,7 +42,7 @@ export interface FlightSubmitState {
   reconnectedAfterOfflineAbort: boolean;
 }
 
-export interface StartQuickCheckSubmitInput {
+interface StartQuickCheckSubmitInput {
   targetAerodrome: string;
   etdUtc: string;
   etdBeforeMin: number;
@@ -51,7 +51,7 @@ export interface StartQuickCheckSubmitInput {
   queryClient: QueryClient;
 }
 
-export interface FlightSubmitRequest {
+interface FlightSubmitRequest {
   icao: string | null;
   etdUtc: string;
   // what the messages call the thing which is created

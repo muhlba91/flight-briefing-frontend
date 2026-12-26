@@ -113,7 +113,7 @@ export function StationProgress({
   );
 }
 
-export interface RunNoticeProps {
+interface RunNoticeProps {
   title: string;
   detail?: ReactNode;
   actions?: ReactNode;

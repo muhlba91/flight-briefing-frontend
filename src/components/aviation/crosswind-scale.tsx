@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import { useId } from "react";
 
-export interface CrosswindScaleProps {
+interface CrosswindScaleProps {
   steadyKt: number;
   steadyDisplayKt?: number;
   gustKt?: number | null;

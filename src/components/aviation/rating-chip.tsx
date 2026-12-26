@@ -3,7 +3,7 @@ import { TriangleAlert } from "lucide-react";
 
 import type { AppRatingSubType, Rating } from "./types";
 
-export interface RatingChipProps {
+interface RatingChipProps {
   rating: Rating;
   subType?: AppRatingSubType | null;
   exceedsRed?: boolean;
@@ -13,7 +13,7 @@ export interface RatingChipProps {
   className?: string;
 }
 
-export interface DirectionChipProps {
+interface DirectionChipProps {
   rating: Rating;
   subType?: AppRatingSubType | null;
   hasExceedsRed?: boolean;

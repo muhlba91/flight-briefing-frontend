@@ -5,7 +5,7 @@ import { resolveEffectiveFindingRating } from "@/lib/briefing-trust";
 import { RatingChip } from "./rating-chip";
 import type { Finding } from "./types";
 
-export interface RatingCountChipsProps {
+interface RatingCountChipsProps {
   findings: readonly Finding[];
   deviceNow?: Date;
   isClockBehind?: boolean;
