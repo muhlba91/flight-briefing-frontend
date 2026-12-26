@@ -22,7 +22,7 @@ import {
 } from "./types";
 import { RunwayWindDial } from "./wind-dial";
 
-export interface AerodromeBlockProps {
+interface AerodromeBlockProps {
   id?: string;
   icao: string;
   // the rating of the aerodrome from a route briefing, instead of the one of its first check
@@ -229,7 +229,9 @@ export function AerodromeBlock({
             ) : null}
             <span className="font-mono text-base font-bold text-foreground">{icao}</span>
             {name ? (
-              <span className="min-w-0 text-sm wrap-anywhere text-muted-foreground">{name}</span>
+              <span dir="auto" className="min-w-0 text-sm wrap-anywhere text-muted-foreground">
+                {name}
+              </span>
             ) : null}
           </div>
           {etaLabel ? (

@@ -7,6 +7,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+// long names wrap instead of being cut
+export const WRAPPING_TRIGGER =
+  "min-h-11 w-full whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:wrap-anywhere";
+export const WRAPPING_ITEM = "min-h-11 *:shrink! *:wrap-anywhere *:whitespace-normal!";
+
 export function RouteSelect({
   id,
   label,
@@ -43,22 +48,17 @@ export function RouteSelect({
           }
         }}
       >
-        {/* long names wrap instead of being cut */}
         <SelectTrigger
           id={id}
           aria-describedby={describedBy || undefined}
           aria-invalid={Boolean(error)}
-          className="min-h-11 w-full whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:wrap-anywhere"
+          className={WRAPPING_TRIGGER}
         >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
-            <SelectItem
-              key={option.value}
-              value={option.value}
-              className="min-h-11 *:shrink! *:wrap-anywhere *:whitespace-normal!"
-            >
+            <SelectItem key={option.value} value={option.value} className={WRAPPING_ITEM}>
               {option.label}
             </SelectItem>
           ))}

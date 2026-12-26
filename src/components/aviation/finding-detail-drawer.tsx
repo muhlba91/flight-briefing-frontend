@@ -19,6 +19,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { isolate } from "@/lib/bidi";
 import { resolveEffectiveFindingRating } from "@/lib/briefing-trust";
 import { formatSubject } from "@/lib/flights";
 import { ROLE_LABELS } from "@/lib/route-briefing";
@@ -39,7 +40,7 @@ import {
 } from "./types";
 import { useMediaQuery } from "./use-media-query";
 
-export interface FindingDetailDrawerProps {
+interface FindingDetailDrawerProps {
   finding: Finding | null;
   inputs: readonly SnapshotInput[];
   missingInputs?: readonly InputsStatusMissingItem[];
@@ -271,8 +272,8 @@ export function FindingDetailDrawer({
   const role = activeFinding?.subject_role;
   const subject =
     role && role !== "quick_check"
-      ? `${ROLE_LABELS[role]} ${formatSubject(activeFinding.subject)}`
-      : activeFinding?.subject;
+      ? `${ROLE_LABELS[role]} ${isolate(formatSubject(activeFinding.subject))}`
+      : isolate(activeFinding?.subject ?? "");
   const title = activeFinding
     ? `${getCheckLabel(activeFinding.check_code)} · ${subject}`
     : "Finding details";

@@ -1,13 +1,14 @@
 import { cn } from "cn";
 import { AlertCircle, ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 
 export const UNVERIFIED_AIRCRAFT_MESSAGE =
   "Aircraft profile unverified: verify against POH/weighing report";
 
-export interface UnverifiedBannerProps {
-  registration?: string;
+interface UnverifiedBannerProps {
+  registration?: ReactNode;
   onReview?: () => void;
   reviewLabel?: string;
   className?: string;
@@ -35,8 +36,10 @@ export function UnverifiedBanner({
       </span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
         {registration ? (
-          <span className="inline-flex items-center gap-1.5">
-            <span className="font-mono text-xs font-semibold text-foreground">{registration}</span>
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <bdi className="min-w-0 font-mono text-xs font-semibold wrap-anywhere text-foreground">
+              {registration}
+            </bdi>
             <span className="rounded-full border border-dashed border-muted-foreground px-1.5 py-0 text-[11px] font-semibold text-foreground">
               unverified
             </span>

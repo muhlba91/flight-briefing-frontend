@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, WifiOff, X } from "lucide-react";
 import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
+import { isolate } from "@/lib/bidi";
 import {
   quickCheckSubmit,
   registerSubmitBanner,
@@ -11,7 +12,7 @@ import {
   useRouteSubmitState,
 } from "@/lib/flight-submit";
 
-export interface FlightSubmitBannerProps {
+interface FlightSubmitBannerProps {
   activePath: string;
 }
 
@@ -33,7 +34,7 @@ function StartedNotice({
     >
       <div className="flex min-w-0 items-center gap-2">
         <CheckCircle2 className="size-4 shrink-0 text-info-icon" aria-hidden="true" />
-        <span className="min-w-0 font-semibold wrap-anywhere">{`Weather check started for ${label}.`}</span>
+        <span className="min-w-0 font-semibold wrap-anywhere">{`Weather check started for ${isolate(label)}.`}</span>
       </div>
       <div className="flex items-center gap-2">
         <Link

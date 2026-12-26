@@ -104,6 +104,55 @@ function useMergedRef<T>(
   );
 }
 
+// what cannot keep the focus, even while the document still names it as focused
+function isUnfocusable(element: Element): boolean {
+  return element.matches(":disabled") || element.closest("[hidden]") !== null;
+}
+
+// a pending request disables, hides or removes what has the focus, which then falls to the page. The popup
+// takes it, so that it stays in the dialog
+function useHeldFocus(): (node: HTMLDivElement | null) => void {
+  const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!container) {
+      return;
+    }
+    let last = container.contains(document.activeElement) ? document.activeElement : null;
+    const handleFocus = (event: FocusEvent) => {
+      last = event.target as Element;
+    };
+    const observer = new MutationObserver(() => {
+      // a closing dialog gives the focus back to the page
+      if (!last || container.hasAttribute("data-closed")) {
+        return;
+      }
+      const active = document.activeElement;
+      const isStuck = active !== null && container.contains(active) && isUnfocusable(active);
+      // elsewhere it was moved on purpose, as into the list of a select
+      const isDropped =
+        (active === null || active === document.body) &&
+        (!container.contains(last) || isUnfocusable(last));
+      if (isStuck || isDropped) {
+        container.focus({ preventScroll: true });
+      }
+    });
+    container.addEventListener("focusin", handleFocus);
+    observer.observe(container, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["disabled", "hidden"],
+    });
+    return () => {
+      container.removeEventListener("focusin", handleFocus);
+      observer.disconnect();
+    };
+  }, [container]);
+
+  return setContainer;
+}
+
 const DialogOpenContext = React.createContext<boolean | undefined>(undefined);
 
 function Dialog({ open, ...props }: DialogPrimitive.Root.Props) {
@@ -114,16 +163,8 @@ function Dialog({ open, ...props }: DialogPrimitive.Root.Props) {
   );
 }
 
-function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
-  return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
-}
-
 function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
   return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
-}
-
-function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
-  return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
 function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) {
@@ -153,7 +194,9 @@ function DialogContent({
   const trapRef = usePopupFocusTrap();
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const innerRef = useMergedRef(contentRef, ref);
-  const popupRef = useMergedRef(trapRef, innerRef);
+  const heldRef = useHeldFocus();
+  const trappedRef = useMergedRef(trapRef, heldRef);
+  const popupRef = useMergedRef(trappedRef, innerRef);
 
   const resolvedInitialFocus: DialogPrimitive.Popup.Props["initialFocus"] =
     initialFocus ??
@@ -164,18 +207,6 @@ function DialogContent({
       }
       return interactionType === "touch" ? node : true;
     });
-
-  // a pending request takes the close button away and disables what may have had the focus
-  const hadCloseButton = React.useRef(showCloseButton);
-  React.useEffect(() => {
-    const node = contentRef.current;
-    const active = document.activeElement;
-    const isFocusLost = !node?.contains(active) || active?.matches(":disabled");
-    if (hadCloseButton.current && !showCloseButton && isFocusLost) {
-      node?.focus();
-    }
-    hadCloseButton.current = showCloseButton;
-  }, [showCloseButton]);
 
   React.useLayoutEffect(() => {
     if (isOpen === false) {
@@ -284,7 +315,7 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-base leading-none font-medium", className)}
+      className={cn("text-base leading-snug font-medium wrap-anywhere", className)}
       {...props}
     />
   );
@@ -295,7 +326,7 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+        "text-sm wrap-anywhere text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
         className,
       )}
       {...props}
@@ -306,15 +337,11 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
 export {
   Dialog,
   DialogBody,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogOverlay,
-  DialogPortal,
   DialogTitle,
-  DialogTrigger,
   useMergedRef,
   usePopupFocusTrap,
 };

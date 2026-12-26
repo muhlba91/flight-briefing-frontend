@@ -594,6 +594,26 @@ describe("an edit of an aircraft which is gone", () => {
     return onReload;
   }
 
+  test("closes off the names of a type in its options", async () => {
+    const type = { ...makeTypeWithCompanions(), name: "\u05D0\u05D1" };
+    open(() => (
+      <RegistrationEditorDialog
+        open={true}
+        editing={null}
+        types={[type]}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onReload={vi.fn()}
+      />
+    ));
+
+    await userEvent.click(screen.getByRole("combobox", { name: /type/i }));
+
+    expect(
+      await screen.findByRole("option", { name: `${type.code} (\u2068${type.name}\u2069)` }),
+    ).toBeInTheDocument();
+  });
+
   test.each([
     [
       "PA-28-TST",
@@ -615,6 +635,20 @@ describe("an edit of an aircraft which is gone", () => {
         <RegistrationEditorDialog
           open={true}
           editing={makeRegistrationWithCompanions()}
+          types={[makeTypeWithCompanions()]}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onReload={onReload}
+        />
+      ),
+    ],
+    [
+      "\u2068\u05D0\u05D1\u2069",
+      "Save registration",
+      (onReload: () => void) => (
+        <RegistrationEditorDialog
+          open={true}
+          editing={{ ...makeRegistrationWithCompanions(), registration: "\u05D0\u05D1" }}
           types={[makeTypeWithCompanions()]}
           onClose={vi.fn()}
           onSaved={vi.fn()}

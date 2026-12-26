@@ -36,7 +36,9 @@ function Line({ role, subject, times }: { role: string; subject: string; times: 
       <span className="text-[11px] font-bold tracking-[0.06em] text-muted-foreground uppercase">
         {role}
       </span>{" "}
-      <span className="font-mono text-sm font-bold text-foreground">{subject}</span>
+      <span dir="auto" className="font-mono text-sm font-bold text-foreground">
+        {subject}
+      </span>
       <span className="block font-mono text-xs text-muted-foreground">{times}</span>
     </span>
   );

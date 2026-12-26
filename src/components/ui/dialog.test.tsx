@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, test } from "vitest";
 
@@ -153,5 +153,73 @@ describe("Dialog layout and scroll reset", () => {
     expect(reopenedBody).not.toBeNull();
     expect(reopenedBody?.scrollTop).toBe(0);
     expect(reopenedDialog.scrollTop).toBe(0);
+  });
+});
+
+function Held({ state = "ready" }: { state?: "ready" | "disabled" | "busy" | "gone" | "hidden" }) {
+  return (
+    <>
+      <button type="button">Outside</button>
+      <Dialog open={true}>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>Held</DialogTitle>
+          {state === "gone" ? null : (
+            <Button
+              disabled={state === "disabled" || state === "busy"}
+              focusableWhenDisabled={state === "busy"}
+              hidden={state === "hidden"}
+            >
+              Send
+            </Button>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+describe("Dialog focus", () => {
+  async function focusSend() {
+    const view = render(<Held />);
+    const send = await screen.findByRole("button", { name: "Send" });
+    // after the dialog has placed its first focus
+    await waitFor(() => expect(screen.getByRole("dialog")).toContainElement(focused()));
+    act(() => send.focus());
+    return view;
+  }
+
+  const focused = () => document.activeElement as HTMLElement;
+
+  test.each(["disabled", "gone", "hidden"] as const)(
+    "takes the focus of a button which is %s",
+    async (state) => {
+      const view = await focusSend();
+
+      view.rerender(<Held state={state} />);
+
+      await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
+    },
+  );
+
+  test("leaves the focus on a disabled button which stays focusable", async () => {
+    const view = await focusSend();
+
+    view.rerender(<Held state="busy" />);
+    // the observer reports before the next task
+    await act(async () => {});
+
+    expect(screen.getByRole("button", { name: "Send" })).toHaveFocus();
+  });
+
+  test("leaves the focus where it was moved outside, as into the list of a select", async () => {
+    const view = await focusSend();
+    // hidden from screen readers while the dialog is open
+    const outside = screen.getByRole("button", { name: "Outside", hidden: true });
+    act(() => outside.focus());
+
+    view.rerender(<Held state="gone" />);
+    await act(async () => {});
+
+    expect(outside).toHaveFocus();
   });
 });
