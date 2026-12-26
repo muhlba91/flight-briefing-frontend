@@ -3,14 +3,16 @@ import { useEffect, useRef } from "react";
 
 import type { FlightDetail, FlightSummary } from "@/api";
 import { FlightListRow } from "@/components/aviation/flight-list-row";
-import { Button } from "@/components/ui/button";
-import { serverNow, toServerTimeMs } from "@/lib/api-client";
-import { type OnlineFailureState, resolveListTrust } from "@/lib/briefing-trust";
-import { focusAlertIfSafe } from "@/lib/focus";
+import { RetryButton } from "@/components/retry-button";
+import { describeLoadFailure, isApiErrorCode, serverNow, toServerTimeMs } from "@/lib/api-client";
+import { type OnlineFailureState, resolveListState, resolveListTrust } from "@/lib/briefing-trust";
+import { focusAlertIfSafe, focusMain } from "@/lib/focus";
 import { formatDataAge, type TimeDisplay } from "@/lib/time";
 
-export interface RecentQuickChecksProps {
-  flights: readonly FlightSummary[];
+interface RecentQuickChecksProps {
+  // undefined while the list was never read
+  flights: readonly FlightSummary[] | undefined;
+  loadError?: unknown;
   // the list of flights holds only the newest ones
   hasMore?: boolean;
   deviceNow: Date;
@@ -21,7 +23,8 @@ export interface RecentQuickChecksProps {
   listFailure?: OnlineFailureState | null;
   isOffline?: boolean;
   isSessionExpired?: boolean;
-  isRefetching?: boolean;
+  isFetching?: boolean;
+  isPaused?: boolean;
   lastUpdatedAt?: number;
   onRetry?: () => void;
 }
@@ -38,7 +41,8 @@ function tryFormatCachedAge(timestampMs: number | undefined, deviceNow: Date): s
 }
 
 export function RecentQuickChecks({
-  flights,
+  flights: readFlights,
+  loadError = null,
   hasMore = false,
   deviceNow,
   timeDisplay,
@@ -48,7 +52,8 @@ export function RecentQuickChecks({
   listFailure = null,
   isOffline = false,
   isSessionExpired = false,
-  isRefetching = false,
+  isFetching = false,
+  isPaused = false,
   lastUpdatedAt,
   onRetry,
 }: RecentQuickChecksProps) {
@@ -66,11 +71,20 @@ export function RecentQuickChecks({
     listFailure,
   });
 
+  const listState = resolveListState(
+    readFlights?.length,
+    loadError,
+    listTrust,
+    isPaused,
+    isFetching && !isSessionExpired,
+  );
+  const flights = readFlights ?? [];
+
   useEffect(() => {
     if (!userRetryRef.current) {
       return;
     }
-    if (isRefetching) {
+    if (isFetching) {
       focusAlertIfSafe(errorBannerRef.current);
       return;
     }
@@ -80,16 +94,28 @@ export function RecentQuickChecks({
     } else if (listTrust.bannerMode === "offline") {
       focusAlertIfSafe(offlineBannerRef.current);
     } else {
-      focusAlertIfSafe(headingRef.current);
+      // the section goes away when the retry finds no quick check
+      if (!focusAlertIfSafe(headingRef.current)) {
+        focusMain();
+      }
     }
-  }, [isRefetching, listTrust.bannerMode]);
+  }, [isFetching, listTrust.bannerMode]);
 
-  if (flights.length === 0 && !hasMore && listTrust.bannerMode !== "refresh_failed") {
+  if (listState === "empty" && !hasMore) {
     return null;
   }
 
-  const isRetrying = !isOffline && (listTrust.isRetrying || isRefetching);
+  const isRetrying = listTrust.isRetrying || isFetching;
+  const isUnread = readFlights === undefined;
+  const hasFailed =
+    listState === "failed" || (!isUnread && listTrust.bannerMode === "refresh_failed");
   const cachedAge = tryFormatCachedAge(lastUpdatedAt, deviceNow);
+
+  // trying again does not help a refused account
+  const refusal = isApiErrorCode(loadError, "account_not_allowed")
+    ? describeLoadFailure(loadError, "recent quick checks", isSessionExpired).text
+    : null;
+  const failure = refusal ?? "Could not load recent quick checks.";
 
   const handleRetry = () => {
     userRetryRef.current = true;
@@ -109,7 +135,23 @@ export function RecentQuickChecks({
         Recent quick checks
       </h2>
 
-      {listTrust.bannerMode === "refresh_failed" ? (
+      {listState === "loading" ? (
+        <div role="status" className="space-y-2.5">
+          <span className="sr-only">Loading recent quick checks...</span>
+          <div className="h-14 w-full animate-pulse rounded-lg bg-skeleton motion-reduce:animate-none" />
+          <div className="h-14 w-full animate-pulse rounded-lg bg-skeleton motion-reduce:animate-none" />
+        </div>
+      ) : null}
+
+      {listState === "unavailable" ? (
+        <p role="status" className="text-xs font-semibold text-muted-foreground">
+          {isOffline || listTrust.bannerMode !== "session_expired"
+            ? "Recent quick checks are not available offline."
+            : "Recent quick checks are not available, as your session expired."}
+        </p>
+      ) : null}
+
+      {hasFailed ? (
         <div
           ref={errorBannerRef}
           tabIndex={-1}
@@ -122,27 +164,23 @@ export function RecentQuickChecks({
               <p className="font-semibold">
                 {flights.length > 0
                   ? cachedAge && cachedAge !== "device clock behind server"
-                    ? `Could not load recent quick checks. Showing cached data from ${cachedAge}; cached GREEN ratings are shown as stale.`
-                    : "Could not load recent quick checks. Showing cached data; cached GREEN ratings are shown as stale."
-                  : "Could not load recent quick checks."}
+                    ? `${failure} Showing cached data from ${cachedAge}; cached GREEN ratings are shown as stale.`
+                    : `${failure} Showing cached data; cached GREEN ratings are shown as stale.`
+                  : failure}
               </p>
             </div>
           </div>
-          {onRetry ? (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isRetrying || isOffline}
+          {onRetry && !refusal ? (
+            <RetryButton
+              isRetrying={isRetrying}
               onClick={handleRetry}
-              className="min-h-11 shrink-0 bg-background text-foreground"
-            >
-              {isRetrying ? "Retrying..." : "Retry"}
-            </Button>
+              className="shrink-0 bg-background text-foreground"
+            />
           ) : null}
         </div>
       ) : null}
 
-      {listTrust.bannerMode === "offline" && flights.length > 0 ? (
+      {listTrust.bannerMode === "offline" && listState !== "unavailable" && !isUnread ? (
         <div
           ref={offlineBannerRef}
           tabIndex={-1}
@@ -151,13 +189,15 @@ export function RecentQuickChecks({
         >
           <WifiOff className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
           <span>
-            {listTrust.hasPriorOnlineFailure
-              ? listTrust.asOfLabel
-                ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached quick checks are shown as stale until you reconnect.`
-                : "Offline. The last load of the list failed, so cached quick checks are shown as stale until you reconnect."
-              : listTrust.asOfLabel
-                ? `Offline, as of ${listTrust.asOfLabel}. Showing cached quick checks with live device clock.`
-                : "Offline. Showing cached quick checks with live device clock."}
+            {flights.length === 0
+              ? `Offline${listTrust.asOfLabel ? `, as of ${listTrust.asOfLabel}` : ""}. Reconnect to update the list.`
+              : listTrust.hasPriorOnlineFailure
+                ? listTrust.asOfLabel
+                  ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached quick checks are shown as stale until you reconnect.`
+                  : "Offline. The last load of the list failed, so cached quick checks are shown as stale until you reconnect."
+                : listTrust.asOfLabel
+                  ? `Offline, as of ${listTrust.asOfLabel}. Showing cached quick checks with live device clock.`
+                  : "Offline. Showing cached quick checks with live device clock."}
           </span>
         </div>
       ) : null}

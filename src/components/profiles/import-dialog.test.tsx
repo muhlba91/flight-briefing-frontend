@@ -289,3 +289,56 @@ describe("an import which fails after the dialog was left", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("ImportProfileDialog messages", () => {
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+  });
+
+  const answer = (result: "ok" | "rejected"): ImportResponse => ({
+    result,
+    kind: "aircraft_type",
+    file_sha256: "0123456789abcdef",
+    messages: [],
+    diff_from_previous: [],
+  });
+
+  async function send(response: ImportResponse) {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse(response)),
+    });
+    const view = renderImportDialog();
+    fireEvent.change(screen.getByLabelText("Document text"), { target: { value: "a: 1" } });
+    await userEvent.click(screen.getByRole("button", { name: "Validate and import" }));
+    return view;
+  }
+
+  test("says that the file is being read", () => {
+    renderImportDialog();
+    const file = new File(["a: 1"], "a.yaml");
+    vi.spyOn(file, "arrayBuffer").mockReturnValue(new Promise(() => {}));
+
+    fireEvent.change(screen.getByLabelText("Upload YAML / JSON file"), {
+      target: { files: [file] },
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent("Reading file...");
+  });
+
+  test("names what was imported", async () => {
+    await send(answer("ok"));
+
+    expect(await screen.findByText("Imported aircraft type")).toBeInTheDocument();
+  });
+
+  test("announces a rejected import, which another kind clears", async () => {
+    await send(answer("rejected"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Import rejected");
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Import kind" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Personal minima" }));
+
+    expect(screen.queryByText("Import rejected")).not.toBeInTheDocument();
+  });
+});

@@ -4,7 +4,7 @@ import { formatAviationTime, type TimeDisplay } from "@/lib/time";
 
 import type { AppNotCheckedItem, NotCheckedReason } from "./types";
 
-export interface NotCheckedCardProps {
+interface NotCheckedCardProps {
   items: readonly AppNotCheckedItem[];
   timeDisplay?: TimeDisplay;
   id?: string;
@@ -84,7 +84,7 @@ function formatExplanation(item: AppNotCheckedItem, timeDisplay: TimeDisplay): s
     case "not_yet_available":
       return "Station or forecast window not yet open";
     case "not_provided":
-      return "Not supplied for this briefing";
+      return "Not covered by this briefing";
     case "not_rated":
       return "Reported hazard without a check of its own";
   }

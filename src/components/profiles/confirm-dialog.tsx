@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { CheckCircle2, Info, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import {
   type AircraftTypeDetail,
@@ -37,6 +37,7 @@ import {
   sessionExpiredFailure,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
@@ -139,7 +140,7 @@ function buildIdentityRow({
 }
 
 function computeIdentityRows(target: ConfirmTarget): {
-  label: string;
+  label: ReactNode;
   rows: IdentityConfirmRow[];
 } {
   const diffItems = target.item.diff_from_last_confirmed ?? [];
@@ -153,7 +154,11 @@ function computeIdentityRows(target: ConfirmTarget): {
     const currentName = currentRev.name ?? target.item.name;
 
     return {
-      label: `${currentCode} (${currentName})`,
+      label: (
+        <>
+          <bdi>{currentCode}</bdi> (<bdi>{currentName}</bdi>)
+        </>
+      ),
       rows: [
         buildIdentityRow({
           path: "code",
@@ -184,7 +189,7 @@ function computeIdentityRows(target: ConfirmTarget): {
       : null;
 
   return {
-    label: currentReg,
+    label: <bdi>{currentReg}</bdi>,
     rows: [
       buildIdentityRow({
         path: "registration",
@@ -201,7 +206,9 @@ function computeIdentityRows(target: ConfirmTarget): {
         hasLastConfirmed,
         formatCurrentValue: (value) => {
           const base = formatLeafValue(value);
-          return typeName && value === currentTypeCode ? `${base} (${typeName})` : base;
+          return typeName && value === currentTypeCode
+            ? `${isolate(base)} (${isolate(typeName)})`
+            : base;
         },
       }),
       buildIdentityRow({
@@ -218,18 +225,19 @@ function computeIdentityRows(target: ConfirmTarget): {
 
 // for a failure which comes when the page is gone, with its dialog
 function lateFailureMessage(error: unknown, name: string): string {
+  const subject = isolate(name);
   if (isUnanswered(error)) {
-    return `${name} may have been confirmed. Check its status in your aircraft list.`;
+    return `${subject} may have been confirmed. Check its status in your aircraft list.`;
   }
   if (isApiErrorStatus(error, 401)) {
-    return sessionExpiredFailure(name, "confirmed", "confirm");
+    return sessionExpiredFailure(subject, "confirmed", "confirm");
   }
   if (isGone(error)) {
-    return noLongerExists(name, "it was not confirmed");
+    return noLongerExists(subject, "it was not confirmed");
   }
   return isApiErrorCode(error, "revision_not_confirmable")
-    ? `${name} was not confirmed, as the revision was already confirmed or replaced. Review the latest one.`
-    : `Could not confirm ${name}. ${explainErrorCode(error) ?? "Review it again to confirm it."}`;
+    ? `${subject} was not confirmed, as the revision was already confirmed or replaced. Review the latest one.`
+    : `Could not confirm ${subject}. ${explainErrorCode(error) ?? "Review it again to confirm it."}`;
 }
 
 function ConfirmAircraftDialogBody({
@@ -247,6 +255,7 @@ function ConfirmAircraftDialogBody({
 }) {
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
+  const [isDeleted, setIsDeleted] = useState(false);
 
   const reportLateFailure = useLateFailure();
   const toastId = `confirm:${target.item.id}`;
@@ -272,6 +281,7 @@ function ConfirmAircraftDialogBody({
     onSuccess: () => {
       setConfirmError(null);
       setIsConflict(false);
+      setIsDeleted(false);
       onConfirmed();
       onClose();
     },
@@ -286,10 +296,11 @@ function ConfirmAircraftDialogBody({
         return;
       }
       const conflict = isApiErrorCode(error, "revision_not_confirmable");
-      setIsConflict(conflict || gone);
+      setIsConflict(conflict);
+      setIsDeleted(gone);
       setConfirmError(
         gone
-          ? noLongerExists(name, "it was not confirmed")
+          ? noLongerExists(isolate(name), "it was not confirmed")
           : conflict
             ? "This revision was already confirmed or replaced. Reload and review the latest revision."
             : saveFailureMessage(error, "Could not confirm revision."),
@@ -411,7 +422,7 @@ function ConfirmAircraftDialogBody({
                         </span>
                       </td>
                       {lastConfirmedRev ? (
-                        <td className="py-2 pr-3 font-mono text-xs tabular-nums">
+                        <td dir="auto" className="py-2 pr-3 font-mono text-xs tabular-nums">
                           {row.kind === "added" ? (
                             <span className="text-muted-foreground">not set</span>
                           ) : row.kind === "unchanged" ? (
@@ -423,7 +434,7 @@ function ConfirmAircraftDialogBody({
                           )}
                         </td>
                       ) : null}
-                      <td className="py-2 font-mono text-xs tabular-nums">
+                      <td dir="auto" className="py-2 font-mono text-xs tabular-nums">
                         {isHighlighted ? (
                           <span className="rounded bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground">
                             {row.next}
@@ -503,7 +514,7 @@ function ConfirmAircraftDialogBody({
                           </span>
                         </td>
                         {lastConfirmedRev ? (
-                          <td className="py-2 pr-3 font-mono text-xs tabular-nums">
+                          <td dir="auto" className="py-2 pr-3 font-mono text-xs tabular-nums">
                             {row.kind === "added" ? (
                               <span className="text-muted-foreground">not set</span>
                             ) : row.kind === "unchanged" ? (
@@ -517,7 +528,7 @@ function ConfirmAircraftDialogBody({
                             )}
                           </td>
                         ) : null}
-                        <td className="py-2 font-mono text-xs tabular-nums">
+                        <td dir="auto" className="py-2 font-mono text-xs tabular-nums">
                           {row.kind === "removed" ? (
                             <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
                               not set
@@ -550,7 +561,7 @@ function ConfirmAircraftDialogBody({
             role="alert"
             className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
           >
-            <p className="font-semibold">{confirmError}</p>
+            <p className="font-semibold wrap-anywhere">{confirmError}</p>
             {isConflict ? (
               <div>
                 <Button
@@ -564,6 +575,13 @@ function ConfirmAircraftDialogBody({
                 >
                   <RefreshCw className="size-4" aria-hidden="true" />
                   <span>Reload latest</span>
+                </Button>
+              </div>
+            ) : null}
+            {isDeleted ? (
+              <div>
+                <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+                  Close
                 </Button>
               </div>
             ) : null}
@@ -583,7 +601,7 @@ function ConfirmAircraftDialogBody({
         </Button>
         <Button
           type="button"
-          disabled={confirmMutation.isPending || isConflict}
+          disabled={confirmMutation.isPending || isConflict || isDeleted}
           onClick={() => confirmMutation.mutate(target)}
           className="min-h-11 gap-2 font-semibold"
         >

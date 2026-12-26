@@ -35,39 +35,40 @@ import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY } from "@/lib/query-keys";
 import { listenToOtherTabs, tellOtherTabs } from "@/lib/tab-messages";
 import { isThemePreference, useOptionalTheme } from "@/lib/theme";
 import { hasChosenTheme, resetThemeChoice } from "@/lib/theme-save";
+import { useLoadError } from "@/lib/use-load-error";
 
-export const LOGIN_URL = "/api/auth/login";
+const LOGIN_URL = "/api/auth/login";
 const NEXT_PATH_SENTINEL_ORIGIN = "https://app.invalid";
 // how often getting the focus checks the session, unless it has expired
 const FOCUS_CHECK_INTERVAL_MS = 30_000;
 
-export type AuthStatus =
-  "loading" | "authenticated" | "unauthenticated" | "session-expired" | "error";
+type AuthStatus = "loading" | "authenticated" | "unauthenticated" | "session-expired" | "error";
 
-export interface AuthUser {
+interface AuthUser {
   id: string;
   email: string;
   displayName: string | null;
 }
 
-export interface SeedEditionInfo {
+interface SeedEditionInfo {
   edition: string | null;
   validFrom: string | null;
   validTo: string | null;
   status: DefaultSeedStatus;
 }
 
-export interface LogoutOutcome {
+interface LogoutOutcome {
   serverRevoked: boolean;
 }
 
-export interface AuthContextValue {
+interface AuthContextValue {
   status: AuthStatus;
   errorMessage: string | null;
   // whether the server answered the failed session check
   isAnswered: boolean;
   isAccountRefused: boolean;
   isChecking: boolean;
+  isSigningOut: boolean;
   // why the last check of a refused account did not get an answer about it
   recheckFailure: string | null;
   logoutFailed: boolean;
@@ -90,7 +91,7 @@ export interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export interface AuthProviderProps {
+interface AuthProviderProps {
   children: ReactNode;
   enabled?: boolean;
   onRedirect?: (url: string) => void;
@@ -293,6 +294,9 @@ export function AuthProvider({
     },
   });
 
+  // kept while it is tried again, so that the page which offers that stays
+  const meError = useLoadError(meQuery);
+
   // the theme of another user counts also when it is the one of the previous account
   useEffect(() => {
     const serverTheme = meQuery.data?.settings.theme;
@@ -437,9 +441,7 @@ export function AuthProvider({
     enabled &&
     !loggedOut &&
     !loggingOut &&
-    (isPausedWithoutSession ||
-      (meQuery.isError &&
-        !(meQuery.error instanceof ApiRequestError && meQuery.error.status === 401)));
+    (isPausedWithoutSession || (meError !== null && !isApiErrorStatus(meError, 401)));
 
   // a refused account ends the session, also when data is cached
   const isRefused =
@@ -487,15 +489,15 @@ export function AuthProvider({
 
   // a gateway which got no answer from the server did not answer for it
   const isAnswered =
-    isRefused || (isAuthError && !isPausedWithoutSession && !isUnanswered(meQuery.error));
+    isRefused || (isAuthError && !isPausedWithoutSession && !isUnanswered(meError));
   let recheckFailure: string | null = null;
-  if (isRefused && meQuery.isError && !isApiErrorCode(meQuery.error, "account_not_allowed")) {
-    if (isApiErrorStatus(meQuery.error, 401)) {
+  if (isRefused && meError !== null && !isApiErrorCode(meError, "account_not_allowed")) {
+    if (isApiErrorStatus(meError, 401)) {
       recheckFailure = "Your session has ended. Sign in again.";
     } else {
-      recheckFailure = isUnanswered(meQuery.error)
+      recheckFailure = isUnanswered(meError)
         ? "Could not reach the briefing server."
-        : extractErrorMessage(meQuery.error, "The briefing server could not verify your session.");
+        : extractErrorMessage(meError, "The briefing server could not verify your session.");
     }
   }
   let errorMessage: string | null = null;
@@ -505,7 +507,7 @@ export function AuthProvider({
     errorMessage = "Device is offline. Could not reach the briefing server.";
   } else if (isAuthError) {
     errorMessage = isAnswered
-      ? extractErrorMessage(meQuery.error, "The briefing server could not verify your session.")
+      ? extractErrorMessage(meError, "The briefing server could not verify your session.")
       : "Could not reach the briefing server.";
   }
 
@@ -516,6 +518,7 @@ export function AuthProvider({
       isAnswered,
       isAccountRefused: isRefused,
       isChecking: meQuery.isFetching,
+      isSigningOut: loggingOut,
       recheckFailure,
       logoutFailed,
       isSignedOutElsewhere,
@@ -552,6 +555,7 @@ export function AuthProvider({
       login,
       logout,
       logoutFailed,
+      loggingOut,
       isSignedOutElsewhere,
       switchedTo,
       dismissSwitch,
@@ -563,6 +567,11 @@ export function AuthProvider({
   );
 
   return <AuthContext value={value}>{children}</AuthContext>;
+}
+
+// also for parts which render outside the app, where there is no session to expire
+export function useIsSessionExpired(): boolean {
+  return useContext(AuthContext)?.status === "session-expired";
 }
 
 export function useAuth(): AuthContextValue {

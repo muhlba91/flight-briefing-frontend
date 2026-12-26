@@ -414,6 +414,28 @@ describe("the edit dialog of a flight", () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
+  test("closes off a name from right to left in a late message", async () => {
+    const server = serve(makeFlight({ title: "\u05D0\u05D1" }));
+    let release: (response: Response) => void = () => {};
+    server.answer = () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    const { testRouter } = open();
+    const user = await openDialog();
+    type(nameField(), "Evening hop");
+    await user.click(saveButton());
+    await waitFor(() => expect(server.patches).toHaveLength(1));
+
+    await act(() => testRouter.navigate({ to: "/" }));
+    await waitFor(() => expect(dialog()).toBeNull());
+    await act(async () => release(jsonResponse({ message: "no" }, 404)));
+
+    expect(
+      await screen.findByText("\u2068\u05D0\u05D1\u2069 no longer exists, so nothing was saved."),
+    ).toBeInTheDocument();
+  });
+
   test("has no X while a save is pending and says after the page was left what a 401 lost", async () => {
     const server = serve();
     let release: (response: Response) => void = () => {};

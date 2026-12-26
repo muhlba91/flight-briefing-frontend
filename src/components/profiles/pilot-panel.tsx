@@ -9,7 +9,6 @@ import {
   putPilotProfile,
 } from "@/api";
 import { LockedFields } from "@/components/locked-fields";
-import { formatRevisionTime } from "@/components/profiles/aircraft-status";
 import {
   MessageList,
   PlausibilityWarningsBanner,
@@ -21,7 +20,6 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import {
   explainErrorCode,
-  extractErrorMessage,
   extractValidationMessages,
   isApiErrorCode,
   isApiErrorStatus,
@@ -33,8 +31,10 @@ import {
 } from "@/lib/api-client";
 import { closeErrorToast } from "@/lib/error-toast";
 import { PILOT_PROFILE_QUERY_KEY } from "@/lib/query-keys";
+import { tryFormatAviationDateTime } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const TOAST_ID = "save:pilot";
 
@@ -75,6 +75,7 @@ export function PilotProfilePanel({
     queryKey: PILOT_PROFILE_QUERY_KEY,
     queryFn: async ({ signal }) => unwrapApiResult(await getPilotProfile({ signal })),
   });
+  const loadError = useShownLoadError(pilotQuery);
 
   const [editedPilot, setEditedPilot] = useState<{
     homeBase: string;
@@ -110,7 +111,7 @@ export function PilotProfilePanel({
     },
   });
 
-  if (pilotQuery.isPending) {
+  if (pilotQuery.isPending && loadError === null) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
         Loading pilot profile...
@@ -120,20 +121,13 @@ export function PilotProfilePanel({
 
   if (!pilotQuery.data) {
     return (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-      >
-        <span>{extractErrorMessage(pilotQuery.error, "Could not load pilot profile.")}</span>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void pilotQuery.refetch()}
-          className="min-h-11"
-        >
-          Retry
-        </Button>
-      </div>
+      <ReadFailedNotice
+        subject="pilot profile"
+        hasData={false}
+        error={loadError}
+        isRetrying={pilotQuery.isFetching}
+        onRetry={() => void pilotQuery.refetch()}
+      />
     );
   }
 
@@ -187,13 +181,14 @@ export function PilotProfilePanel({
           <span className="rounded-full border border-border bg-surface-subtle px-2 py-0.5 font-semibold text-foreground">
             rev {profile.rev_no}
           </span>
-          <span>{formatRevisionTime(profile.created_at, timeDisplay)}</span>
+          <span>{tryFormatAviationDateTime(profile.created_at, timeDisplay)}</span>
         </div>
       </div>
 
-      {pilotQuery.isError ? (
+      {loadError !== null ? (
         <div className="mb-4">
           <ReadFailedNotice
+            error={loadError}
             isRetrying={pilotQuery.isFetching}
             subject="pilot profile"
             onRetry={() => void pilotQuery.refetch()}

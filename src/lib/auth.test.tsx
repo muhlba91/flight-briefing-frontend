@@ -326,7 +326,9 @@ describe("AuthProvider", () => {
     await waitFor(() => expect(status()).toHaveTextContent("session-expired"));
 
     signedIn = true;
-    window.dispatchEvent(new Event("focus"));
+    // the listener is added by an effect of the expired session
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
 
     await waitFor(() => expect(status()).toHaveTextContent("authenticated"));
   });
@@ -363,7 +365,8 @@ describe("AuthProvider", () => {
 
     signedIn = true;
     fails = false;
-    window.dispatchEvent(new Event("focus"));
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
 
     await waitFor(() => expect(screen.getByTestId("read")).toHaveTextContent("success"));
   });

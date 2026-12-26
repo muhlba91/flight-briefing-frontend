@@ -1,5 +1,4 @@
 import type { AircraftTypeDetail, RegistrationDetail } from "@/api";
-import { formatAviationTime } from "@/lib/time";
 
 export type ConfirmTarget =
   { kind: "type"; item: AircraftTypeDetail } | { kind: "registration"; item: RegistrationDetail };
@@ -22,12 +21,4 @@ export function isRegistrationEffectiveUnverified(
   return (
     isRevisionUnverified(reg.current_revision.status) || isTypeUnverified(typeById.get(reg.type_id))
   );
-}
-
-export function formatRevisionTime(iso: string, display: "utc" | "local"): string {
-  try {
-    return formatAviationTime(iso, display);
-  } catch {
-    return iso;
-  }
 }

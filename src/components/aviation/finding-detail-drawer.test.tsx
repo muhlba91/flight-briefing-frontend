@@ -1,11 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-banner";
-
 import { FindingDetailDrawer } from "./finding-detail-drawer";
+import { FindingDetailSources } from "./finding-detail-sources";
 import type { Finding, InputsStatusMissingItem, SnapshotInput } from "./types";
 
 function mockMatchMedia(matches: boolean) {
@@ -98,6 +98,36 @@ afterEach(() => {
 });
 
 describe("FindingDetailDrawer", () => {
+  test("closes off a subject from right to left in its title", () => {
+    mockMatchMedia(true);
+    render(
+      <FindingDetailDrawer
+        finding={{ ...sampleFinding, subject: "\u05D0\u05D1", subject_role: "quick_check" }}
+        inputs={sampleInputs}
+        open
+        onOpenChange={vi.fn()}
+        deviceNow={new Date("2026-12-26T09:15:00Z")}
+      />,
+    );
+
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(/\u2068\u05D0\u05D1\u2069/);
+  });
+
+  test("isolates a subject apart from the role which it has on the route", () => {
+    mockMatchMedia(true);
+    render(
+      <FindingDetailDrawer
+        finding={{ ...sampleFinding, subject: "\u05D0\u05D1", subject_role: "departure" }}
+        inputs={sampleInputs}
+        open
+        onOpenChange={vi.fn()}
+        deviceNow={new Date("2026-12-26T09:15:00Z")}
+      />,
+    );
+
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(/Departure \u2068\u05D0\u05D1\u2069/);
+  });
+
   test("renders desktop Sheet with raw/display values, station table, unverified banner, estimated callout and copyable verbatim text", async () => {
     mockMatchMedia(true);
     const user = userEvent.setup();
@@ -120,7 +150,7 @@ describe("FindingDetailDrawer", () => {
     expect(screen.getByText("exceeds RED")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("\u26a0");
     expect(screen.getByText("basis: aircraft")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(UNVERIFIED_AIRCRAFT_MESSAGE);
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(UNVERIFIED_AIRCRAFT_MESSAGE);
     expect(screen.getByText("Estimated runway heading")).toBeInTheDocument();
     expect(screen.getByText("11 kt R display (10.4 kt raw)")).toBeInTheDocument();
     expect(screen.getByText("18 kt display (17.9 kt raw)")).toBeInTheDocument();
@@ -553,4 +583,78 @@ describe("FindingDetailDrawer", () => {
       });
     },
   );
+});
+
+describe("copying a source text", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const source: SnapshotInput = {
+    id: "in-copy",
+    source: "metar",
+    subject: "LZA1",
+    station_icao: "LZA1",
+    status: "ok",
+    payload: "METAR LZA1 260850Z 31006KT CAVOK",
+  };
+
+  function copy() {
+    const view = render(
+      <FindingDetailSources
+        stationGaps={[]}
+        contributingInputs={[source]}
+        deviceNow={new Date("2026-12-26T09:00:00Z")}
+        timeDisplay="utc"
+      />,
+    );
+    const button = () => screen.getByRole("button", { name: "Copy LZA1 METAR source text" });
+    return { ...view, click: () => act(async () => button().click()) };
+  }
+
+  const FAILED = "Could not copy. Select the text to copy it.";
+
+  test("is announced, and the notice of it ends 1800 ms after the last click", async () => {
+    vi.useFakeTimers();
+    userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const view = copy();
+    const status = screen.getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+
+    await view.click();
+    expect(status).toHaveTextContent("Copied");
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await view.click();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(status).toHaveTextContent("Copied");
+    await act(() => vi.advanceTimersByTimeAsync(800));
+    expect(status).toBeEmptyDOMElement();
+
+    await view.click();
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("says until the next click that it failed", async () => {
+    vi.useFakeTimers();
+    userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    const view = copy();
+
+    await view.click();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+    expect(screen.getByRole("status")).toHaveTextContent(FAILED);
+  });
+
+  test("says so without a clipboard", async () => {
+    vi.spyOn(navigator, "clipboard", "get").mockReturnValue(undefined as unknown as Clipboard);
+    const view = copy();
+
+    await view.click();
+
+    expect(screen.getByRole("status")).toHaveTextContent(FAILED);
+  });
 });

@@ -1,4 +1,5 @@
 // What the server last reported about each flight, and the one poller of its runs.
+
 import type { Query, QueryClient } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
@@ -38,6 +39,7 @@ import {
   unwrapAccepted,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import {
   clearFlightFailure,
   type FlightReport,
@@ -74,9 +76,9 @@ const LATE_TIMER_SLACK_MS = 5_000;
 export type UnknownReason = "silent" | "overdue";
 
 // of the pilot's own `Check status`: under way, or what it brought
-export type StatusCheck = "pending" | "running" | "no_answer";
+type StatusCheck = "pending" | "running" | "no_answer";
 
-export interface BriefingRunView {
+interface BriefingRunView {
   report: FlightReport | null;
   // why the result counts as unknown; an overdue run is polled until 30 s after `expires_at`
   unknown: UnknownReason | null;
@@ -1393,16 +1395,17 @@ export function isNothingToRead(error: unknown): boolean {
 }
 
 export function cancelFailureMessage(error: unknown, name: string): string {
+  const subject = isolate(name);
   if (isNotSentError(error)) {
-    return `The app is offline, so the check of ${name} was not canceled and is still running.`;
+    return `The app is offline, so the check of ${subject} was not canceled and is still running.`;
   }
   if (isApiErrorStatus(error, 401)) {
-    return sessionExpiredFailure(`The check of ${name}`, "canceled", "cancel");
+    return sessionExpiredFailure(`The check of ${subject}`, "canceled", "cancel");
   }
   if (isApiErrorStatus(error, 404)) {
-    return `The check of ${name} was not canceled, as it no longer exists.`;
+    return `The check of ${subject} was not canceled, as the check or the flight no longer exists.`;
   }
-  return `Could not cancel the check of ${name}. ${explainErrorCode(error) ?? "It may still be running."}`;
+  return `Could not cancel the check of ${subject}. ${explainErrorCode(error) ?? "It may still be running."}`;
 }
 
 // whether asking for a refresh again can help
@@ -1418,7 +1421,7 @@ export function isAerodromeGone(job: BriefingJob | null | undefined): boolean {
 
 export function goneAerodromeMessage(aerodrome: string | null | undefined): string {
   const name = aerodrome ? `Aerodrome ${aerodrome}` : "The aerodrome";
-  return `${name} is no longer in the reference data, so this flight cannot be checked.`;
+  return `${isolate(name)} is no longer in the reference data, so this flight cannot be checked.`;
 }
 
 export function refreshFailureMessage(error: unknown): string {
@@ -1440,21 +1443,22 @@ export function refreshFailureMessage(error: unknown): string {
 
 // for a refresh which fails when its page is gone
 export function lateRefreshFailureMessage(error: unknown, name: string): string {
+  const subject = isolate(name);
   if (isApiErrorStatus(error, 401)) {
-    return `Could not refresh ${name}, as your session expired. Sign in again and refresh it again.`;
+    return `Could not refresh ${subject}, as your session expired. Sign in again and refresh it again.`;
   }
   if (isGone(error)) {
-    return noLongerExists(name);
+    return noLongerExists(subject);
   }
   if (isApiErrorCode(error, "refresh_cooldown")) {
     const seconds = error instanceof ApiRequestError ? error.retryAfterSeconds : null;
-    return `${name} was checked just now. Try again ${seconds ? `in ${seconds} s` : "later"}.`;
+    return `${subject} was checked just now. Try again ${seconds ? `in ${seconds} s` : "later"}.`;
   }
   if (isUnanswered(error)) {
-    return `A check of ${name} may have started. Open the flight to see.`;
+    return `A check of ${subject} may have started. Open the flight to see.`;
   }
   const reason = refreshFailureMessage(error);
-  return `Could not refresh ${name}. ${reason === RUN_FAILED_MESSAGE ? "Open the flight to try again." : reason}`;
+  return `Could not refresh ${subject}. ${reason === RUN_FAILED_MESSAGE ? "Open the flight to try again." : reason}`;
 }
 
 // the only way to ask for a refresh. A request which does not get through never changes a rating:

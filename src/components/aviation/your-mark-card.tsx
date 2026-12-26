@@ -3,12 +3,13 @@ import { AlertCircle, RefreshCw } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
+import { serverNowMs } from "@/lib/api-client";
 import { focusAlertIfSafe } from "@/lib/focus";
-import { formatAviationTime, type TimeDisplay } from "@/lib/time";
+import { type TimeDisplay, tryFormatSinceToday } from "@/lib/time";
 
-export type MarkPendingAction = "mark" | "unmark" | null;
+type MarkPendingAction = "mark" | "unmark" | null;
 
-export interface YourMarkCardProps {
+interface YourMarkCardProps {
   briefedAt?: string | null;
   isMarkedForLatest: boolean;
   isOffline?: boolean;
@@ -44,14 +45,9 @@ export function YourMarkCard({
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const wasPendingRef = useRef(false);
 
-  let formattedBriefedAt: string | null = null;
-  if (briefedAt) {
-    try {
-      formattedBriefedAt = formatAviationTime(briefedAt, timeDisplay);
-    } catch {
-      formattedBriefedAt = null;
-    }
-  }
+  const formattedBriefedAt = briefedAt
+    ? tryFormatSinceToday(briefedAt, serverNowMs(), timeDisplay)
+    : null;
 
   const resolvedPendingAction: MarkPendingAction =
     pendingAction ?? (isPending ? (isMarkedForLatest ? "unmark" : "mark") : null);

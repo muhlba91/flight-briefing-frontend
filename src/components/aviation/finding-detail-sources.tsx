@@ -1,5 +1,5 @@
 import { Check, Copy } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { TimeDisplay } from "@/lib/time";
@@ -14,8 +14,21 @@ import {
 } from "./finding-detail-values";
 import type { SnapshotInput } from "./types";
 
+const COPIED_SHOWN_MS = 1_800;
+
 function VerbatimPayloadBlock({ input }: { input: SnapshotInput }) {
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const resetTimerRef = useRef<number | undefined>(undefined);
+  // counted on every click and on unmount, so that only the last one is heard
+  const clickRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      clickRef.current += 1;
+      window.clearTimeout(resetTimerRef.current);
+    },
+    [],
+  );
 
   if (!input.payload) {
     return null;
@@ -24,19 +37,24 @@ function VerbatimPayloadBlock({ input }: { input: SnapshotInput }) {
   const payload = input.payload;
   const station = input.station_icao ?? input.subject;
 
-  const handleCopy = () => {
-    if (!navigator.clipboard?.writeText) {
+  const handleCopy = async () => {
+    clickRef.current += 1;
+    const click = clickRef.current;
+    window.clearTimeout(resetTimerRef.current);
+    setCopy("idle");
+    try {
+      // without a secure context there is no clipboard, which fails here too
+      await navigator.clipboard.writeText(payload);
+    } catch {
+      if (clickRef.current === click) {
+        setCopy("failed");
+      }
       return;
     }
-    void navigator.clipboard
-      .writeText(payload)
-      .then(() => {
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1800);
-      })
-      .catch(() => {
-        setCopied(false);
-      });
+    if (clickRef.current === click) {
+      setCopy("copied");
+      resetTimerRef.current = window.setTimeout(() => setCopy("idle"), COPIED_SHOWN_MS);
+    }
   };
 
   return (
@@ -48,11 +66,11 @@ function VerbatimPayloadBlock({ input }: { input: SnapshotInput }) {
         <Button
           type="button"
           variant="ghost"
-          onClick={handleCopy}
+          onClick={() => void handleCopy()}
           aria-label={`Copy ${station} ${input.source.toUpperCase()} source text`}
           className="min-h-11 gap-1.5 px-2.5 text-xs font-semibold text-primary hover:bg-accent hover:text-accent-foreground"
         >
-          {copied ? (
+          {copy === "copied" ? (
             <>
               <Check className="size-3.5" aria-hidden="true" />
               <span>Copied</span>
@@ -65,6 +83,14 @@ function VerbatimPayloadBlock({ input }: { input: SnapshotInput }) {
           )}
         </Button>
       </div>
+      {/* there from the start, so that what is put in is announced */}
+      <p
+        role="status"
+        className={copy === "failed" ? "text-xs font-semibold text-destructive" : "sr-only"}
+      >
+        {copy === "copied" ? "Copied" : null}
+        {copy === "failed" ? "Could not copy. Select the text to copy it." : null}
+      </p>
       <pre className="overflow-x-auto rounded-lg border border-border bg-surface-subtle p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-foreground">
         {payload}
       </pre>
@@ -72,7 +98,7 @@ function VerbatimPayloadBlock({ input }: { input: SnapshotInput }) {
   );
 }
 
-export interface FindingDetailSourcesProps {
+interface FindingDetailSourcesProps {
   stationGaps: readonly StationGapItem[];
   contributingInputs: readonly SnapshotInput[];
   deviceNow: Date;

@@ -175,6 +175,71 @@ describe("Router and AuthenticatedLayout", () => {
     });
   });
 
+  test("says that it signs out, not that it checks the session", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) =>
+        new URL((input as Request).url).pathname === "/api/auth/logout"
+          ? new Promise<Response>(() => {})
+          : jsonResponse(TEST_ME),
+      ),
+    });
+    renderAtPath("/");
+    await screen.findByRole("heading", { name: "Flights" });
+
+    await userEvent.click(screen.getAllByRole("button", { name: /sign out/i })[0]);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Signing out...");
+  });
+
+  test("keeps the failed session check on screen while it is tried again", async () => {
+    let isHeld = false;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () =>
+        isHeld ? new Promise<Response>(() => {}) : jsonResponse({ message: "down" }, 503),
+      ),
+    });
+    renderAtPath("/");
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    isHeld = true;
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: "Retrying..." })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not reach the briefing server.");
+  });
+
+  test("does not say to a refused account that the session expired after a theme change", async () => {
+    let isRefused = false;
+    let answerSave: (response: Response) => void = () => {};
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input as Request;
+        if (request.method === "PATCH") {
+          return new Promise<Response>((resolve) => {
+            answerSave = resolve;
+          });
+        }
+        return isRefused ? refused() : jsonResponse(TEST_ME);
+      }),
+    });
+    const { queryClient } = renderAtPath("/");
+    await screen.findByRole("heading", { name: "Flights" });
+    await userEvent.click(screen.getAllByRole("button", { name: "Theme: System" })[0]);
+    isRefused = true;
+    await act(() => queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }));
+    await screen.findByRole("heading", { name: "Unable to verify session" });
+
+    await act(async () => answerSave(new Response(null, { status: 401 })));
+
+    expect(document.body).not.toHaveTextContent(/session expired/i);
+  });
+
   test("guards /map behind authenticatedRoute", async () => {
     client.setConfig({
       baseUrl: window.location.origin,

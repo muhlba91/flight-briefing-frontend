@@ -25,10 +25,15 @@ import {
 } from "@/components/quick-check/quick-check-form";
 import { RecentQuickChecks } from "@/components/quick-check/recent-quick-checks";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
-import { Button } from "@/components/ui/button";
+import { RetryButton } from "@/components/retry-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { isApiErrorStatus, isUnanswered, unwrapApiResult } from "@/lib/api-client";
+import {
+  describeLoadFailure,
+  isApiErrorStatus,
+  isUnanswered,
+  unwrapApiResult,
+} from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import { forgetFlight, inSession, readFlightLists, SessionEndedError } from "@/lib/briefing-runs";
 import { markListRetrying, useListFailureState } from "@/lib/briefing-trust";
@@ -50,6 +55,8 @@ import {
 import { formatSeedDate, resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import type { TimeDisplay } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
+import { useLoadError } from "@/lib/use-load-error";
+import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const SEARCH_DEBOUNCE_MS = 200;
 
@@ -94,6 +101,12 @@ export function QuickCheckPage() {
 
   const flightsQuery = useQuery(flightsQueryOptions(queryClient));
 
+  const aerodromesError = useShownLoadError(aerodromesQuery);
+  const defaultsError = useShownLoadError(defaultsQuery);
+  const registrationsError = useShownLoadError(registrationsQuery);
+  const typesError = useShownLoadError(typesQuery);
+  const flightsError = useLoadError(flightsQuery);
+
   const reportLateFailure = useLateFailure();
   const deleteMutation = useMutation({
     mutationFn: async (flightId: string) => {
@@ -114,7 +127,7 @@ export function QuickCheckPage() {
         setDeleteTarget(null);
         return;
       }
-      console.error("Failed to delete flight:", error);
+      console.error("failed to delete the flight:", error);
       // the dialog holds its flight apart from the list, so the message stays
       if (isApiErrorStatus(error, 404)) {
         forgetFlight(flightId, queryClient);
@@ -141,7 +154,8 @@ export function QuickCheckPage() {
     knownAerodromesByIcao.set(item.icao.toUpperCase(), item);
   }
 
-  const isTypesUnreadable = typesQuery.isError && !typesQuery.data;
+  const aerodromesFailure = describeLoadFailure(aerodromesError, "aerodromes", isSessionExpired);
+  const isTypesUnreadable = typesError !== null && !typesQuery.data;
   const typeById = new Map<string, AircraftTypeDetail>();
   for (const aircraftType of typesQuery.data?.items ?? []) {
     typeById.set(aircraftType.id, aircraftType);
@@ -197,9 +211,11 @@ export function QuickCheckPage() {
         </section>
       ) : null}
 
-      {typesQuery.isError ? (
+      {typesError !== null ? (
         <ReadFailedNotice
+          isOfflineSaid
           subject="aircraft types"
+          error={typesError}
           hasData={Boolean(typesQuery.data)}
           isRetrying={typesQuery.isFetching}
           onRetry={() => void typesQuery.refetch()}
@@ -216,7 +232,8 @@ export function QuickCheckPage() {
         defaults={defaultsQuery.data}
         defaultsPending={defaultsQuery.isPending}
         defaultsFetchStatus={defaultsQuery.fetchStatus}
-        defaultsError={defaultsQuery.isError ? defaultsQuery.error : null}
+        defaultsError={defaultsError}
+        isDefaultsFetching={defaultsQuery.isFetching}
         onRetryDefaults={() => {
           void queryClient
             .cancelQueries({ queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY })
@@ -225,7 +242,8 @@ export function QuickCheckPage() {
         registrations={registrationsQuery.data}
         registrationsPending={registrationsQuery.isPending}
         registrationsFetchStatus={registrationsQuery.fetchStatus}
-        registrationsError={registrationsQuery.isError ? registrationsQuery.error : null}
+        registrationsError={registrationsError}
+        isRegistrationsFetching={registrationsQuery.isFetching}
         onRetryRegistrations={() => {
           void queryClient
             .cancelQueries({ queryKey: REGISTRATIONS_QUERY_KEY })
@@ -237,7 +255,9 @@ export function QuickCheckPage() {
       />
 
       <RecentQuickChecks
-        flights={recentQuickChecks}
+        flights={flightsQuery.data ? recentQuickChecks : undefined}
+        loadError={flightsError}
+        isPaused={flightsQuery.fetchStatus === "paused"}
         hasMore={Boolean(flightsQuery.data?.has_more)}
         deviceNow={deviceNow}
         timeDisplay={timeDisplay}
@@ -247,7 +267,7 @@ export function QuickCheckPage() {
         listFailure={listFailure}
         isOffline={isOffline}
         isSessionExpired={isSessionExpired}
-        isRefetching={flightsQuery.isRefetching}
+        isFetching={flightsQuery.isFetching}
         lastUpdatedAt={flightsQuery.dataUpdatedAt}
         onRetry={() => {
           markListRetrying();
@@ -274,8 +294,10 @@ export function QuickCheckPage() {
           </div>
         </div>
 
-        {aerodromesQuery.isError && items.length > 0 ? (
+        {aerodromesError !== null && items.length > 0 ? (
           <ReadFailedNotice
+            error={aerodromesError}
+            isOfflineSaid
             subject="aerodromes"
             isRetrying={aerodromesQuery.isFetching}
             onRetry={() => void aerodromesQuery.refetch()}
@@ -305,7 +327,9 @@ export function QuickCheckPage() {
                             {aerodrome.ad_category}
                           </span>
                         </div>
-                        <p className="truncate text-sm font-medium">{aerodrome.name}</p>
+                        <p dir="auto" className="truncate text-sm font-medium">
+                          {aerodrome.name}
+                        </p>
                       </div>
                       <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
                         {aerodrome.elevation_ft} ft
@@ -338,27 +362,25 @@ export function QuickCheckPage() {
           <p className="text-xs text-muted-foreground">
             Aerodrome list is unavailable while offline.
           </p>
-        ) : aerodromesQuery.isPending ? (
+        ) : aerodromesQuery.isPending && aerodromesError === null ? (
           <p role="status" className="text-sm text-muted-foreground">
             Loading aerodromes...
           </p>
-        ) : aerodromesQuery.isError ? (
+        ) : aerodromesError !== null ? (
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
           >
             <div className="flex items-center gap-2">
               <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-              <span>Could not load aerodromes. Please try again.</span>
+              <span>{aerodromesFailure.text}</span>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void aerodromesQuery.refetch()}
-              className="min-h-11"
-            >
-              Retry
-            </Button>
+            {aerodromesFailure.canRetry ? (
+              <RetryButton
+                isRetrying={aerodromesQuery.isFetching}
+                onClick={() => void aerodromesQuery.refetch()}
+              />
+            ) : null}
           </div>
         ) : (
           <div className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground shadow-card">

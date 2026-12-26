@@ -37,6 +37,7 @@ import {
   sessionExpiredFailure,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
@@ -89,7 +90,7 @@ function lateFailureMessage(error: unknown, name: string): string {
 }
 
 function importName(fileName: string | null): string {
-  return fileName ?? "the pasted document";
+  return fileName === null ? "the pasted document" : isolate(fileName);
 }
 
 function lateRejectionMessage(name: string): string {
@@ -112,10 +113,12 @@ function ImportProfileDialogBody({
   const [documentText, setDocumentText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [isReading, setIsReading] = useState(false);
   const [importOutcome, setImportOutcome] = useState<ImportResponse | null>(null);
   const [genericError, setGenericError] = useState<string | null>(null);
 
   const clearLoadedDocument = () => {
+    setIsReading(false);
     setDocumentText("");
     setFileName(null);
     setImportOutcome(null);
@@ -137,8 +140,9 @@ function ImportProfileDialogBody({
       if (response.result === "ok") {
         setImportOutcome(null);
         onImported(response);
+        const imported = IMPORT_KINDS.find((item) => item.value === response.kind);
         toast.add({
-          title: response.kind ? `Imported ${response.kind} revision` : "Imported revision",
+          title: imported ? `Imported ${imported.label.toLowerCase()}` : "Imported revision",
         });
         onClose();
         return;
@@ -188,6 +192,7 @@ function ImportProfileDialogBody({
 
     clearLoadedDocument();
     setFileError(null);
+    setIsReading(true);
 
     void readFileAsBuffer(file)
       .then((buffer) => {
@@ -207,6 +212,7 @@ function ImportProfileDialogBody({
           setFileError("File is not valid UTF-8 text.");
           return;
         }
+        setIsReading(false);
         setFileName(file.name);
         setDocumentText(decoded);
       })
@@ -266,8 +272,11 @@ function ImportProfileDialogBody({
                   value={kind}
                   onValueChange={(value) => {
                     const match = IMPORT_KINDS.find((item) => item.value === value);
-                    if (match) {
+                    if (match && match.value !== kind) {
                       setKind(match.value);
+                      // they are about the other kind
+                      setImportOutcome(null);
+                      setGenericError(null);
                     }
                   }}
                 >
@@ -293,11 +302,13 @@ function ImportProfileDialogBody({
                   onChange={handleFileChange}
                   className="min-h-11 py-2"
                 />
-                {fileName ? (
-                  <FieldDescription>Loaded {fileName}</FieldDescription>
-                ) : (
-                  <FieldDescription>UTF-8 YAML or JSON, max 1 MiB.</FieldDescription>
-                )}
+                <FieldDescription role="status" className="wrap-anywhere">
+                  {isReading
+                    ? "Reading file..."
+                    : fileName
+                      ? `Loaded ${isolate(fileName)}`
+                      : "UTF-8 YAML or JSON, max 1 MiB."}
+                </FieldDescription>
               </Field>
             </div>
 
@@ -309,6 +320,7 @@ function ImportProfileDialogBody({
                 value={documentText}
                 onChange={(e) => {
                   readTokenRef.current += 1;
+                  setIsReading(false);
                   setFileError(null);
                   setGenericError(null);
                   setImportOutcome(null);
@@ -332,7 +344,10 @@ function ImportProfileDialogBody({
             ) : null}
 
             {importOutcome ? (
-              <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface-subtle p-3">
+              <div
+                role={importOutcome.result === "ok" ? undefined : "alert"}
+                className="flex flex-col gap-3 rounded-xl border border-border bg-surface-subtle p-3"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span

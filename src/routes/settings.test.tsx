@@ -17,6 +17,7 @@ import { setCsrfToken } from "@/lib/api-client";
 import { AuthProvider, resetSessionStores } from "@/lib/auth";
 import { createQueryClient } from "@/lib/query";
 import {
+  ME_QUERY_KEY,
   REGISTRATIONS_QUERY_KEY,
   SETTINGS_QUERY_KEY,
   STATION_PINS_QUERY_KEY,
@@ -41,6 +42,15 @@ const INITIAL_SETTINGS: Settings = {
   preferred_registration_id: "00000000-0000-4000-8000-000000000010",
   etd_before_min_default: 60,
   etd_after_min_default: 120,
+};
+
+const ME = {
+  user_id: "00000000-0000-4000-8000-000000000001",
+  email: "pilot@example.test",
+  csrf_token: "token",
+  settings: INITIAL_SETTINGS,
+  has_unverified_aircraft: false,
+  default_seed_status: "ok",
 };
 
 function makeTypes(type2Status: "confirmed" | "unverified" = "confirmed"): AircraftTypeList {
@@ -185,9 +195,11 @@ function renderSettings(
   const view = render(
     <ThemeProvider defaultPreference="system">
       <QueryClientProvider client={queryClient}>
-        <Toaster>
-          <SettingsPage />
-        </Toaster>
+        <AuthProvider>
+          <Toaster>
+            <SettingsPage />
+          </Toaster>
+        </AuthProvider>
       </QueryClientProvider>
     </ThemeProvider>,
   );
@@ -333,6 +345,9 @@ describe("SettingsPage", () => {
       fetch: vi.fn(async (input: RequestInfo | URL) => {
         const req = input instanceof Request ? input : new Request(input);
         const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") {
+          return jsonResponse(ME);
+        }
         if (url.pathname === "/api/settings") {
           if (req.method === "PATCH") {
             capturedPatch = JSON.parse(await req.text());
@@ -500,7 +515,9 @@ describe("SettingsPage", () => {
     renderSettings();
 
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("registrations unavailable");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Could not load the aircraft registrations. Please try again.",
+      );
     });
 
     failRegs = false;
@@ -524,6 +541,7 @@ describe("SettingsPage requests and reads", () => {
   function stubApi(onWrite?: () => Promise<Response>) {
     const state = { writes: 0, bodies: [] as Promise<unknown>[], failing: new Set<string>() };
     const reads: Record<string, unknown> = {
+      "/api/me": ME,
       "/api/settings": INITIAL_SETTINGS,
       "/api/aircraft/types": makeTypes(),
       "/api/aircraft/registrations": REGISTRATIONS,
@@ -551,10 +569,12 @@ describe("SettingsPage requests and reads", () => {
     render(
       <ThemeProvider defaultPreference="system">
         <QueryClientProvider client={queryClient}>
-          <Toaster>
-            <ThemeToggle queryClient={queryClient} />
-            <SettingsPage />
-          </Toaster>
+          <AuthProvider>
+            <Toaster>
+              <ThemeToggle queryClient={queryClient} />
+              <SettingsPage />
+            </Toaster>
+          </AuthProvider>
         </QueryClientProvider>
       </ThemeProvider>,
     );
@@ -683,6 +703,9 @@ describe("SettingsPage requests and reads", () => {
         }
         if (pathname === "/api/aircraft/types") {
           return jsonResponse(makeTypes());
+        }
+        if (pathname === "/api/me") {
+          return jsonResponse(ME);
         }
         return jsonResponse(pathname === "/api/station-pins" ? STATION_PINS : REGISTRATIONS);
       }),
@@ -825,7 +848,7 @@ describe("SettingsPage requests and reads", () => {
     state.failing.add("/api/aircraft/types");
     renderSettings();
 
-    const title = await screen.findByText("Could not load the aircraft types.");
+    const title = await screen.findByText("Could not load the aircraft types. Please try again.");
     expect(screen.queryByText("The data shown was loaded earlier.")).toBeNull();
 
     state.failing.clear();
@@ -937,7 +960,7 @@ describe("SettingsPage requests and reads", () => {
     const state = stubApi();
     state.failing.add("/api/station-pins");
     renderSettings();
-    const title = await screen.findByText("Could not load the station pins.");
+    const title = await screen.findByText("Could not load the station pins. Please try again.");
 
     state.failing.clear();
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -950,14 +973,6 @@ describe("SettingsPage requests and reads", () => {
 describe("a theme chosen on the settings page", () => {
   test("is not replaced by an older answer about the account", async () => {
     window.localStorage.clear();
-    const me = {
-      user_id: "00000000-0000-4000-8000-000000000001",
-      email: "pilot@example.test",
-      csrf_token: "token",
-      settings: INITIAL_SETTINGS,
-      has_unverified_aircraft: false,
-      default_seed_status: "ok",
-    };
     let checks = 0;
     let answerCheck = () => {};
     client.setConfig({
@@ -968,12 +983,12 @@ describe("a theme chosen on the settings page", () => {
         if (pathname === "/api/me") {
           checks += 1;
           if (checks === 1) {
-            return jsonResponse(me);
+            return jsonResponse(ME);
           }
           return new Promise<Response>((resolve) => {
             answerCheck = () =>
               // an answer with another theme than the cached one, as after a change elsewhere
-              resolve(jsonResponse({ ...me, settings: INITIAL_SETTINGS }));
+              resolve(jsonResponse({ ...ME, settings: INITIAL_SETTINGS }));
           });
         }
         if (pathname === "/api/settings") {
@@ -1013,5 +1028,281 @@ describe("a theme chosen on the settings page", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
     expect(root).toHaveAttribute("data-theme", "dark");
+  });
+});
+
+describe("an aircraft with a name from right to left", () => {
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+  });
+
+  test("is closed off in the picker", async () => {
+    const name = "\u05D0\u05D1";
+    const registrations = {
+      ...REGISTRATIONS,
+      items: REGISTRATIONS.items.map((item) => ({ ...item, registration: name })),
+    };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        if (path === "/api/aircraft/registrations") {
+          return jsonResponse(registrations);
+        }
+        if (path === "/api/aircraft/types") {
+          return jsonResponse(makeTypes());
+        }
+        if (path === "/api/me") {
+          return jsonResponse(ME);
+        }
+        return jsonResponse(path === "/api/settings" ? INITIAL_SETTINGS : { items: [] });
+      }),
+    });
+
+    renderSettings();
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: /Preferred aircraft/i })).toHaveTextContent(
+        `\u2068${name}\u2069 (PA-28-TST)`,
+      ),
+    );
+  });
+});
+
+describe("a read of the settings page which failed", () => {
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  const reads: Record<string, unknown> = {
+    "/api/me": ME,
+    "/api/settings": INITIAL_SETTINGS,
+    "/api/aircraft/registrations": REGISTRATIONS,
+    "/api/aircraft/types": makeTypes(),
+    "/api/station-pins": STATION_PINS,
+  };
+
+  test.each([
+    ["/api/settings", "Could not load the settings. Please try again."],
+    ["/api/aircraft/registrations", "Could not load the aircraft registrations. Please try again."],
+    ["/api/aircraft/types", "Could not load the aircraft types. Please try again."],
+    ["/api/station-pins", "Could not load the station pins. Please try again."],
+  ])("keeps what it said while %s is read again", async (failing, message) => {
+    let isHeld = false;
+    let answer = () => {};
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        if (path !== failing) {
+          return jsonResponse(reads[path]);
+        }
+        if (!isHeld) {
+          return jsonResponse({ message: "boom" }, 400);
+        }
+        return new Promise<Response>((resolve) => {
+          answer = () => resolve(jsonResponse(reads[path]));
+        });
+      }),
+    });
+    renderSettings();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    isHeld = true;
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: "Retrying..." })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByText(message)).toBeInTheDocument();
+    await act(async () => answer());
+    await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
+  });
+
+  const neverRead = [
+    ["/api/settings", "settings", "Loading settings..."],
+    ["/api/aircraft/registrations", "aircraft registrations", null],
+    ["/api/aircraft/types", "aircraft types", null],
+    ["/api/station-pins", "station pins", "Loading station pins..."],
+  ] as const;
+
+  test.each(neverRead)("says why %s cannot be retried offline", async (failing, subject) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        return path === failing
+          ? jsonResponse({ message: "boom" }, 400)
+          : jsonResponse(reads[path]);
+      }),
+    });
+    renderSettings();
+    await screen.findByRole("button", { name: "Retry" });
+
+    act(() => setOnline(false));
+
+    expect(screen.getByText(`Offline. Reconnect to load the ${subject}.`)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("aria-disabled", "true");
+    act(() => setOnline(true));
+  });
+
+  test("says why the settings shown cannot be read again offline", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isFailing = false;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        return isFailing && path === "/api/settings"
+          ? jsonResponse({ message: "boom" }, 400)
+          : jsonResponse(reads[path]);
+      }),
+    });
+    const { queryClient } = renderSettings();
+    await screen.findByText("Valley station");
+    isFailing = true;
+    await act(() => queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }));
+    await screen.findByText("Could not update the settings.");
+
+    act(() => setOnline(false));
+
+    expect(
+      screen.getByText(
+        "Offline. Reconnect to update the settings. The data shown was loaded earlier.",
+      ),
+    ).toBeInTheDocument();
+    act(() => setOnline(true));
+  });
+
+  test.each(neverRead)(
+    "offers no Retry for %s after the session expired, and loads it once signed in again",
+    async (failing, subject, loading) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let isSignedIn = true;
+      let isExpiring = false;
+      let isHeld = false;
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async (input: RequestInfo | URL) => {
+          const path = new URL((input as Request).url).pathname;
+          if (path === "/api/me") {
+            return isSignedIn ? jsonResponse(ME) : jsonResponse({ message: "expired" }, 401);
+          }
+          if (path !== failing) {
+            return jsonResponse(reads[path]);
+          }
+          if (isHeld) {
+            return new Promise<Response>(() => {});
+          }
+          if (!isExpiring) {
+            return jsonResponse({ message: "boom" }, 400);
+          }
+          isSignedIn = false;
+          return jsonResponse({ message: "expired" }, 401);
+        }),
+      });
+      renderSettings();
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      isExpiring = true;
+      await userEvent.click(retry);
+      const message = `Could not load the ${subject}, as your session expired.`;
+      await screen.findByText(message);
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+      // signed in again in another tab, which this one notices on focus
+      isHeld = true;
+      isSignedIn = true;
+      await act(async () => {});
+      act(() => void window.dispatchEvent(new Event("focus")));
+
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+      if (loading) {
+        expect(screen.getByText(loading)).toBeInTheDocument();
+      }
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  test.each([
+    ["/api/settings", "settings"],
+    ["/api/aircraft/registrations", "aircraft list"],
+    ["/api/station-pins", "station pins"],
+  ])(
+    "says nothing beside the data of %s while a new session reads it",
+    async (failing, subject) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let isSignedIn = true;
+      let isExpired = false;
+      let isHeld = false;
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async (input: RequestInfo | URL) => {
+          const path = new URL((input as Request).url).pathname;
+          if (path === "/api/me") {
+            return isSignedIn ? jsonResponse(ME) : jsonResponse({ message: "expired" }, 401);
+          }
+          if (path === failing && isHeld) {
+            return new Promise<Response>(() => {});
+          }
+          if (path === failing && isExpired) {
+            isSignedIn = false;
+            return jsonResponse({ message: "expired" }, 401);
+          }
+          return jsonResponse(reads[path]);
+        }),
+      });
+      const { queryClient } = renderSettings();
+      await screen.findByText("Valley station");
+      isExpired = true;
+      // a check of the session which runs beside the read would confirm it
+      await act(() =>
+        queryClient.invalidateQueries({
+          predicate: ({ queryKey }) => queryKey[0] !== ME_QUERY_KEY[0],
+        }),
+      );
+      const message = `Could not update the ${subject}.`;
+      await screen.findByText(message);
+      // the session is known to have expired once nothing can be tried again
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument(),
+      );
+
+      // signed in again in another tab, which this one notices on focus
+      isHeld = true;
+      isSignedIn = true;
+      await act(async () => {});
+      act(() => void window.dispatchEvent(new Event("focus")));
+
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+    },
+  );
+
+  test("offers no Retry for the settings shown after the session expired", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let isExpired = false;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        return isExpired && (path === "/api/me" || path === "/api/settings")
+          ? jsonResponse({ message: "expired" }, 401)
+          : jsonResponse(reads[path]);
+      }),
+    });
+    const { queryClient } = renderSettings();
+    await screen.findByText("Valley station");
+    isExpired = true;
+
+    await act(() => queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }));
+
+    await screen.findByText("Could not update the settings.");
+    expect(screen.getByText("The data shown was loaded earlier.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument(),
+    );
   });
 });

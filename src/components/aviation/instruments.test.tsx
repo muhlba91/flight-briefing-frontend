@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { OFFICIAL_BRIEFING_URL } from "@/components/official-briefing-link";
 
@@ -12,6 +12,10 @@ import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "./not-checked-card";
 import type { AppNotCheckedItem, Finding } from "./types";
 import { normalizeRunwayRotation, RunwayWindDial } from "./wind-dial";
 import { YourMarkCard } from "./your-mark-card";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("RunwayWindDial", () => {
   test("normalizes every runway heading to [-90, 90] so labels are never upside down", () => {
@@ -617,6 +621,7 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
   });
 
   test("YourMarkCard preserves Briefed at when offline or session-expired and disables only actions", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-26T09:30:00Z") });
     const user = userEvent.setup();
     const onMark = vi.fn();
     const onUnmark = vi.fn();
@@ -671,4 +676,22 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
     expect(screen.getByText("Marking requires an internet connection")).toBeInTheDocument();
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
+});
+
+test("a mark from another UTC day has its date", () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-27T00:10:00Z") });
+
+  render(<YourMarkCard isMarkedForLatest briefedAt="2026-12-26T23:50:00Z" onMark={vi.fn()} />);
+
+  expect(screen.getByText("Briefed at 26 Dec 2350Z")).toBeInTheDocument();
+});
+
+test("an entry which the briefing does not cover says so", () => {
+  render(
+    <NotCheckedCard
+      items={[{ scope: "Briefing", item: "Departure window", reason: "not_provided" }]}
+    />,
+  );
+
+  expect(screen.getByText(/Not covered by this briefing/)).toBeInTheDocument();
 });

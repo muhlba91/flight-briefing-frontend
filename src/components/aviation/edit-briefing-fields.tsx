@@ -10,8 +10,10 @@ import { NoAircraftNote } from "@/components/route/no-aircraft-note";
 import { RouteSelect } from "@/components/route/route-select";
 import { serverNowMs } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
+import { isolate } from "@/lib/bidi";
 import {
   DEFAULT_AFTER_MIN,
+  describeAerodromeOption,
   describeAircraftOption,
   describeAlternateOption,
   describeEtdRefusal,
@@ -19,6 +21,7 @@ import {
 } from "@/lib/flight-fields";
 import { aerodromesQueryOptions, registrationsQueryOptions } from "@/lib/queries";
 import { combineUtcDateAndTime, splitIsoToUtcDateAndTime } from "@/lib/time";
+import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const NONE = "none";
 // the alternate of the flight, which may have no code to name it by
@@ -57,6 +60,8 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
 
   const registrationsQuery = useQuery(registrationsQueryOptions);
   const aerodromesQuery = useQuery({ ...aerodromesQueryOptions(), enabled: initial.isRoute });
+  const registrationsError = useShownLoadError(registrationsQuery);
+  const aerodromesError = useShownLoadError(aerodromesQuery);
 
   const afterMin = initial.afterMin ?? settings?.etd_after_min_default ?? DEFAULT_AFTER_MIN;
   const nowMs = serverNowMs(deviceNow.getTime());
@@ -110,7 +115,7 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
 
   const currentName = current
     ? describeAircraftOption(current)
-    : (initial.registration ?? "Aircraft of this flight");
+    : isolate(initial.registration ?? "Aircraft of this flight");
   const isChosenOther = registrationId !== null && registrationId !== initial.registrationId;
   const picked = listed?.find(({ id }) => id === aircraft);
   const isChosenDeleted = isChosenOther && listed !== undefined && !picked;
@@ -153,7 +158,7 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
     // without the list none can be chosen, which its hint says
     aircraftError = "A route needs an aircraft. Choose one.";
   }
-  let aircraftHint = describeListHint("aircraft", Boolean(listed), registrationsQuery.isError);
+  let aircraftHint = describeListHint("aircraft", Boolean(listed), registrationsError !== null);
   if (isAircraftLost) {
     aircraftHint = `This aircraft is ${currentState}, so it cannot be sent again. If the earlier save arrived, choose another one.`;
   } else if (currentState && registrationId === initial.registrationId && registrationId) {
@@ -167,12 +172,12 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
       : []),
     ...(aerodromesQuery.data?.items ?? [])
       .filter(({ icao }) => icao !== initial.alternate?.icao)
-      .map(({ icao, name }) => ({ value: icao, label: `${icao} ${name}` })),
+      .map((item) => ({ value: item.icao, label: describeAerodromeOption(item) })),
   ];
   let alternateHint = describeListHint(
     "alternate",
     Boolean(aerodromesQuery.data),
-    aerodromesQuery.isError,
+    aerodromesError !== null,
   );
   if (isAlternateLost) {
     alternateHint =
@@ -199,10 +204,12 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
         timeError={etdProblem ? { message: etdProblem } : undefined}
         note={patch.etd_utc && etd && !etdProblem && etd.getTime() < nowMs ? ETD_PAST_NOTE : null}
       />
-      {registrationsQuery.isError ? (
+      {registrationsError !== null ? (
         <ReadFailedNotice
+          isOfflineSaid
           subject="aircraft registrations"
           hasData={Boolean(listed)}
+          error={registrationsError}
           isRetrying={registrationsQuery.isFetching}
           onRetry={() => void registrationsQuery.refetch()}
         />
@@ -226,10 +233,12 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
       ) : null}
       {initial.isRoute ? (
         <>
-          {aerodromesQuery.isError ? (
+          {aerodromesError !== null ? (
             <ReadFailedNotice
+              isOfflineSaid
               subject="aerodromes"
               hasData={Boolean(aerodromesQuery.data)}
+              error={aerodromesError}
               isRetrying={aerodromesQuery.isFetching}
               onRetry={() => void aerodromesQuery.refetch()}
             />

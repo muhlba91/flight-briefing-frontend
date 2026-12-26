@@ -383,14 +383,18 @@ describe("the briefing values of the edit dialog", () => {
     await openDialog();
 
     expect(
-      await within(dialog()).findByText("Could not load the aircraft registrations."),
+      await within(dialog()).findByText(
+        "Could not load the aircraft registrations. Please try again.",
+      ),
     ).toBeInTheDocument();
     expect(picker("Aircraft")).toBeDisabled();
     expect(picker("Aircraft")).toHaveAccessibleDescription(
       "The aircraft cannot be changed until the list is loaded. Other fields can still be saved.",
     );
     if (flight.route) {
-      expect(within(dialog()).getByText("Could not load the aerodromes.")).toBeInTheDocument();
+      expect(
+        within(dialog()).getByText("Could not load the aerodromes. Please try again."),
+      ).toBeInTheDocument();
       expect(picker("Alternate (optional)")).toBeDisabled();
     }
     enter(within(dialog()).getByLabelText("Name"), "Evening hop");
@@ -994,7 +998,8 @@ describe("after a change made on another device", () => {
         expect(await screen.findByText(textOf(title, read))).toBeInTheDocument();
         expect(screen.getByText(new RegExp(CHANGED))).toBeInTheDocument();
         expect(screen.getByText(new RegExp(UNREAD))).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Load again" })).toBeInTheDocument();
+        const loadName = read === "pends" ? "Loading..." : "Load again";
+        expect(screen.getByRole("button", { name: loadName })).toBeInTheDocument();
         expect(ratings()).toBe(0);
         expect(screen.queryByText("Change since your mark")).toBeNull();
         // one notice tells of the failed read, also next to a change run, and only online as an error
@@ -1026,7 +1031,7 @@ describe("after a change made on another device", () => {
             expect(load).toBeEnabled();
             expect(screen.getByText(/Load it again\./)).toBeInTheDocument();
           } else if (read === "is offline") {
-            expect(load).toBeDisabled();
+            expect(load).toHaveAttribute("aria-disabled", "true");
             expect(screen.getByText(/Reconnect, then load it again\./)).toBeInTheDocument();
           } else {
             expect(screen.getByText(new RegExp(LOADING))).toBeInTheDocument();
@@ -1790,5 +1795,33 @@ describe("an alternate without data or without a code", () => {
       resetBriefingRuns();
       resetBriefingTrustStore();
     }
+  });
+});
+
+describe("a list of the edit dialog which a new session reads again", () => {
+  test.each([
+    ["/api/aircraft/registrations", "aircraft registrations"],
+    ["/api/aerodromes", "aerodromes"],
+  ])("does not say that %s could not be loaded", async (path, subject) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const server = serve(routeFlight());
+    server.broken.add(path);
+    open();
+    await openDialog();
+    const message = new RegExp(`Could not load the ${subject}`);
+    await within(dialog()).findByText(message);
+    server.isSignedOut = true;
+    await user().click(within(dialog()).getByRole("button", { name: "Retry" }));
+    await within(dialog()).findByText(`Could not load the ${subject}, as your session expired.`);
+    expect(within(dialog()).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+    // signed in again in another tab, which this one notices on focus
+    server.broken.clear();
+    server.hanging.add(path);
+    server.isSignedOut = false;
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
+
+    await waitFor(() => expect(within(dialog()).queryByText(message)).not.toBeInTheDocument());
   });
 });

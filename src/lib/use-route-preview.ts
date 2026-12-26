@@ -4,7 +4,7 @@ import { previewRoute, type RoutePreview, type RoutePreviewRequest } from "@/api
 import { unwrapApiResult } from "@/lib/api-client";
 import { inSession, SessionEndedError } from "@/lib/briefing-runs";
 
-export interface RoutePreviewState {
+interface RoutePreviewState {
   // the last one which came, also while another is asked for or after it failed
   preview: RoutePreview | null;
   isUpdating: boolean;
@@ -36,11 +36,16 @@ export function useRoutePreview(
     [],
   );
 
-  const request = async (body: RoutePreviewRequest) => {
+  // a retry keeps the failure until its answer, and with it the message and its button
+  const request = async (body: RoutePreviewRequest, { isRetry = false } = {}) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    setState((previous) => ({ ...previous, isUpdating: true, error: null }));
+    setState((previous) => ({
+      ...previous,
+      isUpdating: true,
+      error: isRetry ? previous.error : null,
+    }));
     try {
       const preview = unwrapApiResult(
         await inSession(previewRoute({ body, signal: controller.signal })),
