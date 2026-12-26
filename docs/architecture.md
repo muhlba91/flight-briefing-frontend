@@ -30,11 +30,11 @@ Solid lines exist, dashed lines are planned. The app files come from the [Vite](
 ## Stack
 
 - [React](https://react.dev) 19 and [TypeScript](https://www.typescriptlang.org) 6.0, built with Vite; TypeScript 7 is held back because tooling built on its API does not support it yet
-- [TanStack Router](https://tanstack.com/router) with routes defined in code (`src/router.tsx`); feature routes, map and form pages load on demand behind the authenticated shell
+- [TanStack Router](https://tanstack.com/router) with routes defined in code (`src/router.tsx`); feature routes and the map load on demand behind the authenticated shell
 - [TanStack Query](https://tanstack.com/query) (`src/lib/query.ts`, `src/lib/query-keys.ts`, and `src/lib/queries.ts` with one definition each of the reads of flights, registrations, aircraft types and aerodromes, so that they retry and fail alike on every page) for API caching, request cancellation, retries on transient errors, online reconnect refetching and cache invalidation across settings and profile revisions
 - [shadcn/ui](https://ui.shadcn.com) components on [Base UI](https://base-ui.com) with [Tailwind CSS](https://tailwindcss.com) v4, copied into `src/components/ui`; `number-field.tsx` is the project's own wrapper on Base UI
 - [MapLibre GL](https://maplibre.org) with a local style (`src/map/style.ts`): no tiles, glyphs or sprites from another host
-- [react-hook-form](https://react-hook-form.com) with [Zod](https://zod.dev) for forms, except the one of "New Route", whose changes ask for a preview; [Dexie](https://dexie.org) (IndexedDB) is currently wired only to the standalone `/form` storage test and logout cache clearing, while offline briefing persistence in IndexedDB is planned
+- [react-hook-form](https://react-hook-form.com) with [Zod](https://zod.dev) for forms, except the one of "New Route", whose changes ask for a preview
 - [vite-plugin-pwa](https://vite-pwa-org.netlify.app) with [Workbox](https://developer.chrome.com/docs/workbox): the build output is precached, `/api` is never cached
 - [Inter](https://rsms.me/inter) and [Maple Mono](https://github.com/subframe7536/maple-font) from [Fontsource](https://fontsource.org) packages, served by the app itself under the SIL Open Font License; ligatures are off for Maple Mono, as they would alter METAR groups
 
@@ -151,7 +151,7 @@ The policy shapes the code:
 - the service worker is registered from the bundle, not by an inline script
 - libraries that inject styles at runtime are banned in `biome.json`
 
-Lint does not see what a dependency does at runtime, so `e2e/csp.spec.ts` opens the overlays, the form and the map with [Playwright](https://playwright.dev) and fails on a violation of the document, a `<style>` element or a console error. Violations inside the map worker are not caught.
+Lint does not see what a dependency does at runtime, so `e2e/csp.spec.ts` opens the overlays, comboboxes, a form, a toast and the map with [Playwright](https://playwright.dev) and fails on a violation of the document, a `<style>` element or a console error. Violations inside the map worker are not caught.
 
 The service worker serves cached responses with the headers they arrived with. `vite.config.ts` therefore adds a hash of the policy to every precache entry, so a change of `csp.ts` alone reaches installed clients. An open app looks for a new version every hour and when it becomes visible.
 
