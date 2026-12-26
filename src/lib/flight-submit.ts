@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
-import { type CreateFlightRequest, createFlight, listFlights } from "@/api";
+import { type CreateFlightRequest, createFlight } from "@/api";
 import {
   describeQueueFull,
   explainErrorCode,
@@ -12,16 +12,12 @@ import {
   isTimeoutError,
   isUnanswered,
   unwrapAccepted,
-  unwrapApiResult,
 } from "@/lib/api-client";
-import { nextReadNumber, receiveFlightList, receiveSavedFlight } from "@/lib/briefing-runs";
-import {
-  clearListFailure,
-  isOfflineNetworkFailure,
-  recordListOnlineFailure,
-} from "@/lib/briefing-trust";
+import { nextReadNumber, receiveSavedFlight } from "@/lib/briefing-runs";
+import { isOfflineNetworkFailure } from "@/lib/briefing-trust";
 import { loadFlightPage } from "@/lib/flight-page";
 import { formatFlightTitle } from "@/lib/flights";
+import { flightsQueryOptions } from "@/lib/queries";
 import {
   ACTIVITY_QUERY_KEY,
   AERODROMES_QUERY_KEY,
@@ -155,38 +151,9 @@ export function createFlightSubmit() {
         reconnectedAfterOfflineAbort: true,
         errorMessage: `Connection dropped while the ${noun} was being created, so the result is unknown. Back online: check your flights before you try again.`,
       });
-      const hasActiveFlightsQuery =
-        queryClient.getQueryCache().findAll({ queryKey: FLIGHTS_QUERY_KEY, type: "active" })
-          .length > 0;
       void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
-      if (hasActiveFlightsQuery) {
-        void queryClient.refetchQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true });
-      } else {
-        void queryClient
-          .fetchQuery({
-            queryKey: FLIGHTS_QUERY_KEY,
-            // this stays the query's function until a list is mounted again, so it records like theirs
-            queryFn: async ({ signal }) => {
-              const readNumber = nextReadNumber();
-              try {
-                const data = unwrapApiResult(await listFlights({ signal }));
-                clearListFailure();
-                return receiveFlightList(queryClient, data, readNumber);
-              } catch (error) {
-                if (!signal.aborted && !isOfflineNetworkFailure(error)) {
-                  recordListOnlineFailure(
-                    "Could not load your flights.",
-                    isApiErrorStatus(error, 401) ? "unauthorized" : "error",
-                  );
-                }
-                throw error;
-              }
-            },
-          })
-          .catch((error) => {
-            console.error("failed to refresh flights list after reconnect:", error);
-          });
-      }
+      // without a mounted list nothing reads it again by itself
+      void queryClient.prefetchQuery(flightsQueryOptions(queryClient));
     };
 
     window.addEventListener("online", handleOnline, { once: true });

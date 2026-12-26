@@ -175,13 +175,13 @@ describe("Router and AuthenticatedLayout", () => {
     });
   });
 
-  test("guards /form and /map behind authenticatedRoute", async () => {
+  test("guards /map behind authenticatedRoute", async () => {
     client.setConfig({
       baseUrl: window.location.origin,
       fetch: vi.fn(async () => jsonResponse({ message: "unauthorized" }, 401)),
     });
 
-    const { testRouter } = renderAtPath("/form");
+    const { testRouter } = renderAtPath("/map");
 
     await waitFor(
       () => {
@@ -285,6 +285,8 @@ describe("theme saves", () => {
 
   const NOT_SAVED =
     "The theme was not saved to your account, so a reload brings back the previous one.";
+  const UNANSWERED =
+    "The server did not answer, so the theme changed on this device and may not be saved to your account. Reload the page to check.";
 
   test.each([
     [
@@ -295,13 +297,13 @@ describe("theme saves", () => {
     ],
     [
       "a gateway gives up may not be saved",
-      "The server did not answer, so the theme may not be saved to your account. Reload the page to check.",
+      UNANSWERED,
       (state: ReturnType<typeof stubApi>) =>
         state.respond(jsonResponse({ message: "unavailable" }, 503)),
     ],
     [
       "the network drops may not be saved",
-      "The server did not answer, so the theme may not be saved to your account. Reload the page to check.",
+      UNANSWERED,
       (state: ReturnType<typeof stubApi>) => state.reject(new TypeError("Failed to fetch")),
     ],
   ])("says that a theme which %s", async (_name, title, fail) => {
@@ -325,8 +327,83 @@ describe("theme saves", () => {
     setOnline(false, { notify: false });
     await toggleTheme();
 
-    expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "The app is offline, so the theme changed on this device only. Change it again once you are online to save it.",
+      ),
+    ).toBeInTheDocument();
     expect(state.patches).toBe(0);
+  });
+
+  const themeButton = () => screen.getAllByRole("button", { name: /^Theme:/ })[0];
+
+  test("saves the last of several quick changes, which the account does not undo", async () => {
+    const bodies: unknown[] = [];
+    const answers: ((response: Response) => void)[] = [];
+    let accountTheme = "system";
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        if (req.method === "PATCH") {
+          bodies.push(await req.json());
+          return new Promise<Response>((resolve) => answers.push(resolve));
+        }
+        return new URL(req.url).pathname === "/api/me"
+          ? jsonResponse({ ...TEST_ME, settings: { ...TEST_ME.settings, theme: accountTheme } })
+          : jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    const { queryClient } = renderAtPath("/");
+    await toggleTheme();
+    await toggleTheme();
+    expect(themeButton()).toHaveAccessibleName("Theme: Dark");
+    await waitFor(() => expect(answers).toHaveLength(1));
+
+    // the first answer, and a read which brings it, do not bring the earlier choice back
+    accountTheme = "light";
+    answers[0](jsonResponse({ ...TEST_ME.settings, theme: "light" }));
+    await act(() => queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1](jsonResponse({ ...TEST_ME.settings, theme: "dark" }));
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toMatchObject({ theme: "dark" }),
+    );
+    expect(bodies).toEqual([{ theme: "light" }, { theme: "dark" }]);
+    expect(themeButton()).toHaveAccessibleName("Theme: Dark");
+  });
+
+  test("says that a theme chosen with an expired session changed on this device only", async () => {
+    let signedIn = true;
+    let patches = 0;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        patches += req.method === "PATCH" ? 1 : 0;
+        if (!signedIn) return jsonResponse({ message: "unauthorized" }, 401);
+        return new URL(req.url).pathname === "/api/me"
+          ? jsonResponse(TEST_ME)
+          : jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    render(<Toaster />);
+    const { queryClient } = renderAtPath("/");
+    await screen.findAllByRole("button", { name: /^Theme:/ });
+    signedIn = false;
+    await act(() => queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }));
+    await screen.findByText(/Your session expired\. Current screen data/);
+
+    await toggleTheme();
+
+    expect(
+      await screen.findByText(
+        "Your session expired, so the theme changed on this device only. Sign in again, then change it again to save it.",
+      ),
+    ).toBeInTheDocument();
+    expect(patches).toBe(0);
+    expect(themeButton()).toHaveAccessibleName("Theme: Light");
   });
 
   test.each(["succeeds", "fails"])(
@@ -412,14 +489,49 @@ describe("screen state of the previous user", () => {
   }
 
   test("goes with a switch of the user", async () => {
-    const { user, state, confirmSession } = await openProfiles();
+    const { user, state, confirmSession, testRouter } = await openProfiles();
 
     state.me = () => jsonResponse({ ...TEST_ME, user_id: "00000000-0000-4000-8000-000000000002" });
     await confirmSession();
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText(/You are now signed in as/)).toBeInTheDocument();
+    expect(testRouter.state.location.pathname).toBe("/");
+    await act(() => testRouter.navigate({ to: "/profiles" }));
+    await waitFor(() => expect(screen.queryByText(/You are now signed in as/)).toBeNull());
     await user.click(await screen.findByRole("tab", { name: "Personal Minima" }));
     expect(await screen.findByLabelText("Crosswind max (kt)")).toHaveValue(10);
+  });
+
+  test("names the new user by the email when there is no display name", async () => {
+    const { state, confirmSession } = await openProfiles();
+
+    state.me = () =>
+      jsonResponse({
+        ...TEST_ME,
+        user_id: "another",
+        email: "other@example.test",
+        settings: { ...TEST_ME.settings, display_name: null },
+      });
+    await confirmSession();
+
+    const notice = await screen.findByText(/You are now signed in as/);
+    expect(notice).toHaveTextContent("You are now signed in as other@example.test.");
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss sign-in notice" }));
+    expect(screen.queryByText(/You are now signed in as/)).toBeNull();
+  });
+
+  test("says on the sign-in page that another tab signed out, and keeps no page to go back to", async () => {
+    const { testRouter } = await openProfiles();
+    const other = new BroadcastChannel("flight-briefing-session");
+
+    other.postMessage("signed_out");
+
+    await waitFor(() => expect(testRouter.state.location.pathname).toBe("/login"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You signed out in another tab.");
+    expect(testRouter.state.location.search).toEqual({});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    other.close();
   });
 
   test("stays through an expired session and the same user again", async () => {

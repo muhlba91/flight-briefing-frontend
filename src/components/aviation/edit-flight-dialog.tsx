@@ -30,7 +30,12 @@ import {
   noLongerExists,
   rejectionReason,
 } from "@/lib/api-client";
-import { isBriefingChange, readAfterUnclearSave, saveFlight } from "@/lib/briefing-runs";
+import {
+  isBriefingChange,
+  readAfterUnclearSave,
+  removeFromLists,
+  saveFlight,
+} from "@/lib/briefing-runs";
 import { closeErrorToast } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
 import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY, REGISTRATIONS_QUERY_KEY } from "@/lib/query-keys";
@@ -159,7 +164,14 @@ export function EditFlightDialog({
         void readAfterUnclearSave(flight.id, queryClient);
         void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
       } else if (isUnanswered(error) || isGone(error)) {
-        void queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY });
+        if (isGone(error)) {
+          removeFromLists(flight.id, queryClient);
+        }
+        // also lists which no view shows now, so that none keeps a flight which is gone
+        void queryClient.invalidateQueries({
+          queryKey: FLIGHTS_QUERY_KEY,
+          refetchType: isGone(error) ? "all" : "active",
+        });
         void queryClient.invalidateQueries({ queryKey: ACTIVITY_QUERY_KEY });
       }
       reportLateFailure(toastId, error, () => lateFailureMessage(error, savedName.current));

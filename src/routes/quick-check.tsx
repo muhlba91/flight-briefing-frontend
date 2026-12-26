@@ -7,18 +7,11 @@ import {
   type AerodromeList,
   type AerodromeSummary,
   type AircraftTypeDetail,
-  type AircraftTypeList,
   deleteFlight,
   type FlightDetail,
-  type FlightList,
   type FlightSummary,
   getQuickCheckDefaults,
-  listAerodromes,
-  listAircraftTypes,
-  listFlights,
-  listRegistrations,
   type QuickCheckDefaults,
-  type RegistrationList,
 } from "@/api";
 import {
   DeleteFlightDialog,
@@ -37,29 +30,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isApiErrorStatus, isUnanswered, unwrapApiResult } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
-import {
-  forgetFlight,
-  inSession,
-  nextReadNumber,
-  readFlightLists,
-  receiveFlightList,
-  SessionEndedError,
-} from "@/lib/briefing-runs";
-import {
-  clearListFailure,
-  isOfflineNetworkFailure,
-  markListRetrying,
-  recordListOnlineFailure,
-  stopListRetrying,
-  useListFailureState,
-} from "@/lib/briefing-trust";
+import { forgetFlight, inSession, readFlightLists, SessionEndedError } from "@/lib/briefing-runs";
+import { markListRetrying, useListFailureState } from "@/lib/briefing-trust";
 import { closeErrorToast, deleteFlightToastId } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
 import { useIsOffline } from "@/lib/online";
 import {
-  AIRCRAFT_TYPES_QUERY_KEY,
+  aerodromesQueryOptions,
+  aircraftTypesQueryOptions,
+  flightsQueryOptions,
+  registrationsQueryOptions,
+} from "@/lib/queries";
+import {
   aerodromesQueryKey,
-  FLIGHTS_QUERY_KEY,
   flightDetailQueryKey,
   QUICK_CHECK_DEFAULTS_QUERY_KEY,
   REGISTRATIONS_QUERY_KEY,
@@ -97,24 +80,7 @@ export function QuickCheckPage() {
     };
   }, [search]);
 
-  const aerodromesQuery = useQuery<AerodromeList>({
-    queryKey: aerodromesQueryKey(debouncedSearch),
-    networkMode: "always",
-    queryFn: async ({ signal }) => {
-      try {
-        return unwrapApiResult(
-          await listAerodromes(
-            debouncedSearch ? { query: { q: debouncedSearch }, signal } : { signal },
-          ),
-        );
-      } catch (error) {
-        if (!signal.aborted) {
-          console.error("Failed to load aerodromes:", error);
-        }
-        throw error;
-      }
-    },
-  });
+  const aerodromesQuery = useQuery(aerodromesQueryOptions(debouncedSearch));
 
   const defaultsQuery = useQuery<QuickCheckDefaults>({
     queryKey: QUICK_CHECK_DEFAULTS_QUERY_KEY,
@@ -122,44 +88,11 @@ export function QuickCheckPage() {
     queryFn: async ({ signal }) => unwrapApiResult(await getQuickCheckDefaults({ signal })),
   });
 
-  const registrationsQuery = useQuery<RegistrationList>({
-    queryKey: REGISTRATIONS_QUERY_KEY,
-    networkMode: "always",
-    queryFn: async ({ signal }) => unwrapApiResult(await listRegistrations({ signal })),
-  });
+  const registrationsQuery = useQuery(registrationsQueryOptions);
 
-  const typesQuery = useQuery<AircraftTypeList>({
-    queryKey: AIRCRAFT_TYPES_QUERY_KEY,
-    networkMode: "always",
-    queryFn: async ({ signal }) => unwrapApiResult(await listAircraftTypes({ signal })),
-  });
+  const typesQuery = useQuery(aircraftTypesQueryOptions);
 
-  const flightsQuery = useQuery<FlightList>({
-    queryKey: FLIGHTS_QUERY_KEY,
-    networkMode: "always",
-    retry: false,
-    queryFn: async ({ signal }) => {
-      const readNumber = nextReadNumber();
-      try {
-        const data = unwrapApiResult(await listFlights({ signal }));
-        clearListFailure();
-        return receiveFlightList(queryClient, data, readNumber);
-      } catch (error) {
-        if (!signal.aborted) {
-          console.error("Failed to load recent quick checks:", error);
-        }
-        if (!signal.aborted && !isOfflineNetworkFailure(error)) {
-          recordListOnlineFailure(
-            "Could not load recent quick checks.",
-            isApiErrorStatus(error, 401) ? "unauthorized" : "error",
-          );
-        } else {
-          stopListRetrying();
-        }
-        throw error;
-      }
-    },
-  });
+  const flightsQuery = useQuery(flightsQueryOptions(queryClient));
 
   const reportLateFailure = useLateFailure();
   const deleteMutation = useMutation({

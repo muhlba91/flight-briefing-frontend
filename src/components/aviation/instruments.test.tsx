@@ -3,12 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
 import { OFFICIAL_BRIEFING_URL } from "@/components/official-briefing-link";
+
 import { BeforeYouGoCard } from "./before-you-go-card";
 import { CeilingSkyLines } from "./ceiling-sky-lines";
 import { CrosswindScale } from "./crosswind-scale";
 import { DaylightRow } from "./daylight-row";
 import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "./not-checked-card";
-import type { Finding, NotCheckedItem } from "./types";
+import type { AppNotCheckedItem, Finding } from "./types";
 import { normalizeRunwayRotation, RunwayWindDial } from "./wind-dial";
 import { YourMarkCard } from "./your-mark-card";
 
@@ -512,7 +513,7 @@ describe("DaylightRow", () => {
 
 describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
   test("NotCheckedCard renders planned items with neutral tags and formatted resolves_at", () => {
-    const items: NotCheckedItem[] = [
+    const items: AppNotCheckedItem[] = [
       {
         scope: "Weather",
         item: "LZA1 METAR",

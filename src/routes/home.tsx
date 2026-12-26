@@ -13,36 +13,22 @@ import {
 } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import {
-  type FlightDetail,
-  type FlightList,
-  type FlightSummary,
-  listFlights,
-  type NotCheckedItem,
-} from "@/api";
+import type { FlightDetail, FlightSummary } from "@/api";
 import { BeforeYouGoCard } from "@/components/aviation/before-you-go-card";
 import { FlightListRow } from "@/components/aviation/flight-list-row";
 import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation/not-checked-card";
 import { useDeviceClock } from "@/components/aviation/staleness";
+import type { AppNotCheckedItem } from "@/components/aviation/types";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
-import { isApiErrorStatus, unwrapApiResult } from "@/lib/api-client";
+import { serverNow, toServerTimeMs } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
-import { nextReadNumber, receiveFlightList } from "@/lib/briefing-runs";
-import {
-  clearListFailure,
-  isOfflineNetworkFailure,
-  markListRetrying,
-  recordListOnlineFailure,
-  resolveListTrust,
-  stopListRetrying,
-  useListFailureState,
-} from "@/lib/briefing-trust";
+import { markListRetrying, resolveListTrust, useListFailureState } from "@/lib/briefing-trust";
 import { groupFlightsByDate } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
-import { LIST_RETRY_DELAY_MS, shouldRetryListQuery } from "@/lib/query";
-import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
+import { flightsQueryOptions } from "@/lib/queries";
+import { flightDetailQueryKey } from "@/lib/query-keys";
 import { formatSeedDate, resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import { formatDataAge, type TimeDisplay } from "@/lib/time";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
@@ -64,7 +50,7 @@ function tryFormatCachedAge(timestampMs: number, deviceNow: Date): string | null
     return null;
   }
   try {
-    return formatDataAge(timestampMs, deviceNow);
+    return formatDataAge(toServerTimeMs(timestampMs), serverNow(deviceNow));
   } catch {
     return null;
   }
@@ -123,34 +109,7 @@ export function HomePage() {
   const seedStatus = resolveSeedStatus(auth.seed.status, auth.seed.validFrom, auth.seed.validTo);
   const seedStatusLabel = seedStatusBadgeLabel(seedStatus);
 
-  const flightsQuery = useQuery<FlightList>({
-    queryKey: FLIGHTS_QUERY_KEY,
-    networkMode: "always",
-    retry: shouldRetryListQuery,
-    retryDelay: LIST_RETRY_DELAY_MS,
-    queryFn: async ({ signal }) => {
-      const readNumber = nextReadNumber();
-      try {
-        const data = unwrapApiResult(await listFlights({ signal }));
-        clearListFailure();
-        return receiveFlightList(queryClient, data, readNumber);
-      } catch (error) {
-        if (!signal.aborted) {
-          console.error("Failed to load flights:", error);
-        }
-        if (!signal.aborted && !isOfflineNetworkFailure(error)) {
-          // at once, so that a retry which goes offline leaves the failure
-          recordListOnlineFailure(
-            "Could not load your flights.",
-            isApiErrorStatus(error, 401) ? "unauthorized" : "error",
-          );
-        } else {
-          stopListRetrying();
-        }
-        throw error;
-      }
-    },
-  });
+  const flightsQuery = useQuery(flightsQueryOptions(queryClient));
 
   const hasCachedFlights = flightsQuery.data !== undefined;
   const isUnavailableWithoutCache =
@@ -194,7 +153,7 @@ export function HomePage() {
   }, [flightsQuery.isRefetching, listTrust.bannerMode]);
 
   const flights = flightsQuery.data?.items ?? [];
-  const grouped = groupFlightsByDate(flights, deviceNow);
+  const grouped = groupFlightsByDate(flights, serverNow(deviceNow));
   const getCachedDetail = (flightId: string) =>
     queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(flightId));
 
@@ -202,7 +161,7 @@ export function HomePage() {
     ? "Device is offline and no cached flights are stored."
     : "Could not load your flights. Please try again.";
 
-  const unavailableNotChecked: NotCheckedItem[] = [
+  const unavailableNotChecked: AppNotCheckedItem[] = [
     {
       scope: "Briefing",
       item: "Flights, live weather, and all automated checks",

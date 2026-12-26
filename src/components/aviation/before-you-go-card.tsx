@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 
 import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { Button } from "@/components/ui/button";
+import { serverNow } from "@/lib/api-client";
 import { formatDataAge } from "@/lib/time";
 
 export interface BeforeYouGoCardProps {
@@ -24,12 +25,12 @@ const STALE_CUE_THRESHOLD_MS = 45 * 60 * 1000;
 function computeStaleCue(
   oldestInputAt: string | null | undefined,
   etdUtc: string | null | undefined,
-  deviceNow: Date,
+  now: Date,
   isStale: boolean,
 ): string | null {
   if (etdUtc) {
     const etdDate = new Date(etdUtc);
-    if (!Number.isNaN(etdDate.getTime()) && deviceNow.getTime() >= etdDate.getTime()) {
+    if (!Number.isNaN(etdDate.getTime()) && now.getTime() >= etdDate.getTime()) {
       return "Planned departure time has passed. Refresh weather before flying.";
     }
   }
@@ -42,9 +43,9 @@ function computeStaleCue(
     const oldestDate = new Date(oldestInputAt);
     if (
       !Number.isNaN(oldestDate.getTime()) &&
-      deviceNow.getTime() - oldestDate.getTime() >= STALE_CUE_THRESHOLD_MS
+      now.getTime() - oldestDate.getTime() >= STALE_CUE_THRESHOLD_MS
     ) {
-      return `Oldest weather input fetched ${formatDataAge(oldestDate, deviceNow)}. Consider refreshing before departure.`;
+      return `Oldest weather input fetched ${formatDataAge(oldestDate, now)}. Consider refreshing before departure.`;
     }
   }
 
@@ -63,7 +64,7 @@ export function BeforeYouGoCard({
   onRefresh,
   className,
 }: BeforeYouGoCardProps) {
-  const staleCue = computeStaleCue(oldestInputAt, etdUtc, deviceNow, isStale);
+  const staleCue = computeStaleCue(oldestInputAt, etdUtc, serverNow(deviceNow), isStale);
   const refreshDisabled = isOffline || isSessionExpired || isRefreshing || isRefreshDisabled;
   const disabledHint = isOffline
     ? "Offline: refreshing weather requires an internet connection."

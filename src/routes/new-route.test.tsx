@@ -14,6 +14,7 @@ import { routeSubmit, startQuickCheckSubmit } from "@/lib/flight-submit";
 import { MAX_ROUTE_FILE_BYTES } from "@/lib/route-import";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { serveServerTime } from "@/test/clock";
 import { setOnline } from "@/test/online";
 import { ME, makePreview, makeRouteFlight, ROUTE_FLIGHT_ID } from "@/test/route";
 import { accepted, jsonResponse } from "@/test/runs";
@@ -631,12 +632,10 @@ describe("the creation", () => {
 
     view.server.me = { ...ME, user_id: "00000000-0000-4000-8000-000000000002" };
     await act(() => view.queryClient.refetchQueries({ queryKey: ["me"] }));
-    await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "Route" })).not.toBeInTheDocument(),
-    );
+    await screen.findByText(/You are now signed in as/);
     await act(async () => release?.());
 
-    expect(screen.getByRole("button", { name: "Choose files" })).toBeEnabled();
+    expect(screen.queryByRole("region", { name: "Route" })).not.toBeInTheDocument();
     expect(screen.queryByText(/route\.flightplan/)).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/may have been created/)).not.toBeInTheDocument();
@@ -1007,6 +1006,32 @@ describe("an ETD which passes while the page is open", () => {
   });
 });
 
+describe("a device clock which is hours away", () => {
+  async function importedWithDevice(deviceTime: string) {
+    vi.setSystemTime(new Date(deviceTime));
+    const view = await open();
+    serveServerTime(NOW.toISOString());
+    await choose(view);
+    await screen.findByRole("region", { name: "Route" });
+    return view;
+  }
+
+  test("ahead still takes the ETD of the file and offers the server's day", async () => {
+    await importedWithDevice("2026-12-27T00:15:00Z");
+
+    expect(screen.queryByText(/has passed/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true");
+    expect(createButton()).toBeEnabled();
+  });
+
+  test("behind notes a typed ETD which has passed", async () => {
+    await importedWithDevice("2026-12-26T04:15:00Z");
+    fireEvent.change(etd(), { target: { value: "09:00" } });
+
+    expect(await screen.findByText(/^This ETD is in the past\./)).toBeInTheDocument();
+  });
+});
+
 describe("a refused update", () => {
   test.each<[string, string, string]>([
     ["inactive_registration", "registration_id", "Choose another aircraft."],
@@ -1105,7 +1130,6 @@ const describedBy = (element: HTMLElement) =>
 describe("another try", () => {
   test.each<[number, string | undefined]>([
     [401, undefined],
-    [403, "csrf_rejected"],
     [403, "account_not_allowed"],
     [413, undefined],
     [503, "reference_data_missing"],

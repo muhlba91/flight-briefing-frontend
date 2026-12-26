@@ -1,6 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 
+import { resetServerTime } from "@/lib/api-client";
+
 import { makeAerodrome, makeRouteFinding, makeRouteSnapshot } from "@/test/route";
 
 import {
@@ -199,7 +201,6 @@ describe("sortFindingsForDisplay", () => {
       makeFinding({ id: "note", kind: "note", rating: undefined }),
       makeFinding({ id: "green", rating: "green" }),
       makeFinding({ id: "purple-incomplete", rating: "purple", sub_type: "incomplete" }),
-      makeFinding({ id: "purple-stale", rating: "purple", sub_type: "stale" }),
       makeFinding({
         id: "purple-judge",
         rating: "purple",
@@ -227,7 +228,6 @@ describe("sortFindingsForDisplay", () => {
       "amber",
       "purple-judge",
       "purple-incomplete",
-      "purple-stale",
       "green",
       "note",
     ]);
@@ -337,8 +337,10 @@ describe("isGreenEndedBeforeDeparture", () => {
     staleAt: Array<string | null>,
     overrides?: Partial<BriefingSnapshotDetail>,
     now = DUE,
-  ) =>
-    isGreenEndedBeforeDeparture(
+  ) => {
+    // each reading stands for itself: the app remembers the latest time it has seen
+    resetServerTime();
+    return isGreenEndedBeforeDeparture(
       {
         created_at: "2026-12-26T09:00:00Z",
         auto_direction: { rating: "green" },
@@ -348,6 +350,7 @@ describe("isGreenEndedBeforeDeparture", () => {
       ETD,
       new Date(now),
     );
+  };
 
   test("ends at the departure time", () => {
     expect(ends([DUE], {}, "2026-12-26T11:59:59Z")).toBe(true);

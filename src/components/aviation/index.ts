@@ -46,6 +46,8 @@ export {
   useDeviceClock,
 } from "./staleness";
 export {
+  type AppNotCheckedItem,
+  type AppRatingSubType,
   type BriefingSnapshotDetail,
   type CeilingState,
   type Direction,
@@ -58,7 +60,6 @@ export {
   type InputsStatus,
   type InputsStatusMissingItem,
   isRecord,
-  type NotCheckedItem,
   type NotCheckedReason,
   type ParsedCeilingValues,
   type ParsedCrosswindValues,
@@ -67,7 +68,6 @@ export {
   parseCrosswindValues,
   parseDaylightValues,
   type Rating,
-  type RatingSubType,
   type RunwayEndEvaluation,
   readBoolean,
   readCeilingState,

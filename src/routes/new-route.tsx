@@ -4,16 +4,7 @@ import { cn } from "cn";
 import { AlertCircle, FileUp, RefreshCw, WifiOff } from "lucide-react";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 
-import {
-  type AerodromeList,
-  type ErrorCode,
-  listAerodromes,
-  listRegistrations,
-  type RegistrationList,
-  type RouteAlternate,
-  type RoutePreview,
-  type RoutePreviewRequest,
-} from "@/api";
+import type { ErrorCode, RouteAlternate, RoutePreview, RoutePreviewRequest } from "@/api";
 import { useDeviceClock } from "@/components/aviation/staleness";
 import { DepartureFields } from "@/components/departure-fields";
 import { LockedFields } from "@/components/locked-fields";
@@ -30,8 +21,7 @@ import {
   extractValidationMessages,
   isApiErrorCode,
   isApiErrorStatus,
-  toServerTimeMs,
-  unwrapApiResult,
+  serverNowMs,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
@@ -45,11 +35,8 @@ import {
 import { routeSubmit, SESSION_ENDED_REFUSAL, useRouteSubmitState } from "@/lib/flight-submit";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
-import {
-  AERODROMES_QUERY_KEY,
-  aerodromesQueryKey,
-  REGISTRATIONS_QUERY_KEY,
-} from "@/lib/query-keys";
+import { aerodromesQueryOptions, registrationsQueryOptions } from "@/lib/queries";
+import { AERODROMES_QUERY_KEY, REGISTRATIONS_QUERY_KEY } from "@/lib/query-keys";
 import {
   canRetryHelp,
   describePreviewFailure,
@@ -330,16 +317,8 @@ export function NewRoutePage() {
     onPreviewError,
   );
 
-  const registrationsQuery = useQuery<RegistrationList>({
-    queryKey: REGISTRATIONS_QUERY_KEY,
-    networkMode: "always",
-    queryFn: async ({ signal }) => unwrapApiResult(await listRegistrations({ signal })),
-  });
-  const aerodromesQuery = useQuery<AerodromeList>({
-    queryKey: aerodromesQueryKey(""),
-    networkMode: "always",
-    queryFn: async ({ signal }) => unwrapApiResult(await listAerodromes({ signal })),
-  });
+  const registrationsQuery = useQuery(registrationsQueryOptions);
+  const aerodromesQuery = useQuery(aerodromesQueryOptions());
 
   // the list does not offer what the preview names, so it may have changed since it was read
   const listed = registrationsQuery.data?.items;
@@ -499,7 +478,7 @@ export function NewRoutePage() {
   const etd = combineUtcDateAndTime(entries.date, entries.time);
   const fileEtd = preview?.file_etd_utc;
   // the preview says so for when it was made, the clock for afterwards
-  const isEtdOver = etd !== null && etd.getTime() < toServerTimeMs(deviceNow.getTime());
+  const isEtdOver = etd !== null && etd.getTime() < serverNowMs(deviceNow.getTime());
   const isEtdPast = preview?.warnings.some(({ code }) => code === "etd_in_past") ?? false;
   // the pilot did not choose the ETD of the file, so a passed one needs a new entry; a typed one stands
   const passedFileEtd =

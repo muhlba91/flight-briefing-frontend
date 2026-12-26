@@ -4,6 +4,7 @@ import { ChevronRight, Clock, RefreshCw, Trash2 } from "lucide-react";
 
 import type { ChangedProfile, FlightDetail, FlightSummary } from "@/api";
 import { Button } from "@/components/ui/button";
+import { serverNowMs } from "@/lib/api-client";
 import { resultUnknownReason, useBriefingRun, withoutReplaced } from "@/lib/briefing-runs";
 import {
   isActiveRun,
@@ -112,7 +113,7 @@ export function FlightListRow({
     runLabel = describeStaleness(
       trust,
       hasReadFailed,
-      deviceNow.getTime() >= Date.parse(flight.etd_utc),
+      serverNowMs(deviceNow.getTime()) >= Date.parse(flight.etd_utc),
       isOffline,
       flight.auto_direction?.rating === "green",
     );

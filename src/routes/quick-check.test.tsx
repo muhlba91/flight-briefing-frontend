@@ -32,6 +32,7 @@ import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY, QUICK_CHECK_DEFAULTS_QUERY_KEY } from 
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { QuickCheckPage } from "@/routes/quick-check";
+import { serveServerTime } from "@/test/clock";
 import { setOnline } from "@/test/online";
 import { accepted, makeRun } from "@/test/runs";
 
@@ -378,6 +379,36 @@ afterEach(() => {
 });
 
 describe("QuickCheckPage", () => {
+  // the policy of the start page: one quick retry
+  test("shows no failure of the recent quick checks after one failed read", async () => {
+    let reads = 0;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === "/api/flights") {
+          reads += 1;
+          return reads === 1
+            ? jsonResponse({ message: "boom" }, 500)
+            : jsonResponse(SAMPLE_FLIGHTS);
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    renderQuickCheck();
+
+    await screen.findByRole("region", { name: "Recent quick checks" }, { timeout: 3_000 });
+    await waitFor(() => expect(reads).toBe(2), { timeout: 3_000 });
+    await waitFor(() =>
+      expect(screen.queryByText(/Could not load recent quick checks/)).toBeNull(),
+    );
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
+  });
+
   // the list itself is read fine, so only the session says that nothing can be refreshed
   test("shows a row as stale, without a due refresh, once the session has expired", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -1384,6 +1415,54 @@ describe("QuickCheckPage", () => {
     expect(screen.getByLabelText("ETD (UTC)")).toHaveValue("11:10");
     expect(screen.queryByRole("button", { name: "Reset to now" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+  });
+
+  test.each([
+    {
+      device: "12 h behind",
+      deviceTime: "2026-12-25T21:15:00Z",
+      etd: "07:00",
+      hint: /departure window has already ended/i,
+    },
+    { device: "15 h ahead", deviceTime: "2026-12-27T00:15:00Z", etd: "10:00", hint: null },
+  ])("goes by the server's clock with a device $device", async ({ deviceTime, etd, hint }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(deviceTime));
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (pathname === "/api/quick-check/defaults") {
+          return jsonResponse(makeDefaults({ etd_utc: "2026-12-26T10:00:00Z", etd_after_min: 60 }));
+        }
+        if (pathname === "/api/aircraft/registrations") return jsonResponse(makeRegistrations());
+        if (pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    serveServerTime("2026-12-26T09:15:00Z");
+
+    renderQuickCheck();
+    const time = await screen.findByLabelText("ETD (UTC)");
+    await waitFor(() => expect(time).toHaveValue("10:00"));
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    fireEvent.change(time, { target: { value: etd } });
+    // the next reading of the device clock
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+    expect(screen.getByLabelText("Departure date (UTC)")).toHaveValue("2026-12-26");
+    const submit = screen.getByRole("button", { name: "Run quick check" });
+    if (hint) {
+      expect(screen.getByRole("alert")).toHaveTextContent(hint);
+      expect(submit).toBeDisabled();
+    } else {
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(submit).toBeEnabled();
+    }
   });
 
   test("reports an unknown result after 30 s on create and refetches Recent quick checks", async () => {
@@ -2505,9 +2584,7 @@ describe("QuickCheckPage", () => {
       await queryClient.refetchQueries({ queryKey: ME_QUERY_KEY });
     });
 
-    await waitFor(() => {
-      expect(screen.getByText("Pilot B")).toBeInTheDocument();
-    });
+    await screen.findByText(/You are now signed in as/);
     expect(quickCheckSubmit.getState().status).toBe("idle");
     expect(screen.queryByRole("link", { name: /open flight/i })).not.toBeInTheDocument();
     expect(getFlightFailureState(created.id)).toBeNull();
@@ -2542,6 +2619,10 @@ describe("QuickCheckPage", () => {
     expect(quickCheckSubmit.getState().status).toBe("idle");
 
     // Now user C starts an in-flight quick check and session becomes unauthenticated (401 -> null)
+    await screen.findByText("Pilot C", { selector: "bdi" });
+    await act(async () => {
+      await testRouter.navigate({ to: "/quick-check" });
+    });
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
     });

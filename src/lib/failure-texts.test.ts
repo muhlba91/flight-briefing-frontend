@@ -29,7 +29,7 @@ describe("failure texts", () => {
 
   test.each([
     ["account_not_allowed", 403, /no longer allowed/i],
-    ["csrf_rejected", 403, /reload/i],
+    ["csrf_rejected", 403, /nothing was changed.*once your session is confirmed/i],
     ["request_timeout", 408, /took too long/i],
     ["reference_data_missing", 503, /reference data/i],
     ["aerodrome_not_found", 404, /aerodrome/i],
@@ -86,6 +86,7 @@ describe("failure texts", () => {
   });
 
   test("offer no second try which cannot help", () => {
-    expect(canRetryRefresh(failure(403, "csrf_rejected"))).toBe(false);
+    expect(canRetryRefresh(failure(403, "account_not_allowed"))).toBe(false);
+    expect(canRetryRefresh(failure(403, "csrf_rejected"))).toBe(true);
   });
 });

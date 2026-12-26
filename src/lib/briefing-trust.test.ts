@@ -6,6 +6,7 @@ import type {
   ChangedProfile,
   FlightSummary,
 } from "@/api";
+import { resetServerTime } from "@/lib/api-client";
 import {
   clearFlightFailure,
   clearListFailure,
@@ -141,6 +142,8 @@ describe("briefing-trust store and resolver", () => {
     expect(staleOffline.isStale).toBe(true);
     expect(staleOffline.bannerMode).toBe("offline");
 
+    // the app remembers the latest time it has seen, and this is an earlier reading
+    resetServerTime();
     const clockSkewOffline = resolveFlightTrust({
       flightId: FLIGHT_ID,
       snapshot,

@@ -2,16 +2,16 @@ import { cn } from "cn";
 
 import { formatAviationTime, type TimeDisplay } from "@/lib/time";
 
-import type { NotCheckedItem, NotCheckedReason } from "./types";
+import type { AppNotCheckedItem, NotCheckedReason } from "./types";
 
 export interface NotCheckedCardProps {
-  items: readonly NotCheckedItem[];
+  items: readonly AppNotCheckedItem[];
   timeDisplay?: TimeDisplay;
   id?: string;
   className?: string;
 }
 
-export const DEFAULT_LATER_NOT_CHECKED: readonly NotCheckedItem[] = [
+export const DEFAULT_LATER_NOT_CHECKED: readonly AppNotCheckedItem[] = [
   {
     scope: "En route",
     item: "Winds aloft and freezing level",
@@ -59,7 +59,7 @@ const REASON_TAGS: Readonly<Record<NotCheckedReason, string>> = {
   not_provided: "Not provided",
 };
 
-function formatExplanation(item: NotCheckedItem, timeDisplay: TimeDisplay): string {
+function formatExplanation(item: AppNotCheckedItem, timeDisplay: TimeDisplay): string {
   if (item.reason === "not_yet_available" && item.resolves_at) {
     try {
       const resolves = formatAviationTime(item.resolves_at, timeDisplay);
@@ -87,7 +87,7 @@ function formatExplanation(item: NotCheckedItem, timeDisplay: TimeDisplay): stri
   }
 }
 
-function resolveScope(item: NotCheckedItem): string {
+function resolveScope(item: AppNotCheckedItem): string {
   if (item.scope) {
     return item.scope;
   }
@@ -124,16 +124,20 @@ export function NotCheckedCard({
           const tag = REASON_TAGS[item.reason];
           const key = `${scope}-${item.item}-${item.reason}-${item.resolves_at ?? ""}`;
 
+          // on a phone the texts take the whole width below the scope and the reason
           return (
-            <li key={key} className="flex items-start gap-3 px-4 py-2.5">
+            <li
+              key={key}
+              className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 py-2.5 sm:flex-nowrap"
+            >
               <span className="w-22 shrink-0 pt-0.5 text-[11px] font-bold tracking-[0.04em] text-muted-foreground uppercase">
                 {scope}
               </span>
-              <div className="min-w-0 flex-1">
+              <div className="order-last min-w-0 basis-full sm:order-none sm:flex-1 sm:basis-0">
                 <p className="text-sm font-semibold wrap-anywhere text-foreground">{item.item}</p>
                 <p className="text-xs wrap-anywhere text-muted-foreground">{explanation}</p>
               </div>
-              <span className="shrink-0 rounded-full border border-border-strong px-2 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap text-muted-foreground">
+              <span className="ml-auto shrink-0 rounded-full border border-border-strong px-2 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap text-muted-foreground">
                 {tag}
               </span>
             </li>

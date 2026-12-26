@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef } from "react";
+
 import type {
   BriefingJob,
   BriefingJobErrorCode,
@@ -21,7 +22,7 @@ import type {
   SnapshotTrigger,
 } from "@/api";
 import { Button } from "@/components/ui/button";
-import { isApiErrorStatus, toServerTimeMs } from "@/lib/api-client";
+import { isApiErrorStatus, serverNowMs } from "@/lib/api-client";
 import {
   cancelBriefingRun,
   cancelFailureMessage,
@@ -123,7 +124,7 @@ export function formatEtd(iso: string, timeDisplay: TimeDisplay): string {
 function describeRun(job: BriefingJob, timeDisplay: TimeDisplay, nowMs: number): string {
   let queuedAt = job.enqueued_at;
   try {
-    const isToday = formatUtcDate(job.enqueued_at) === formatUtcDate(toServerTimeMs(nowMs));
+    const isToday = formatUtcDate(job.enqueued_at) === formatUtcDate(serverNowMs(nowMs));
     const format = isToday ? formatAviationTime : formatAviationDateTime;
     queuedAt = keepLocalTimeTogether(format(job.enqueued_at, timeDisplay));
   } catch {

@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react";
 
-import { latestNowMs } from "@/lib/api-client";
+import { latestNowMs, recheckCorrectedClock, serverNowMs } from "@/lib/api-client";
 import { isDeviceClockBehind } from "@/lib/time";
 
-import type { BriefingSnapshotDetail, Direction, Finding, Rating, RatingSubType } from "./types";
+import type { AppRatingSubType, BriefingSnapshotDetail, Direction, Finding, Rating } from "./types";
 
 export interface EffectiveRating {
   rating: Rating | null;
-  subType: RatingSubType | null;
+  subType: AppRatingSubType | null;
   isStale: boolean;
 }
 
 export interface EffectiveDirection {
   rating: Rating;
-  subType: RatingSubType | null;
+  subType: AppRatingSubType | null;
   isStale: boolean;
 }
 
@@ -24,7 +24,10 @@ export function useDeviceClock(intervalMs = 30_000, injectedNow?: Date): Date {
     if (injectedNow) {
       return;
     }
-    const tick = () => setNow(new Date());
+    const tick = () => {
+      recheckCorrectedClock();
+      setNow(new Date());
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         tick();
@@ -171,7 +174,7 @@ export function isGreenEndedBeforeDeparture(
     firstEndMs === dueMs &&
     latestNowMs(deviceNow.getTime()) >= dueMs &&
     // from ETD on, "Before you go" says that the departure time has passed; it uses the same clock
-    deviceNow.getTime() < Date.parse(etdUtc)
+    serverNowMs(deviceNow.getTime()) < Date.parse(etdUtc)
   );
 }
 

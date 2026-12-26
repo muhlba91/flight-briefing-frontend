@@ -2,21 +2,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import {
-  type AerodromeList,
-  type FlightDetail,
-  type FlightPatch,
-  listAerodromes,
-  listRegistrations,
-  type RegistrationDetail,
-  type RegistrationList,
-} from "@/api";
+import type { FlightDetail, FlightPatch, RegistrationDetail } from "@/api";
 import { useDeviceClock } from "@/components/aviation/staleness";
 import { DepartureFields } from "@/components/departure-fields";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { NoAircraftNote } from "@/components/route/no-aircraft-note";
 import { RouteSelect } from "@/components/route/route-select";
-import { toServerTimeMs, unwrapApiResult } from "@/lib/api-client";
+import { serverNowMs } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import {
   DEFAULT_AFTER_MIN,
@@ -25,7 +17,7 @@ import {
   describeEtdRefusal,
   ETD_PAST_NOTE,
 } from "@/lib/flight-fields";
-import { aerodromesQueryKey, REGISTRATIONS_QUERY_KEY } from "@/lib/query-keys";
+import { aerodromesQueryOptions, registrationsQueryOptions } from "@/lib/queries";
 import { combineUtcDateAndTime, splitIsoToUtcDateAndTime } from "@/lib/time";
 
 const NONE = "none";
@@ -63,20 +55,11 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
   const initialAlternate = initial.alternate ? CURRENT : NONE;
   const [alternate, setAlternate] = useState(initialAlternate);
 
-  const registrationsQuery = useQuery<RegistrationList>({
-    queryKey: REGISTRATIONS_QUERY_KEY,
-    networkMode: "always",
-    queryFn: async ({ signal }) => unwrapApiResult(await listRegistrations({ signal })),
-  });
-  const aerodromesQuery = useQuery<AerodromeList>({
-    queryKey: aerodromesQueryKey(""),
-    enabled: initial.isRoute,
-    networkMode: "always",
-    queryFn: async ({ signal }) => unwrapApiResult(await listAerodromes({ signal })),
-  });
+  const registrationsQuery = useQuery(registrationsQueryOptions);
+  const aerodromesQuery = useQuery({ ...aerodromesQueryOptions(), enabled: initial.isRoute });
 
   const afterMin = initial.afterMin ?? settings?.etd_after_min_default ?? DEFAULT_AFTER_MIN;
-  const nowMs = toServerTimeMs(deviceNow.getTime());
+  const nowMs = serverNowMs(deviceNow.getTime());
   const etd = combineUtcDateAndTime(date, time);
   const isEtdChanged = date !== initial.date || time !== initial.time;
   // the backend refuses any change to a departure whose window has ended, so there nothing can be

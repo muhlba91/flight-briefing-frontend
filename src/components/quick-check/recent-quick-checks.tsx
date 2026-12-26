@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import type { FlightDetail, FlightSummary } from "@/api";
 import { FlightListRow } from "@/components/aviation/flight-list-row";
 import { Button } from "@/components/ui/button";
+import { serverNow, toServerTimeMs } from "@/lib/api-client";
 import { type OnlineFailureState, resolveListTrust } from "@/lib/briefing-trust";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { formatDataAge, type TimeDisplay } from "@/lib/time";
@@ -30,7 +31,7 @@ function tryFormatCachedAge(timestampMs: number | undefined, deviceNow: Date): s
     return null;
   }
   try {
-    return formatDataAge(timestampMs, deviceNow);
+    return formatDataAge(toServerTimeMs(timestampMs), serverNow(deviceNow));
   } catch {
     return null;
   }

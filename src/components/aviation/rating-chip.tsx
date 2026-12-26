@@ -1,11 +1,11 @@
 import { cn } from "cn";
 import { TriangleAlert } from "lucide-react";
 
-import type { Rating, RatingSubType } from "./types";
+import type { AppRatingSubType, Rating } from "./types";
 
 export interface RatingChipProps {
   rating: Rating;
-  subType?: RatingSubType | null;
+  subType?: AppRatingSubType | null;
   exceedsRed?: boolean;
   size?: "sm" | "lg";
   variant?: "standard" | "count";
@@ -15,7 +15,7 @@ export interface RatingChipProps {
 
 export interface DirectionChipProps {
   rating: Rating;
-  subType?: RatingSubType | null;
+  subType?: AppRatingSubType | null;
   hasExceedsRed?: boolean;
   variant?: "hero" | "compact";
   className?: string;
@@ -47,7 +47,7 @@ const COUNT_TONE_CLASSES: Readonly<Record<Rating, string>> = {
     "rating-chip-unknown border-rating-unknown-border bg-rating-unknown-bg text-rating-unknown-fg",
 };
 
-function formatStandardText(rating: Rating, subType?: RatingSubType | null): string {
+function formatStandardText(rating: Rating, subType?: AppRatingSubType | null): string {
   switch (rating) {
     case "green":
       return "GREEN";
@@ -71,7 +71,7 @@ function formatStandardText(rating: Rating, subType?: RatingSubType | null): str
   }
 }
 
-function formatCountText(rating: Rating, count: number, subType?: RatingSubType | null): string {
+function formatCountText(rating: Rating, count: number, subType?: AppRatingSubType | null): string {
   switch (rating) {
     case "green":
       return `${count} GREEN`;

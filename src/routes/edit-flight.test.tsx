@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { FlightDetail, FlightPatch } from "@/api";
+import type { FlightDetail, FlightList, FlightPatch } from "@/api";
 import { client } from "@/api/client.gen";
 import { Toaster, toast } from "@/components/ui/toast";
 import { AuthProvider } from "@/lib/auth";
@@ -16,6 +16,7 @@ import {
 } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { serveServerTime } from "@/test/clock";
 import { setOnline } from "@/test/online";
 import { jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
@@ -98,6 +99,9 @@ function serve(initial = makeFlight()) {
         }
         server.flight = { ...server.flight, ...patch };
         return jsonResponse(server.flight);
+      }
+      if (pathname === "/api/flights") {
+        return jsonResponse({ has_more: false, items: [] });
       }
       // the dialog offers the aircraft
       if (pathname === "/api/aircraft/registrations") {
@@ -189,6 +193,33 @@ describe("the edit dialog of a flight", () => {
     await waitFor(() => expect(dialog()).toBeNull());
     expect(server.patches).toEqual([patch]);
   });
+
+  test.each([
+    { device: "behind", deviceTime: "2026-12-26T01:15:00Z", etd: "07:00", isEnded: true },
+    { device: "ahead", deviceTime: "2026-12-26T20:15:00Z", etd: "10:00", isEnded: false },
+  ])(
+    "goes by the server's clock with a device which is $device",
+    async ({ deviceTime, etd, isEnded }) => {
+      vi.setSystemTime(new Date(deviceTime));
+      const server = serve();
+      serveServerTime("2026-12-26T09:15:00Z");
+      open();
+      // the age of data from 09:00 on the server's clock
+      expect((await screen.findAllByText(/15 min ago/)).length).toBeGreaterThan(0);
+      const user = await openDialog();
+
+      type(screen.getByLabelText("ETD (UTC)"), etd);
+      await user.click(screen.getByRole("button", { name: "Save and brief" }));
+
+      if (isEnded) {
+        expect(screen.getByText(/window .*(ended|passed)/i)).toBeInTheDocument();
+        expect(server.patches).toEqual([]);
+      } else {
+        await waitFor(() => expect(dialog()).toBeNull());
+        expect(server.patches).toEqual([{ etd_utc: `2026-12-26T${etd}:00.000Z` }]);
+      }
+    },
+  );
 
   test("offers no save without a change and names the automatic name", async () => {
     serve();
@@ -446,6 +477,31 @@ describe("the edit dialog of a flight", () => {
     expect(server.patches).toEqual([]);
   });
 
+  test("takes a flight which is gone at its save out of all lists at once", async () => {
+    const server = serve();
+    const { queryClient } = open();
+    const user = await openDialog();
+    // a list which no view shows now, and whose next read brings nothing new
+    let reads = 0;
+    await queryClient.prefetchQuery({
+      queryKey: FLIGHTS_QUERY_KEY,
+      queryFn: () => {
+        reads += 1;
+        return reads === 1
+          ? { has_more: false, items: [makeFlight()] }
+          : new Promise<never>(() => {});
+      },
+    });
+    server.answer = () => jsonResponse({ message: "no" }, 404);
+
+    type(nameField(), "Evening hop");
+    await user.click(saveButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This flight no longer exists");
+    expect(queryClient.getQueryData<FlightList>(FLIGHTS_QUERY_KEY)?.items).toEqual([]);
+    expect(reads).toBe(2);
+  });
+
   test("keeps the draft when a read finds the flight gone", async () => {
     const server = serve();
     const { queryClient } = open();
@@ -616,12 +672,13 @@ describe("the edit dialog of a flight", () => {
     server.userId = "00000000-0000-4000-8000-000000000002";
     await act(() => queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }));
     await waitFor(() => expect(dialog()).toBeNull());
+    await screen.findByText(/You are now signed in as/);
     await act(async () => {
       release(jsonResponse(makeFlight({ title: "Evening hop" })));
       await vi.advanceTimersByTimeAsync(50);
     });
 
-    expect(await screen.findByRole("heading", { name: "Morning hop" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Flights" })).toBeInTheDocument();
     expect(screen.queryByText("Evening hop")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(document.querySelector('[data-slot="toast"]')).toBeNull();

@@ -1,3 +1,4 @@
+import { serverNow } from "@/lib/api-client";
 import {
   formatAviationTime,
   formatDataAge,
@@ -38,7 +39,6 @@ const STATION_CATEGORY_LABELS: Readonly<Record<StationCategory, string>> = {
   own: "Own",
   reference: "Reference",
   distant_proxy: "Distant proxy",
-  taf: "TAF",
 };
 
 const INPUT_STATUS_LABELS: Readonly<Record<InputStatus, string>> = {
@@ -83,7 +83,7 @@ export function tryFormatAge(iso: string | null | undefined, deviceNow: Date): s
     return null;
   }
   try {
-    return formatDataAge(iso, deviceNow);
+    return formatDataAge(iso, serverNow(deviceNow));
   } catch {
     return null;
   }

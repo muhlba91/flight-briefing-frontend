@@ -199,6 +199,8 @@ export const confirmRegistrationRevision = <ThrowOnError extends boolean = false
 
 /**
  * Validate and import a YAML or JSON profile document
+ *
+ * The request body is at most 2 MiB, a larger one answers 413. The document is at most 1 MiB, a larger one is rejected with 422 and `payload_too_large`.
  */
 export const createImport = <ThrowOnError extends boolean = false>(options: Options<CreateImportData, ThrowOnError>): RequestResult<CreateImportResponses, CreateImportErrors, ThrowOnError> => (options.client ?? client).post<CreateImportResponses, CreateImportErrors, ThrowOnError>({
     url: '/api/imports',
@@ -241,7 +243,7 @@ export const createFlight = <ThrowOnError extends boolean = false>(options: Opti
 /**
  * Read a SkyDemon route and return its distances and still air times without storing anything
  *
- * The request body is at most 5 MiB and each file at most 2 MiB. `registration_id`, `etd_utc` and `alternate_icao` replace the values of the `.flightplan` file; when one is missing, the file counts.
+ * The request body is at most 5 MiB and each file at most 2 MiB. `registration_id`, `etd_utc` and `alternate_icao` replace the values of the `.flightplan` file; when one is missing, the file counts. When neither `registration_id` nor the file names an active aircraft of the user, the preferred one is chosen, else the one used last.
  */
 export const previewRoute = <ThrowOnError extends boolean = false>(options: Options<PreviewRouteData, ThrowOnError>): RequestResult<PreviewRouteResponses, PreviewRouteErrors, ThrowOnError> => (options.client ?? client).post<PreviewRouteResponses, PreviewRouteErrors, ThrowOnError>({
     url: '/api/routes/preview',
@@ -265,7 +267,7 @@ export const getFlight = <ThrowOnError extends boolean = false>(options: Options
 /**
  * Change name, description, departure time, aircraft or alternate of a flight
  *
- * Works at any time, also while a briefing run is active. A name or description starts no run and changes no snapshot, rating, `briefed_at` or `briefing_sequence`, and neither does a value which the flight already has. Another departure time, aircraft or alternate removes the mark, cancels an active run and queues a new one with the trigger `edit`. From then on the earlier snapshots are not returned, so `latest_snapshot` is `null` until a run succeeds, also when the old values are set again. A change of these three is checked like a new flight, so a flight whose departure window has ended also needs a later `etd_utc`. Either all changes of a request are saved or none. The refresh cooldown does not apply.
+ * Works at any time, also while a briefing run is active. A name or description starts no run and changes no snapshot, rating, `briefed_at` or `briefing_sequence`, and neither does a value which the flight already has. Another departure time, aircraft or alternate removes the mark, cancels an active run, or lets one past its `expires_at` become `expired`, and queues a new one with the trigger `edit`. From then on the earlier snapshots are not returned, so `latest_snapshot` is `null` until a run succeeds, also when the old values are set again. A change of these three is checked like a new flight, so a flight whose departure window has ended also needs a later `etd_utc`. Either all changes of a request are saved or none. The refresh cooldown does not apply.
  */
 export const updateFlight = <ThrowOnError extends boolean = false>(options: Options<UpdateFlightData, ThrowOnError>): RequestResult<UpdateFlightResponses, UpdateFlightErrors, ThrowOnError> => (options.client ?? client).patch<UpdateFlightResponses, UpdateFlightErrors, ThrowOnError>({
     url: '/api/flights/{id}',
@@ -279,7 +281,7 @@ export const updateFlight = <ThrowOnError extends boolean = false>(options: Opti
 /**
  * Queue a briefing run which creates a new snapshot
  *
- * Weather comes from the same cache as for a new flight, so a report can be the one already shown. While a run of the flight is queued or running, that run is returned with `already_running: true`, and neither the cooldown nor the queue limits apply.
+ * Weather comes from the same cache as for a new flight, so a report can be the one already shown. While a run of the flight is queued or running, that run is returned with `already_running: true`, and neither the cooldown nor the queue limits apply. A run past its `expires_at` is not returned: it becomes `expired`, is stopped and a new one is queued, unless the cooldown or a queue limit refuses it.
  */
 export const refreshFlight = <ThrowOnError extends boolean = false>(options: Options<RefreshFlightData, ThrowOnError>): RequestResult<RefreshFlightResponses, RefreshFlightErrors, ThrowOnError> => (options.client ?? client).post<RefreshFlightResponses, RefreshFlightErrors, ThrowOnError>({ url: '/api/flights/{id}/refresh', ...options });
 

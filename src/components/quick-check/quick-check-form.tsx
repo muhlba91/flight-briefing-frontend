@@ -38,7 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NumberField } from "@/components/ui/number-field";
-import { unwrapApiResult } from "@/lib/api-client";
+import { serverNow, serverNowMs, unwrapApiResult } from "@/lib/api-client";
 import {
   hasSubmitBanner,
   quickCheckSubmit,
@@ -349,12 +349,12 @@ export function QuickCheckForm({
   const windowAfterMin =
     typeof watchedAfterMin === "number" && Number.isFinite(watchedAfterMin) ? watchedAfterMin : 0;
   const windowEndMs = previewEtd ? previewEtd.getTime() + windowAfterMin * 60_000 : null;
-  const nowMs = deviceNow.getTime();
+  const nowMs = serverNowMs(deviceNow.getTime());
   const isWindowEnded = windowEndMs !== null && windowEndMs < nowMs;
   const isEtdInPast = previewEtd !== null && !isWindowEnded && previewEtd.getTime() < nowMs;
 
   const handleResetEtdToNow = () => {
-    const nextNow = ceilToWholeMinute(deviceNow);
+    const nextNow = ceilToWholeMinute(serverNow(deviceNow));
     const nextDate = formatUtcDate(nextNow);
     const nextTime = `${pad2(nextNow.getUTCHours())}:${pad2(nextNow.getUTCMinutes())}`;
     setValue("departureDate", nextDate, { shouldDirty: true, shouldValidate: true });

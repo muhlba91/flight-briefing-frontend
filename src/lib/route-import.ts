@@ -234,7 +234,7 @@ export function describeRouteCode(code: "etd_out_of_range" | "departure_window_e
 const OTHER_TITLES: Partial<Record<string, string>> = {
   account_not_allowed: "Your account is not allowed",
   aerodrome_not_found: "The aerodrome is no longer listed",
-  csrf_rejected: "The page has to be reloaded",
+  csrf_rejected: "The security token was not accepted",
   reference_data_missing: "No aerodrome data",
   registration_not_found: "The aircraft no longer exists",
   request_timeout: "The request took too long",
@@ -249,7 +249,6 @@ const OTHER_TEXTS: Partial<Record<string, string>> = {
 const LASTING_CODES = new Set([
   "account_not_allowed",
   "aerodrome_not_found",
-  "csrf_rejected",
   "reference_data_missing",
 ]);
 const LASTING_STATUSES = new Set([413, 422]);

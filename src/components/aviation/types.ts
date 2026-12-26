@@ -38,6 +38,15 @@ export type {
   StationCategory,
 };
 
+// an entry of the server, or one which the app adds itself with its own texts
+export interface AppNotCheckedItem extends NotCheckedItem {
+  scope?: string;
+  detail?: string;
+}
+
+// `stale` is only ever said by the app, which degrades a GREEN with it
+export type AppRatingSubType = RatingSubType | "stale";
+
 export interface RunwayEndEvaluation {
   designator: string;
   reciprocal?: string | null;
@@ -57,7 +66,7 @@ export interface RunwayEndEvaluation {
   surface?: string | null;
   length_m?: number | null;
   rating?: Rating | null;
-  sub_type?: RatingSubType | null;
+  sub_type?: AppRatingSubType | null;
   exceeds_red?: boolean;
 }
 
@@ -150,7 +159,7 @@ export function readRating(value: unknown): Rating | undefined {
   return undefined;
 }
 
-export function readRatingSubType(value: unknown): RatingSubType | undefined {
+export function readRatingSubType(value: unknown): AppRatingSubType | undefined {
   if (value === "incomplete" || value === "judgement" || value === "stale") {
     return value;
   }

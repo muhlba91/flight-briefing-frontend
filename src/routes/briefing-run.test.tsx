@@ -419,6 +419,30 @@ describe("a refresh of an existing briefing", () => {
     expect(screen.getByRole("heading", { name: TITLE })).toHaveFocus();
   });
 
+  test.each(["csrf_rejected", "account_not_allowed"])(
+    "reads nothing after a cancel which is refused with %s",
+    async (code) => {
+      let reads = 0;
+      const flight = detail(makeRun("running"), greenSnapshot());
+      const view = open(flight, (request, path) => {
+        if (request.method === "GET" && path === `/api/flights/${FLIGHT_ID}`) {
+          reads += 1;
+        }
+        return request.method === "POST" && path.endsWith("/cancel")
+          ? jsonResponse({ message: "no", code }, 403)
+          : undefined;
+      });
+      const cancel = await findButton("Cancel");
+      const before = reads;
+
+      await view.user.click(cancel);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+
+      expect(view.posts).toHaveLength(1);
+      expect(reads).toBe(before);
+    },
+  );
+
   test("degrades a failed refresh which only the server remembers", async () => {
     const view = open(detail(makeRun("failed"), greenSnapshot(), true));
 

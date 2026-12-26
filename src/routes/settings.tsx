@@ -1,19 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Check, Clock, Info, MapPin, Save, Star } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
-  type AircraftTypeList,
   type AltitudeUnit,
   type DistanceUnit,
   type FuelUnit,
   getSettings,
-  listAircraftTypes,
-  listRegistrations,
   listStationPins,
   type MassUnit,
-  patchSettings,
-  type RegistrationList,
+  type MeResponse,
   type Settings,
   type SettingsPatch,
   type StationPin,
@@ -57,14 +53,15 @@ import {
 } from "@/lib/api-client";
 import { closeErrorToast } from "@/lib/error-toast";
 import { parseStrictInteger } from "@/lib/numbers";
+import { aircraftTypesQueryOptions, registrationsQueryOptions, saveSettings } from "@/lib/queries";
 import {
-  AIRCRAFT_TYPES_QUERY_KEY,
   ME_QUERY_KEY,
   REGISTRATIONS_QUERY_KEY,
   SETTINGS_QUERY_KEY,
   STATION_PINS_QUERY_KEY,
 } from "@/lib/query-keys";
 import { useOptionalTheme } from "@/lib/theme";
+import { countThemeChoices, keepDeviceTheme, subscribeThemeChoice } from "@/lib/theme-save";
 import { formatAviationTime } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
@@ -129,6 +126,8 @@ interface SettingsDraft {
   etdAfterMin: string;
   preferredRegistrationId: string;
 }
+
+type SettingsEdits = Partial<Omit<SettingsDraft, "units">> & { units?: Partial<Units> };
 
 function toDraft(settings: Settings): SettingsDraft {
   return {
@@ -198,41 +197,64 @@ export function SettingsPage() {
     queryFn: async ({ signal }) => unwrapApiResult(await getSettings({ signal })),
   });
 
-  const registrationsQuery = useQuery<RegistrationList>({
-    queryKey: REGISTRATIONS_QUERY_KEY,
-    queryFn: async ({ signal }) => unwrapApiResult(await listRegistrations({ signal })),
-  });
+  const registrationsQuery = useQuery(registrationsQueryOptions);
 
-  const typesQuery = useQuery<AircraftTypeList>({
-    queryKey: AIRCRAFT_TYPES_QUERY_KEY,
-    queryFn: async ({ signal }) => unwrapApiResult(await listAircraftTypes({ signal })),
-  });
+  const typesQuery = useQuery(aircraftTypesQueryOptions);
 
   const pinsQuery = useQuery<StationPinList>({
     queryKey: STATION_PINS_QUERY_KEY,
     queryFn: async ({ signal }) => unwrapApiResult(await listStationPins({ signal })),
   });
 
-  const [editedDraft, setEditedDraft] = useState<SettingsDraft | null>(null);
+  // only the fields changed here: the others follow the account
+  const [edits, setEdits] = useState<SettingsEdits>({});
+  // fields of saves which may have arrived, so they are sent again also when set back
+  const [unsure, setUnsure] = useState<SettingsPatch>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  // of a choice here and one with the theme toggle, the later one counts
+  useEffect(
+    () =>
+      subscribeThemeChoice(() => {
+        setEdits(({ theme, ...others }) => others);
+        setUnsure(({ theme, ...others }) => others);
+      }),
+    [],
+  );
+  const choicesAtSaveRef = useRef(0);
+
   const reportLateFailure = useLateFailure();
   const saveMutation = useSessionMutation<Settings, SettingsPatch>({
-    mutationFn: async (patch) => unwrapApiResult(await patchSettings({ body: patch })),
+    mutationFn: (patch) => saveSettings(patch, queryClient),
     onMutate: () => closeErrorToast(TOAST_ID),
-    onSuccess: (updated) => {
-      setEditedDraft(null);
+    onSuccess: (updated, patch) => {
+      setEdits({});
+      setUnsure({});
       setFormError(null);
       setSavedNotice(true);
-      themeController?.setPreference(updated.theme);
       queryClient.setQueryData(SETTINGS_QUERY_KEY, updated);
+      // a choice with the toggle since the save was sent is newer than the theme of this answer
+      if (choicesAtSaveRef.current !== countThemeChoices()) {
+        void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+      } else {
+        if (patch.theme) {
+          themeController?.setPreference(updated.theme);
+        }
+        queryClient.setQueryData<MeResponse>(ME_QUERY_KEY, (me) =>
+          me ? { ...me, settings: updated } : me,
+        );
+      }
       void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: REGISTRATIONS_QUERY_KEY });
       toast.add({ title: "Settings saved" });
     },
-    onError: (error) => {
+    onError: (error, patch) => {
       if (isUnanswered(error)) {
+        // a theme chosen with the toggle since the save was sent replaces the one of the save
+        const { theme, ...others } = patch;
+        const isThemeReplaced = choicesAtSaveRef.current !== countThemeChoices();
+        setUnsure((fields) => ({ ...fields, ...(isThemeReplaced ? others : patch) }));
         void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
         void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
       } else if (explainErrorCode(error)) {
@@ -274,10 +296,14 @@ export function SettingsPage() {
   }
 
   const baseDraft = toDraft(settingsQuery.data);
-  const draft = editedDraft ?? baseDraft;
-  const updateDraft = (updater: (current: SettingsDraft) => SettingsDraft) => {
+  const draft = { ...baseDraft, ...edits, units: { ...baseDraft.units, ...edits.units } };
+  const updateDraft = (change: SettingsEdits) => {
     setSavedNotice(false);
-    setEditedDraft((prev) => updater(prev ?? baseDraft));
+    setEdits((previous) => ({
+      ...previous,
+      ...change,
+      units: { ...previous.units, ...change.units },
+    }));
   };
 
   const typeById = new Map((typesQuery.data?.items ?? []).map((item) => [item.id, item]));
@@ -317,7 +343,8 @@ export function SettingsPage() {
   const validationMessages = extractValidationMessages(saveMutation.error);
 
   const handleThemeChange = (nextTheme: Theme) => {
-    updateDraft((prev) => ({ ...prev, theme: nextTheme }));
+    updateDraft({ theme: nextTheme });
+    keepDeviceTheme();
     themeController?.setPreference(nextTheme);
   };
 
@@ -334,34 +361,41 @@ export function SettingsPage() {
       return;
     }
 
-    const patch: SettingsPatch = {
-      display_name: draft.displayName.trim(),
-      theme: draft.theme,
-      time_display: draft.timeDisplay,
-      units: draft.units,
-    };
-
-    if (draft.preferredRegistrationId !== baseDraft.preferredRegistrationId) {
-      if (draft.preferredRegistrationId === NONE_AIRCRAFT_VALUE) {
-        patch.clear_preferred_registration = true;
-      } else {
-        patch.preferred_registration_id = draft.preferredRegistrationId;
-      }
+    // only what was changed here, so that nothing undoes a change made elsewhere meanwhile, and
+    // what an unanswered save may have changed
+    const patch: SettingsPatch = {};
+    if (draft.displayName !== baseDraft.displayName || "display_name" in unsure) {
+      patch.display_name = draft.displayName.trim();
     }
-
-    if (before === null) {
-      patch.clear_etd_before_min_default = true;
-    } else {
+    if (draft.theme !== baseDraft.theme || "theme" in unsure) {
+      patch.theme = draft.theme;
+    }
+    if (draft.timeDisplay !== baseDraft.timeDisplay || "time_display" in unsure) {
+      patch.time_display = draft.timeDisplay;
+    }
+    const unitKeys = Object.keys(draft.units) as (keyof Units)[];
+    const hasUnitChange = unitKeys.some((unit) => draft.units[unit] !== baseDraft.units[unit]);
+    if (hasUnitChange || "units" in unsure) {
+      patch.units = draft.units;
+    }
+    if (
+      draft.preferredRegistrationId !== baseDraft.preferredRegistrationId ||
+      "preferred_registration_id" in unsure
+    ) {
+      patch.preferred_registration_id =
+        draft.preferredRegistrationId === NONE_AIRCRAFT_VALUE
+          ? null
+          : draft.preferredRegistrationId;
+    }
+    if (draft.etdBeforeMin !== baseDraft.etdBeforeMin || "etd_before_min_default" in unsure) {
       patch.etd_before_min_default = before;
     }
-
-    if (after === null) {
-      patch.clear_etd_after_min_default = true;
-    } else {
+    if (draft.etdAfterMin !== baseDraft.etdAfterMin || "etd_after_min_default" in unsure) {
       patch.etd_after_min_default = after;
     }
 
     setFormError(null);
+    choicesAtSaveRef.current = countThemeChoices();
     saveMutation.mutate(patch);
   };
 
@@ -398,7 +432,7 @@ export function SettingsPage() {
                   type="text"
                   value={draft.displayName}
                   onChange={(event) => {
-                    updateDraft((prev) => ({ ...prev, displayName: event.target.value }));
+                    updateDraft({ displayName: event.target.value });
                   }}
                   placeholder="Pilot name shown in the navigation sidebar"
                   className="min-h-11"
@@ -441,7 +475,7 @@ export function SettingsPage() {
                         variant={selected ? "default" : "outline"}
                         aria-pressed={selected}
                         onClick={() => {
-                          updateDraft((prev) => ({ ...prev, timeDisplay: option.value }));
+                          updateDraft({ timeDisplay: option.value });
                         }}
                         className="min-h-11"
                       >
@@ -478,10 +512,7 @@ export function SettingsPage() {
                   onValueChange={(value) => {
                     const match = DISTANCE_OPTIONS.find((item) => item.value === value);
                     if (!match) return;
-                    updateDraft((prev) => ({
-                      ...prev,
-                      units: { ...prev.units, distance: match.value },
-                    }));
+                    updateDraft({ units: { distance: match.value } });
                   }}
                 >
                   <SelectTrigger id="unit-distance" className="min-h-11 w-full">
@@ -505,10 +536,7 @@ export function SettingsPage() {
                   onValueChange={(value) => {
                     const match = ALTITUDE_OPTIONS.find((item) => item.value === value);
                     if (!match) return;
-                    updateDraft((prev) => ({
-                      ...prev,
-                      units: { ...prev.units, altitude: match.value },
-                    }));
+                    updateDraft({ units: { altitude: match.value } });
                   }}
                 >
                   <SelectTrigger id="unit-altitude" className="min-h-11 w-full">
@@ -532,10 +560,7 @@ export function SettingsPage() {
                   onValueChange={(value) => {
                     const match = WIND_OPTIONS.find((item) => item.value === value);
                     if (!match) return;
-                    updateDraft((prev) => ({
-                      ...prev,
-                      units: { ...prev.units, wind: match.value },
-                    }));
+                    updateDraft({ units: { wind: match.value } });
                   }}
                 >
                   <SelectTrigger id="unit-wind" className="min-h-11 w-full">
@@ -559,10 +584,7 @@ export function SettingsPage() {
                   onValueChange={(value) => {
                     const match = MASS_OPTIONS.find((item) => item.value === value);
                     if (!match) return;
-                    updateDraft((prev) => ({
-                      ...prev,
-                      units: { ...prev.units, mass: match.value },
-                    }));
+                    updateDraft({ units: { mass: match.value } });
                   }}
                 >
                   <SelectTrigger id="unit-mass" className="min-h-11 w-full">
@@ -586,10 +608,7 @@ export function SettingsPage() {
                   onValueChange={(value) => {
                     const match = FUEL_OPTIONS.find((item) => item.value === value);
                     if (!match) return;
-                    updateDraft((prev) => ({
-                      ...prev,
-                      units: { ...prev.units, fuel: match.value },
-                    }));
+                    updateDraft({ units: { fuel: match.value } });
                   }}
                 >
                   <SelectTrigger id="unit-fuel" className="min-h-11 w-full">
@@ -613,10 +632,7 @@ export function SettingsPage() {
                   onValueChange={(value) => {
                     const match = TEMPERATURE_OPTIONS.find((item) => item.value === value);
                     if (!match) return;
-                    updateDraft((prev) => ({
-                      ...prev,
-                      units: { ...prev.units, temperature: match.value },
-                    }));
+                    updateDraft({ units: { temperature: match.value } });
                   }}
                 >
                   <SelectTrigger id="unit-temperature" className="min-h-11 w-full">
@@ -653,7 +669,7 @@ export function SettingsPage() {
                     inputMode="numeric"
                     value={draft.etdBeforeMin}
                     onChange={(event) => {
-                      updateDraft((prev) => ({ ...prev, etdBeforeMin: event.target.value }));
+                      updateDraft({ etdBeforeMin: event.target.value });
                     }}
                     placeholder="Default (blank)"
                     className="min-h-11 font-mono tabular-nums"
@@ -670,7 +686,7 @@ export function SettingsPage() {
                     inputMode="numeric"
                     value={draft.etdAfterMin}
                     onChange={(event) => {
-                      updateDraft((prev) => ({ ...prev, etdAfterMin: event.target.value }));
+                      updateDraft({ etdAfterMin: event.target.value });
                     }}
                     placeholder="Default (blank)"
                     className="min-h-11 font-mono tabular-nums"
@@ -712,7 +728,7 @@ export function SettingsPage() {
                     value={draft.preferredRegistrationId}
                     onValueChange={(value) => {
                       if (typeof value !== "string") return;
-                      updateDraft((prev) => ({ ...prev, preferredRegistrationId: value }));
+                      updateDraft({ preferredRegistrationId: value });
                     }}
                   >
                     <SelectTrigger id="preferred-aircraft" className="min-h-11 w-full">

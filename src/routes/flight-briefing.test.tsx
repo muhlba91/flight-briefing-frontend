@@ -12,6 +12,7 @@ import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-ba
 import { Toaster, toast } from "@/components/ui/toast";
 import { resetRequestTimeoutMs, setRequestTimeoutMs } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
+import { withoutReplaced } from "@/lib/briefing-runs";
 import { recordFlightOnlineFailure, resetBriefingTrustStore } from "@/lib/briefing-trust";
 import { createQueryClient } from "@/lib/query";
 import { flightDetailQueryKey } from "@/lib/query-keys";
@@ -126,10 +127,8 @@ function makeBaseSnapshot(overrides?: Partial<BriefingSnapshotDetail>): Briefing
     ],
     not_checked: [
       {
-        scope: "Whole flight",
         item: "NOTAMs, AUP/UUP, GAFOR and Low-Level SWC",
         reason: "later_phase",
-        detail: "Check officially before flight",
       },
     ],
     references: [
@@ -2519,5 +2518,35 @@ describe("what a failure says", () => {
     await userEvent.click(await screen.findByRole("button", { name: button }));
 
     await waitFor(() => expect(writes).toHaveLength(1));
+  });
+});
+
+describe("an aborted read of a flight", () => {
+  test("writes nothing to the stores when its answer still comes", async () => {
+    let answer = () => {};
+    let reads = 0;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === `/api/flights/${FLIGHT_ID}`) {
+          reads += 1;
+          return new Promise<Response>((resolve) => {
+            answer = () => resolve(jsonResponse(makeFlightDetail({ version_floor: 5 })));
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    const view = renderBriefingRoute();
+    await waitFor(() => expect(reads).toBe(1));
+
+    await act(() => view.queryClient.cancelQueries({ queryKey: flightDetailQueryKey(FLIGHT_ID) }));
+    await act(async () => answer());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    const cached = { id: FLIGHT_ID, version_floor: 0 } as FlightDetail;
+    expect(withoutReplaced(cached)).toBe(cached);
   });
 });
