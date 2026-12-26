@@ -263,9 +263,9 @@ export const deleteFlight = <ThrowOnError extends boolean = false>(options: Opti
 export const getFlight = <ThrowOnError extends boolean = false>(options: Options<GetFlightData, ThrowOnError>): RequestResult<GetFlightResponses, GetFlightErrors, ThrowOnError> => (options.client ?? client).get<GetFlightResponses, GetFlightErrors, ThrowOnError>({ url: '/api/flights/{id}', ...options });
 
 /**
- * Change the name and the description of a flight
+ * Change name, description, departure time, aircraft or alternate of a flight
  *
- * Works at any time, also while a briefing run is active. It starts no run and changes no snapshot, rating, `briefed_at` or `briefing_sequence`.
+ * Works at any time, also while a briefing run is active. A name or description starts no run and changes no snapshot, rating, `briefed_at` or `briefing_sequence`, and neither does a value which the flight already has. Another departure time, aircraft or alternate removes the mark, cancels an active run and queues a new one with the trigger `edit`. From then on the earlier snapshots are not returned, so `latest_snapshot` is `null` until a run succeeds, also when the old values are set again. A change of these three is checked like a new flight, so a flight whose departure window has ended also needs a later `etd_utc`. Either all changes of a request are saved or none. The refresh cooldown does not apply.
  */
 export const updateFlight = <ThrowOnError extends boolean = false>(options: Options<UpdateFlightData, ThrowOnError>): RequestResult<UpdateFlightResponses, UpdateFlightErrors, ThrowOnError> => (options.client ?? client).patch<UpdateFlightResponses, UpdateFlightErrors, ThrowOnError>({
     url: '/api/flights/{id}',

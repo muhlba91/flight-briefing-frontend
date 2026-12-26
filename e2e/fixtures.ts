@@ -275,6 +275,7 @@ export function makeStubStatus(
     refreshing: false,
     refresh_failed: refreshFailed,
     briefing_sequence: sequence,
+    version_floor: 0,
     briefing_job: job,
   };
 }
@@ -296,6 +297,7 @@ export function makeStubActivity() {
       title,
       target_aerodrome: "LZA1",
       etd_utc: "2026-12-26T10:00:00Z",
+      version_floor: 0,
     },
     job: { ...makeStubRun(state), ...job },
     attempt: state === "failed" ? 2 : 1,
@@ -366,6 +368,7 @@ export function makeStubFlightDetail(options?: {
     refresh_failed: false,
     changed_profiles: [] as ChangedProfile[],
     briefing_sequence: 1,
+    version_floor: 0,
     change_since_mark: [] as Array<{
       subject: string;
       check_code?: string | null;
@@ -611,6 +614,7 @@ async function installDefaultApiStubs(page: Page) {
     refresh_failed: detail.refresh_failed,
     changed_profiles: detail.changed_profiles,
     briefing_sequence: detail.briefing_sequence,
+    version_floor: detail.version_floor,
     latest_snapshot_id: detail.latest_snapshot?.id ?? null,
     latest_snapshot_created_at: detail.latest_snapshot?.created_at ?? null,
     overall: detail.latest_snapshot?.overall,

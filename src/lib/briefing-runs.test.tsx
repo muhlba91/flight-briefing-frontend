@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { BriefingJob, BriefingJobListItem, FlightDetail, FlightList } from "@/api";
 import { client } from "@/api/client.gen";
-import { subscribeUnauthorized } from "@/lib/api-client";
+import { endSession, subscribeUnauthorized } from "@/lib/api-client";
 import {
   cancelBriefingRun,
   forgetFlight,
   nextReadNumber,
   pauseSignedOutRuns,
+  readAfterUnclearSave,
   receiveFlight,
   receiveFlightList,
   receiveSavedFlight,
@@ -19,6 +20,8 @@ import {
   resetBriefingRuns,
   resumeBriefingRun,
   resumeSignedOutRuns,
+  SessionEndedError,
+  saveFlight,
   useBriefingRun,
 } from "@/lib/briefing-runs";
 import {
@@ -1344,6 +1347,142 @@ describe("a session which changes while a flight is shown", () => {
     await advance(120_000);
 
     expect(hook.result.current.unknown).toBe("silent");
+    vi.useRealTimers();
+  });
+});
+
+describe("a failed read and the flight list", () => {
+  const item = (job: BriefingJob, sequence: number, floor: number) => ({
+    ...answer(job, null, sequence),
+    latest_snapshot_id: null,
+    version_floor: floor,
+  });
+
+  test.each([
+    ["says the same", makeRun("failed"), 1, 0, null],
+    ["has raised the floor", makeRun("failed"), 1, 1, "error"],
+    [
+      "tells of another run",
+      makeRun("running", { id: "00000000-0000-4000-8000-000000000a09" }),
+      2,
+      0,
+      "error",
+    ],
+  ])("clears it only when the list %s", (_case, job, sequence, floor, state) => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(flightDetailQueryKey(FLIGHT_ID), {
+      ...answer(makeRun("failed"), null),
+      version_floor: 0,
+    });
+    take(makeRun("failed"), null);
+    recordFlightOnlineFailure(FLIGHT_ID, "error", "no");
+
+    receiveFlightList(
+      queryClient,
+      { items: [item(job, sequence, floor)], has_more: false } as unknown as FlightList,
+      nextReadNumber(),
+    );
+
+    expect(getFlightFailureState(FLIGHT_ID)?.kind ?? null).toBe(state);
+  });
+});
+
+describe("a save", () => {
+  const saved = () => ({
+    ...answer(makeRun("succeeded"), SNAPSHOT_ID),
+    title: "New name",
+    version_floor: 0,
+  });
+  const cachedDetail = () => ({ ...saved(), title: "Old name" });
+
+  test("writes nothing once the session has ended while its reads are canceled", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse(saved())),
+    });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(flightDetailQueryKey(FLIGHT_ID), cachedDetail());
+    void queryClient.prefetchQuery({
+      queryKey: flightDetailQueryKey(FLIGHT_ID),
+      queryFn: () => new Promise<never>(() => {}),
+    });
+    vi.spyOn(queryClient, "cancelQueries").mockImplementation(async () => endSession());
+
+    await expect(saveFlight(FLIGHT_ID, { title: "New name" }, queryClient)).rejects.toThrow(
+      SessionEndedError,
+    );
+
+    const cached = queryClient.getQueryData<FlightDetail>(flightDetailQueryKey(FLIGHT_ID));
+    expect(cached?.title).toBe("Old name");
+    // nor is the saved name kept for later answers
+    expect(receiveFlight(new QueryClient(), cachedDetail(), 0).flight.title).toBe("Old name");
+  });
+
+  test("records no failure for the reads which a second unanswered save has canceled", async () => {
+    vi.useFakeTimers();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(() => new Promise<Response>(() => {})),
+    });
+    const queryClient = new QueryClient();
+    take(makeRun("succeeded"));
+    queryClient.setQueryDefaults(flightDetailQueryKey(FLIGHT_ID), {
+      queryFn: () => new Promise<never>(() => {}),
+    });
+    queryClient.setQueryData(flightDetailQueryKey(FLIGHT_ID), cachedDetail());
+    queryClient.setQueryDefaults(FLIGHTS_QUERY_KEY, {
+      queryFn: () => new Promise<never>(() => {}),
+    });
+    queryClient.setQueryData(FLIGHTS_QUERY_KEY, { items: [], has_more: false });
+
+    await readAfterUnclearSave(FLIGHT_ID, queryClient);
+    await advance(0);
+    // the reads of the second start later than those of the first end
+    const cancel = queryClient.cancelQueries.bind(queryClient);
+    vi.spyOn(queryClient, "cancelQueries").mockImplementation(async (...args) => {
+      await cancel(...args);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    const second = readAfterUnclearSave(FLIGHT_ID, queryClient);
+    await advance(100);
+    await second;
+
+    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
+    expect(getListFailureState()).toBeNull();
+  });
+});
+
+describe("a read which was pending while a newer run of a flight without a briefing came in", () => {
+  test("is followed by exactly one more read", async () => {
+    vi.useFakeTimers();
+    const old = { ...answer(makeRun("failed"), null, 3), version_floor: 0 };
+    const newer = makeRun("running", { id: "00000000-0000-4000-8000-000000000a09" });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queryClient = new QueryClient();
+    const read = vi.fn(async () => {
+      await gate;
+      return receiveFlight(queryClient, old, nextReadNumber()).flight;
+    });
+    queryClient.setQueryDefaults(flightDetailQueryKey(FLIGHT_ID), { queryFn: read });
+    queryClient.setQueryData(flightDetailQueryKey(FLIGHT_ID), old);
+    void queryClient.refetchQueries({ queryKey: flightDetailQueryKey(FLIGHT_ID) });
+
+    receiveFlightList(
+      queryClient,
+      {
+        items: [{ ...answer(newer, null, 6), latest_snapshot_id: null, version_floor: 0 }],
+        has_more: false,
+      } as unknown as FlightList,
+      nextReadNumber(),
+    );
+    release();
+    await advance(1_000);
+    await advance(1_000);
+
+    expect(read).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
   });
 });

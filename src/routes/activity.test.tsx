@@ -17,7 +17,7 @@ import { client } from "@/api/client.gen";
 import { Toaster } from "@/components/ui/toast";
 import { resetServerTime, setRequestTimeoutMs } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
-import { saveFlightTexts } from "@/lib/briefing-runs";
+import { saveFlight } from "@/lib/briefing-runs";
 import {
   getFlightFailureState,
   getListFailureState,
@@ -77,6 +77,7 @@ function item(
       departure: null,
       destination: null,
       etd_utc: fromNow(120),
+      version_floor: 0,
     },
     job,
     attempt: 1,
@@ -121,6 +122,7 @@ function greenFlight(): FlightDetail {
     refresh_failed: false,
     changed_profiles: [],
     briefing_sequence: 1,
+    version_floor: 0,
     change_since_mark: [],
     latest_snapshot: {
       id: SNAPSHOT_ID,
@@ -368,7 +370,7 @@ describe("the activity list", () => {
     );
     await screen.findByText("Loading activity...");
 
-    await act(() => saveFlightTexts(FLIGHT_ID, { title: "Evening hop" }, view.queryClient));
+    await act(() => saveFlight(FLIGHT_ID, { title: "Evening hop" }, view.queryClient));
     const before = item(run("succeeded", "a01"));
     await act(async () => answer(jsonResponse({ has_more: false, items: [before] })));
 

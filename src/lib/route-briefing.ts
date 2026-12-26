@@ -164,3 +164,19 @@ export function toRouteNotChecked(
     return { ...item, scope, item: `${subject}: ${text}` };
   });
 }
+
+// for values which no longer hold: the way and its distances stay
+export function withoutRouteTimes(route: FlightRoute): FlightRoute {
+  const { totals, legs } = route;
+  return {
+    ...route,
+    legs: legs.map((leg) => ({ ...leg, ete_min: null })),
+    totals: {
+      ...totals,
+      ete_min: null,
+      eta_utc: null,
+      alternate_ete_min: null,
+      alternate_eta_utc: null,
+    },
+  };
+}

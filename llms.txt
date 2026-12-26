@@ -1,6 +1,6 @@
 # Flight Briefing Frontend
 
-> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft, reference aerodromes, single-aerodrome quick checks, the import of SkyDemon routes, briefing views of quick checks and route flights, flight names and descriptions, and the activity list are implemented, with fuel, weight and balance, airspace overlays and NOTAM summaries planned.
+> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft, reference aerodromes, single-aerodrome quick checks, the import of SkyDemon routes, briefing views of quick checks and route flights, changes of flight names, descriptions, departure times, aircraft and alternates, and the activity list are implemented, with fuel, weight and balance, airspace overlays and NOTAM summaries planned.
 
 ## Start Here
 
@@ -19,4 +19,5 @@
   - [`docs/adr/0009-changed-profiles-end-a-green.md`](docs/adr/0009-changed-profiles-end-a-green.md): adds to 4 and 8, changed personal minima or aircraft data end a `GREEN`
   - [`docs/adr/0010-error-codes-explain-a-refused-request.md`](docs/adr/0010-error-codes-explain-a-refused-request.md): changes to 8, the `code` of an answer explains a refused request
   - [`docs/adr/0011-a-slow-run-is-not-a-failed-run.md`](docs/adr/0011-a-slow-run-is-not-a-failed-run.md): changes to 5, 7 and 8, a run is doubted when it is not confirmed or past its end
+  - [`docs/adr/0012-a-changed-flight-drops-its-earlier-briefing.md`](docs/adr/0012-a-changed-flight-drops-its-earlier-briefing.md): changes to 4, 6 and 8, a new ETD, aircraft or alternate drops the earlier briefing
 - [`docs/development.md`](docs/development.md): run, test, release

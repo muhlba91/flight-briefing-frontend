@@ -41,6 +41,7 @@ function greenFlight(overrides?: Partial<FlightDetail>): FlightDetail {
     refresh_failed: false,
     changed_profiles: [],
     briefing_sequence: 1,
+    version_floor: 0,
     created_at: "2026-12-26T09:05:00Z",
     updated_at: "2026-12-26T09:05:00Z",
     change_since_mark: [],

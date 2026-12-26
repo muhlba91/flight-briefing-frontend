@@ -4,7 +4,7 @@ import { ChevronRight, Clock, RefreshCw, Trash2 } from "lucide-react";
 
 import type { ChangedProfile, FlightDetail, FlightSummary } from "@/api";
 import { Button } from "@/components/ui/button";
-import { resultUnknownReason, useBriefingRun } from "@/lib/briefing-runs";
+import { resultUnknownReason, useBriefingRun, withoutReplaced } from "@/lib/briefing-runs";
 import {
   isActiveRun,
   isFailedRun,
@@ -53,26 +53,28 @@ function describeStaleness(
   if (changed) {
     return others.length > 0 ? "Profiles changed" : CHANGED_LABELS[changed];
   }
-  if (trust.isProfileReadDue && trust.bannerMode !== "session_expired") {
+  if (trust.isReadDue && trust.bannerMode !== "session_expired") {
     return isOffline ? "Changes not checked" : "Checking changes";
   }
   return isGreen && trust.isStale && !trust.forceStale && !hasDeparted ? "Refresh due" : null;
 }
 
 export function FlightListRow({
-  flight,
+  flight: listed,
   deviceNow,
   timeDisplay,
-  cachedDetail,
+  cachedDetail: cached,
   forceStale = false,
   isSessionExpired = false,
   onDelete,
   deleteDisabled = false,
 }: FlightListRowProps) {
-  const flightFailure = useFlightFailureState(flight.id);
+  const flightFailure = useFlightFailureState(listed.id);
   const listFailure = useListFailureState();
   const isOffline = useIsOffline();
-  const run = useBriefingRun(flight.id, flight);
+  const run = useBriefingRun(listed.id, listed);
+  const flight = withoutReplaced(listed);
+  const cachedDetail = cached && withoutReplaced(cached);
   const { trust, effective } = resolveSummaryTrust(flight, deviceNow, {
     report: run.report,
     isInDoubt: run.doubt !== null,
@@ -83,10 +85,23 @@ export function FlightListRow({
     flightFailure,
     listFailure,
   });
+  // changed elsewhere, and not read since
+  const isUnread = flight !== listed;
+  // after a save, the list read is the one which would bring the answer
+  const hasReadFailed =
+    flightFailure?.kind === "error" || (trust.isReadDue && listFailure?.kind === "error");
   let runLabel: string | null = null;
   // a succeeded run without a briefing yet is one which is still being read
-  if (trust.isOutdated || (!effective && run.job?.state === "succeeded")) {
-    runLabel = "Loading new briefing";
+  if (
+    trust.isOutdated ||
+    (!effective && (run.job?.state === "succeeded" || (isUnread && !run.job)))
+  ) {
+    runLabel =
+      isOffline || trust.bannerMode === "session_expired"
+        ? "Changes not checked"
+        : flightFailure?.kind === "error" || listFailure?.kind === "error"
+          ? "Could not update"
+          : "Loading new briefing";
   } else if (isActiveRun(run.job)) {
     runLabel = resultUnknownReason(run, trust)
       ? "Result unknown"
@@ -96,8 +111,7 @@ export function FlightListRow({
   } else if (effective) {
     runLabel = describeStaleness(
       trust,
-      // after a save, the list read is the one which would bring the answer
-      flightFailure?.kind === "error" || (trust.isProfileReadDue && listFailure?.kind === "error"),
+      hasReadFailed,
       deviceNow.getTime() >= Date.parse(flight.etd_utc),
       isOffline,
       flight.auto_direction?.rating === "green",

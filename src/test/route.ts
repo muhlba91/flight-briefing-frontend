@@ -201,6 +201,7 @@ export function makeRouteFlight(overrides?: Partial<FlightDetail>): FlightDetail
     refresh_failed: false,
     changed_profiles: [],
     briefing_sequence: 1,
+    version_floor: 0,
     briefed_snapshot_id: null,
     briefed_at: null,
     created_at: "2026-12-26T09:05:00Z",
