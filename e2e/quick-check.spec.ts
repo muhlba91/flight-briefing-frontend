@@ -1,6 +1,11 @@
-import { expect, makeStubFlightDetail, STUB_FLIGHT_ID, test } from "./fixtures.ts";
+import { expect, makeStubFlightDetail, STUB_FLIGHT_ID, summaryRating, test } from "./fixtures.ts";
 
 const clean = { violations: [], styles: [], errors: [] };
+
+// the day of the stub briefing
+const NOW = "2026-12-26T09:15:00Z";
+test.use({ stubNow: NOW });
+test.beforeEach(({ page }) => page.clock.setFixedTime(new Date(NOW)));
 
 test("creates a quick check, inspects desktop detail sheet, marks, refreshes and deletes", async ({
   page,
@@ -90,7 +95,7 @@ test("degrades all-GREEN briefing to PURPLE stale and auto-expands block as devi
   page,
   findings,
 }) => {
-  await page.clock.install({ time: new Date("2026-12-26T09:15:00Z") });
+  await page.clock.install({ time: new Date(NOW) });
   await page.route(`**/api/flights/${STUB_FLIGHT_ID}`, (route) =>
     route.fulfill({
       json: makeStubFlightDetail({
@@ -103,12 +108,13 @@ test("degrades all-GREEN briefing to PURPLE stale and auto-expands block as devi
   await page.goto(`/flights/${STUB_FLIGHT_ID}`);
   const trigger = page.getByRole("button", { name: "LZA1 Synthetic Alpha Airfield" });
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByText("● GREEN").first()).toBeVisible();
+  const summary = summaryRating(page);
+  await expect(summary).toContainText("● GREEN");
 
   await page.clock.fastForward(40 * 60 * 1000);
 
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByText("◆ PURPLE · stale").first()).toBeVisible();
+  await expect(summary).toContainText("◆ PURPLE · stale");
   expect(findings).toEqual(clean);
 });
 

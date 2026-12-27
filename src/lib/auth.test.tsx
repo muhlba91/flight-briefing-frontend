@@ -37,7 +37,7 @@ const TEST_ME: MeResponse = {
   has_unverified_aircraft: true,
   default_seed_edition: "2026-12-01-test",
   default_seed_valid_from: "2026-12-01",
-  default_seed_valid_to: "2026-12-28",
+  default_seed_valid_to: "2999-12-31",
   default_seed_status: "ok",
 };
 

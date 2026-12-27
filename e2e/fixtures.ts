@@ -10,6 +10,25 @@ export type Findings = {
 
 export const STUB_CSRF_TOKEN = "stub-e2e-csrf-token";
 
+// set for a spec with a fixed browser clock, so that times made in Node agree with it
+let stubNowMs: number | null = null;
+
+function nowMs() {
+  return stubNowMs ?? Date.now();
+}
+
+const UPCOMING_ETD_AHEAD_MS = 3 * 3_600_000;
+
+// for stubs on the real clock: a departure which is still ahead
+export function upcomingEtd() {
+  return new Date(nowMs() + UPCOMING_ETD_AHEAD_MS).toISOString();
+}
+
+// the first chip of the summary is the rating of the flight, the others count findings
+export function summaryRating(page: Page) {
+  return page.getByRole("region", { name: "Briefing summary" }).locator("[data-rating]").first();
+}
+
 export const STUB_SETTINGS: {
   display_name: string | null;
   units: {
@@ -51,7 +70,7 @@ export const STUB_ME = {
   has_unverified_aircraft: true,
   default_seed_edition: "2026-12-01-stub",
   default_seed_valid_from: "2026-12-01",
-  default_seed_valid_to: "2026-12-28",
+  default_seed_valid_to: "2999-12-31",
   default_seed_status: "ok",
 };
 
@@ -223,7 +242,7 @@ export const STUB_AERODROMES = {
     source: "stub-seed",
     edition: "2026-12-01-stub",
     valid_from: "2026-12-01",
-    valid_to: "2026-12-28",
+    valid_to: "2999-12-31",
     expired: false,
     default_seed_status: "ok",
   },
@@ -234,7 +253,7 @@ export function makeStubQuickCheckDefaults() {
   return {
     ...QUICK_CHECK_DEFAULTS,
     // the next full hour, as from the backend: a departure which is over cannot be created
-    etd_utc: new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString(),
+    etd_utc: new Date(Math.ceil(nowMs() / 3_600_000) * 3_600_000).toISOString(),
   };
 }
 
@@ -255,8 +274,8 @@ export function makeStubRun(
   state: "queued" | "running" | "succeeded" | "failed" | "canceled" | "expired",
   stations: Array<{ icao: string; status: BriefingStationStatus }> = [],
 ) {
-  // the clock of the test run, so that the run is new and ends in 6 min
-  const now = new Date().toISOString();
+  // the clock of the stubs, so that the run is new and ends in 6 min
+  const now = new Date(nowMs()).toISOString();
   return {
     id: `00000000-0000-4000-8000-000000000a${String(stubRunSeq++).padStart(2, "0")}`,
     trigger: "refresh",
@@ -308,7 +327,7 @@ export function makeStubActivity() {
     },
     job: { ...makeStubRun(state), ...job },
     attempt: state === "failed" ? 2 : 1,
-    retain_until: state === "succeeded" ? new Date(Date.now() + 3_600_000).toISOString() : null,
+    retain_until: state === "succeeded" ? new Date(nowMs() + 3_600_000).toISOString() : null,
   });
   return [
     item("running", "Quick check: LZA1", 1, {
@@ -405,7 +424,7 @@ export function makeStubFlightDetail(options?: {
       computed: {
         seed_edition: "2026-12-01-stub",
         seed_valid_from: "2026-12-01",
-        seed_valid_to: "2026-12-28",
+        seed_valid_to: "2999-12-31",
       },
       oldest_input_at: "2026-12-26T09:05:00Z",
       inputs: [
@@ -537,7 +556,7 @@ export function makeStubFlightDetail(options?: {
                 basis: "legal",
                 exceeds_red: false,
                 reason: "4 h before sunset",
-                stale_at: "2027-01-20T23:59:59Z",
+                stale_at: staleAt,
                 input_ids: [],
                 values: {
                   bcmt_utc: "2026-12-26T06:08:00Z",
@@ -569,7 +588,7 @@ export function makeStubFlightDetail(options?: {
           kind: "reference",
           edition: "2026-12-01-stub",
           valid_from: "2026-12-01",
-          valid_to: "2026-12-28",
+          valid_to: "2999-12-31",
           unverified: false,
         },
         ...(registration
@@ -911,9 +930,11 @@ export async function installDefaultApiStubs(page: Page) {
   await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 204 }));
 }
 
-export const test = base.extend<{ findings: Findings }>({
+export const test = base.extend<{ findings: Findings; stubNow: string | null }>({
+  stubNow: [null, { option: true }],
   findings: [
-    async ({ page }, use) => {
+    async ({ page, stubNow }, use) => {
+      stubNowMs = stubNow === null ? null : Date.parse(stubNow);
       const findings: Findings = { violations: [], styles: [], errors: [] };
       await page.exposeFunction("reportViolation", (text: string) =>
         findings.violations.push(text),
