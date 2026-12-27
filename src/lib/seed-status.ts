@@ -15,27 +15,40 @@ export function formatSeedDate(value: string | null | undefined): string {
   }
 }
 
+// the round trip rejects 2027-02-30, which Date.parse may roll over
+function isUtcDate(value: string): boolean {
+  const ms = Date.parse(value);
+  return !Number.isNaN(ms) && formatUtcDate(ms) === value;
+}
+
 export function resolveSeedStatus(
   serverStatus: DefaultSeedStatus | undefined,
   validFrom: string | null | undefined,
   validTo: string | null | undefined,
-  now: Date = new Date(),
+  now: Date,
 ): DefaultSeedStatus {
   const todayUtc = formatUtcDate(now);
-  if (serverStatus) {
+  const isUnreadable = [validFrom, validTo].some((value) => value != null && !isUtcDate(value));
+  if (serverStatus !== undefined) {
+    if (serverStatus !== "ok") {
+      return serverStatus;
+    }
+    if (!validTo || isUnreadable) {
+      return "missing";
+    }
     // the end can pass after the answer, which only ever takes an "ok" back
-    return serverStatus === "ok" && validTo && todayUtc > validTo ? "expired" : serverStatus;
+    return todayUtc > validTo ? "expired" : "ok";
+  }
+  if (isUnreadable) {
+    return "missing";
   }
   if (validFrom && todayUtc < validFrom) {
     return "not_yet_effective";
   }
-  if (validTo && todayUtc > validTo) {
-    return "expired";
-  }
-  if (!validFrom && !validTo) {
+  if (!validTo) {
     return "missing";
   }
-  return "ok";
+  return todayUtc > validTo ? "expired" : "ok";
 }
 
 export function seedEndWarning(
@@ -43,7 +56,7 @@ export function seedEndWarning(
   validTo: string | null | undefined,
   now: Date,
 ): { badge: string; detail: string } | null {
-  if (status !== "ok" || !validTo) {
+  if (status !== "ok" || !validTo || !isUtcDate(validTo)) {
     return null;
   }
   const daysLeft = (Date.parse(validTo) - Date.parse(formatUtcDate(now))) / DAY_MS;
@@ -73,5 +86,8 @@ export function seedStatusBadgeLabel(status: DefaultSeedStatus): string | null {
       return "Missing";
     case "ok":
       return null;
+    // a state from a newer server must not look like "ok"
+    default:
+      return "Unknown";
   }
 }

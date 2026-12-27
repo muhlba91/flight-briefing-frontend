@@ -58,6 +58,7 @@ const ME: MeResponse = {
   },
   has_unverified_aircraft: false,
   default_seed_status: "ok",
+  default_seed_valid_to: "2999-12-31",
 };
 
 function fromNow(minutes: number): string {

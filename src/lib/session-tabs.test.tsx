@@ -19,6 +19,7 @@ const ME = {
   settings: { units: {}, time_display: "utc", theme: "system" },
   has_unverified_aircraft: false,
   default_seed_status: "ok",
+  default_seed_valid_to: "2999-12-31",
 };
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";

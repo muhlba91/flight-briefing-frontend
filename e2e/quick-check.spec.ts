@@ -42,6 +42,18 @@ test("creates a quick check, inspects desktop detail sheet, marks, refreshes and
   expect(findings).toEqual(clean);
 });
 
+test.describe("on a later day", () => {
+  const LATER = "2026-12-27T10:20:00Z";
+  test.use({ stubNow: LATER });
+
+  test("marks the briefing at the time of the stub", async ({ page }) => {
+    await page.clock.setFixedTime(new Date(LATER));
+    await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+    await page.getByRole("button", { name: "Briefed, going with this" }).click();
+    await expect(page.getByText("Briefed at 1020Z")).toBeVisible();
+  });
+});
+
 test("phone viewport opens bottom Drawer for row detail within the policy", async ({
   page,
   findings,

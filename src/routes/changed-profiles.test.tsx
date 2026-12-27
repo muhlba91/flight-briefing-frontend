@@ -113,6 +113,7 @@ function serve(initial: FlightDetail, greenEndsAt: string | null = null) {
           settings: { units: {}, time_display: "utc", theme: "system" },
           has_unverified_aircraft: false,
           default_seed_status: "ok",
+          default_seed_valid_to: "2999-12-31",
         });
       }
       if (pathname.startsWith("/api/flights")) {

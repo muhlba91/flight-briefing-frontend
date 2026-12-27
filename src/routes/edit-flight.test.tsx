@@ -89,6 +89,7 @@ function serve(initial = makeFlight()) {
           settings: { units: {}, time_display: "utc", theme: "system" },
           has_unverified_aircraft: false,
           default_seed_status: "ok",
+          default_seed_valid_to: "2999-12-31",
         });
       }
       if (pathname === `/api/flights/${FLIGHT_ID}` && req.method === "PATCH") {

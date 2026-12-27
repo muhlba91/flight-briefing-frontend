@@ -176,7 +176,7 @@ export function QuickCheckPage() {
         seedNow,
       )
     : null;
-  const seedStatusLabel = seedStatus ? seedStatusBadgeLabel(seedStatus) : null;
+  const seedStatusLabel = seedStatus !== null ? seedStatusBadgeLabel(seedStatus) : null;
   const seedWarning = seedStatus ? seedEndWarning(seedStatus, reference?.valid_to, seedNow) : null;
 
   const recentQuickChecks = (flightsQuery.data?.items ?? []).filter(
