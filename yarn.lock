@@ -1470,17 +1470,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@fontsource-variable/inter@npm:5.3.2":
-  version: 5.3.2
-  resolution: "@fontsource-variable/inter@npm:5.3.2"
-  checksum: 10c0/611eb8eb357bd8379c4ae65fa791876c22c1044c9516916a043bc1b99da1858b3b9082221c4bcbd8c186d6b88687f1cf93a0ed58c1216e5d145112995cf2e771
+"@fontsource-variable/inter@npm:6.0.0":
+  version: 6.0.0
+  resolution: "@fontsource-variable/inter@npm:6.0.0"
+  checksum: 10c0/416730c2570e681b087e342d4ee2e33cc9e8c104d884e93955a55259cfbc702f3b8b89187056fadbfb57f5a62109ac6e557bec1131922abd041b2b3c8572ca04
   languageName: node
   linkType: hard
 
-"@fontsource/maple-mono@npm:5.3.1":
-  version: 5.3.1
-  resolution: "@fontsource/maple-mono@npm:5.3.1"
-  checksum: 10c0/302d28d652344983851f7ce4595c545a4f6ea844f793ac80bfc425742498b1111e0fe7a3f3045af2241d4831dc6c60d5dd269be0b7cfbea9ffc84d702ead29a8
+"@fontsource/maple-mono@npm:6.0.0":
+  version: 6.0.0
+  resolution: "@fontsource/maple-mono@npm:6.0.0"
+  checksum: 10c0/ba5060b411d69cd84f584a0cc46931ecc6375a29e1209fa1081c757f41ece6337716cc7d7572609b30702595fce7b70afee5f4d0754f750fc7943ec0e77089f6
   languageName: node
   linkType: hard
 
@@ -4037,8 +4037,8 @@ __metadata:
   dependencies:
     "@base-ui/react": "npm:1.10.0"
     "@biomejs/biome": "npm:2.6.12"
-    "@fontsource-variable/inter": "npm:5.3.2"
-    "@fontsource/maple-mono": "npm:5.3.1"
+    "@fontsource-variable/inter": "npm:6.0.0"
+    "@fontsource/maple-mono": "npm:6.0.0"
     "@hey-api/openapi-ts": "npm:0.99.0"
     "@hookform/resolvers": "npm:7.0.29"
     "@playwright/test": "npm:1.66.1"
