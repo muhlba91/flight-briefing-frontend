@@ -476,6 +476,48 @@ describe("QuickCheckPage", () => {
     expect(row).toHaveTextContent("PURPLE · stale");
   });
 
+  // the device clock is a day behind the server, whose time counts
+  test("warns of the seed end beside the edition, also after UTC midnight", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2027-01-18T23:59:45Z"));
+    const aerodromes = makeAerodromes("ok");
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        if (pathname === "/api/aerodromes") {
+          return jsonResponse({
+            ...aerodromes,
+            reference: {
+              ...aerodromes.reference,
+              valid_from: "2026-12-25",
+              valid_to: "2027-01-20",
+            },
+          });
+        }
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    serveServerTime("2027-01-19T23:59:45Z");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    renderQuickCheck();
+
+    const seed = await screen.findByRole("region", { name: "Seed metadata" });
+    expect(within(seed).getByText("Ends tomorrow")).toBeInTheDocument();
+    expect(within(seed).getByText("2026-12-25 to 2027-01-20 UTC")).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(within(seed).getByText("Ends today")).toBeInTheDocument();
+    expect(
+      within(seed).getByText(
+        "Flights after 2027-01-20 are rated incomplete until the data is renewed.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   test("renders Not yet effective separately from Expired", async () => {
     client.setConfig({
       baseUrl: window.location.origin,
