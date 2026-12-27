@@ -21,7 +21,13 @@ import { useDeviceClock } from "@/components/aviation/staleness";
 import type { AppNotCheckedItem } from "@/components/aviation/types";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { RetryButton } from "@/components/retry-button";
-import { describeLoadFailure, isApiErrorCode, serverNow, toServerTimeMs } from "@/lib/api-client";
+import {
+  describeLoadFailure,
+  isApiErrorCode,
+  latestNowMs,
+  serverNow,
+  toServerTimeMs,
+} from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import {
   markListRetrying,
@@ -34,7 +40,12 @@ import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
 import { flightsQueryOptions } from "@/lib/queries";
 import { flightDetailQueryKey } from "@/lib/query-keys";
-import { formatSeedDate, resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
+import {
+  formatSeedDate,
+  resolveSeedStatus,
+  seedEndWarning,
+  seedStatusBadgeLabel,
+} from "@/lib/seed-status";
 import { formatDataAge, type TimeDisplay } from "@/lib/time";
 import { useLoadError } from "@/lib/use-load-error";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
@@ -112,8 +123,15 @@ export function HomePage() {
   const timeDisplay: TimeDisplay = auth.settings?.time_display ?? "utc";
   const isSessionExpired = auth.status === "session-expired";
   const hasSeed = Boolean(auth.seed.edition);
-  const seedStatus = resolveSeedStatus(auth.seed.status, auth.seed.validFrom, auth.seed.validTo);
+  const seedNow = new Date(latestNowMs(deviceNow.getTime()));
+  const seedStatus = resolveSeedStatus(
+    auth.seed.status,
+    auth.seed.validFrom,
+    auth.seed.validTo,
+    seedNow,
+  );
   const seedStatusLabel = seedStatusBadgeLabel(seedStatus);
+  const seedWarning = hasSeed ? seedEndWarning(seedStatus, auth.seed.validTo, seedNow) : null;
 
   const flightsQuery = useQuery(flightsQueryOptions(queryClient));
 
@@ -449,12 +467,18 @@ export function HomePage() {
               {seedStatusLabel}
             </span>
           ) : null}
+          {seedWarning ? (
+            <span className="rounded-full border border-dashed border-muted-foreground bg-surface-subtle px-2 py-0.5 font-semibold text-foreground">
+              {seedWarning.badge}
+            </span>
+          ) : null}
         </div>
         <span className="font-mono text-muted-foreground tabular-nums">
           {hasSeed
             ? `${formatSeedDate(auth.seed.validFrom)} to ${formatSeedDate(auth.seed.validTo)} UTC`
             : "Not available"}
         </span>
+        {seedWarning ? <p className="w-full font-semibold">{seedWarning.detail}</p> : null}
       </section>
     </div>
   );

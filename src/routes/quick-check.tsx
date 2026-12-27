@@ -32,6 +32,7 @@ import {
   describeLoadFailure,
   isApiErrorStatus,
   isUnanswered,
+  latestNowMs,
   unwrapApiResult,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
@@ -52,7 +53,12 @@ import {
   QUICK_CHECK_DEFAULTS_QUERY_KEY,
   REGISTRATIONS_QUERY_KEY,
 } from "@/lib/query-keys";
-import { formatSeedDate, resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
+import {
+  formatSeedDate,
+  resolveSeedStatus,
+  seedEndWarning,
+  seedStatusBadgeLabel,
+} from "@/lib/seed-status";
 import type { TimeDisplay } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useLoadError } from "@/lib/use-load-error";
@@ -161,10 +167,17 @@ export function QuickCheckPage() {
     typeById.set(aircraftType.id, aircraftType);
   }
 
+  const seedNow = new Date(latestNowMs(deviceNow.getTime()));
   const seedStatus = reference
-    ? resolveSeedStatus(reference.default_seed_status, reference.valid_from, reference.valid_to)
+    ? resolveSeedStatus(
+        reference.default_seed_status,
+        reference.valid_from,
+        reference.valid_to,
+        seedNow,
+      )
     : null;
   const seedStatusLabel = seedStatus ? seedStatusBadgeLabel(seedStatus) : null;
+  const seedWarning = seedStatus ? seedEndWarning(seedStatus, reference?.valid_to, seedNow) : null;
 
   const recentQuickChecks = (flightsQuery.data?.items ?? []).filter(
     (flight) => flight.target_aerodrome !== null && flight.target_aerodrome !== undefined,
@@ -196,11 +209,16 @@ export function QuickCheckPage() {
             <span className="font-semibold">Seed:</span>
             <span className="font-mono text-xs font-semibold">{reference.edition}</span>
             <span className="text-xs text-muted-foreground">({reference.source})</span>
+            {seedWarning ? (
+              <span className="rounded-full border border-dashed border-muted-foreground bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-foreground">
+                {seedWarning.badge}
+              </span>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
             <span>
-              Valid {formatSeedDate(reference.valid_from)} to {formatSeedDate(reference.valid_to)}{" "}
-              UTC
+              {seedWarning ? null : "Valid "}
+              {formatSeedDate(reference.valid_from)} to {formatSeedDate(reference.valid_to)} UTC
             </span>
             {seedStatusLabel ? (
               <span className="rounded-full border border-dashed border-muted-foreground bg-surface-subtle px-2 py-0.5 font-semibold text-foreground">
@@ -208,6 +226,9 @@ export function QuickCheckPage() {
               </span>
             ) : null}
           </div>
+          {seedWarning ? (
+            <p className="w-full text-xs font-semibold">{seedWarning.detail}</p>
+          ) : null}
         </section>
       ) : null}
 

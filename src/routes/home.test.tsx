@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { FlightDetail, FlightList, MeResponse } from "@/api";
 import { client } from "@/api/client.gen";
@@ -12,6 +12,7 @@ import { createQueryClient } from "@/lib/query";
 import { FLIGHTS_QUERY_KEY, flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { serveServerTime } from "@/test/clock";
 import { setOnline } from "@/test/online";
 import { makeRouteFinding, makeRouteFlight, makeRouteSnapshot } from "@/test/route";
 import { makeRun } from "@/test/runs";
@@ -1174,5 +1175,47 @@ describe("what Home says without flights", () => {
       "aria-disabled",
       "true",
     );
+  });
+
+  test("warns of the seed end on a page left open across UTC midnight", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // the device clock runs a day behind the server
+    vi.setSystemTime(new Date("2027-01-11T23:59:45Z"));
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") {
+          return jsonResponse({
+            ...TEST_ME,
+            default_seed_valid_from: "2026-12-25",
+            default_seed_valid_to: "2027-01-20",
+          });
+        }
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    serveServerTime("2027-01-12T23:59:45Z");
+
+    renderHome();
+
+    const seed = await screen.findByRole("region", { name: "Reference aerodrome seed" });
+    await within(seed).findByText("2026-12-25 to 2027-01-20 UTC");
+    expect(seed).not.toHaveTextContent("Ends");
+
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(within(seed).getByText("Ends in 7 days")).toBeInTheDocument();
+    expect(
+      within(seed).getByText(
+        "Flights after 2027-01-20 are rated incomplete until the data is renewed.",
+      ),
+    ).toBeInTheDocument();
+
+    vi.setSystemTime(new Date("2027-01-20T23:59:45Z"));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(within(seed).getByText("Expired")).toBeInTheDocument();
+    expect(seed).not.toHaveTextContent("Ends");
+    expect(seed).not.toHaveTextContent("rated incomplete");
   });
 });
