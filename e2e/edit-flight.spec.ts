@@ -4,6 +4,7 @@ import {
   makeStubFlightDetail,
   STUB_FLIGHT_ID,
   test,
+  upcomingEtd,
 } from "./fixtures.ts";
 import { overflow } from "./layout.ts";
 
@@ -79,6 +80,7 @@ for (const [name, direction, hasExceedsRed] of [
         json: {
           ...flight,
           title: NAME,
+          etd_utc: upcomingEtd(),
           description: "Fuel first\nthen go",
           latest_snapshot: {
             ...snapshot,

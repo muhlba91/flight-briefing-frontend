@@ -6,7 +6,9 @@ import {
   makeStubRun,
   makeStubStatus,
   STUB_FLIGHT_ID,
+  summaryRating,
   test,
+  upcomingEtd,
 } from "./fixtures.ts";
 
 const FLIGHT_URL = `/flights/${STUB_FLIGHT_ID}`;
@@ -18,6 +20,7 @@ function greenFlight() {
   const fetchedAt = new Date(Date.now() - 60_000).toISOString();
   return {
     ...flight,
+    etd_utc: upcomingEtd(),
     latest_snapshot: {
       ...flight.latest_snapshot,
       created_at: fetchedAt,
@@ -103,7 +106,7 @@ test("degrades a failed refresh, also after a reload", async ({ page, findings }
     return route.fulfill({ json: makeStubStatus(job, SNAPSHOT_ID, true, 3) });
   });
   await page.goto(FLIGHT_URL);
-  await expect(page.getByText("● GREEN").first()).toBeVisible();
+  await expect(summaryRating(page)).toContainText("● GREEN");
 
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
 
@@ -172,7 +175,7 @@ test("says that a run takes longer and links to the activity", async ({ page, fi
   await expect(page.getByRole("status").getByText("Taking longer than expected")).toBeVisible();
   await expect(page.getByText("You can leave this page; the check continues.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeEnabled();
-  await expect(page.getByText("● GREEN").first()).toBeVisible();
+  await expect(summaryRating(page)).toContainText("● GREEN");
   await page.getByRole("link", { name: "Open Activity" }).click();
   await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
   expect(findings).toEqual({ violations: [], styles: [], errors: [] });

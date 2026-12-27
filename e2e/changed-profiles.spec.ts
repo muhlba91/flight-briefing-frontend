@@ -6,7 +6,9 @@ import {
   makeStubStatus,
   STUB_FLIGHT_ID,
   STUB_MINIMA,
+  summaryRating,
   test,
+  upcomingEtd,
 } from "./fixtures.ts";
 
 const NEW_SNAPSHOT_ID = "00000000-0000-4000-8000-000000000802";
@@ -18,6 +20,7 @@ function greenFlight() {
   const fetchedAt = new Date(Date.now() - 60_000).toISOString();
   return {
     ...flight,
+    etd_utc: upcomingEtd(),
     latest_snapshot: {
       ...flight.latest_snapshot,
       created_at: fetchedAt,
@@ -76,9 +79,10 @@ test("shows a GREEN as stale after the minima changed, until a refresh", async (
   });
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
   const row = page.getByRole("link", { name: new RegExp(flight.title) });
+  const summary = summaryRating(page);
 
   await page.goto(`/flights/${STUB_FLIGHT_ID}`);
-  await expect(page.getByText("● GREEN").first()).toBeVisible();
+  await expect(summary).toContainText("● GREEN");
 
   await navigation.getByRole("link", { name: "Aircraft & Profiles" }).click();
   await page.getByRole("tab", { name: "Personal Minima" }).click();
@@ -90,14 +94,12 @@ test("shows a GREEN as stale after the minima changed, until a refresh", async (
   await row.click();
   await expect(page.getByText(HINT)).toBeVisible();
   await expect(page.getByText("Refresh to rate it again.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Briefing summary" })).toContainText(
-    "PURPLE · stale",
-  );
+  await expect(summary).toContainText("PURPLE · stale");
   await expect(page.getByText("● GREEN")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
 
-  await expect(page.getByText("● GREEN").first()).toBeVisible({ timeout: 15_000 });
+  await expect(summary).toContainText("● GREEN", { timeout: 15_000 });
   await expect(page.getByText(HINT)).toHaveCount(0);
   expect(flight.briefing_sequence).toBe(3);
   expect(findings).toEqual({ violations: [], styles: [], errors: [] });

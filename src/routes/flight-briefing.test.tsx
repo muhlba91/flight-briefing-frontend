@@ -47,7 +47,7 @@ function makeMe(timeDisplay: "utc" | "local" = "utc"): MeResponse {
     has_unverified_aircraft: false,
     default_seed_edition: "2026-12-01-test",
     default_seed_valid_from: "2026-12-01",
-    default_seed_valid_to: "2026-12-28",
+    default_seed_valid_to: "2999-12-31",
     default_seed_status: "ok",
   };
 }
@@ -71,7 +71,7 @@ function makeBaseSnapshot(overrides?: Partial<BriefingSnapshotDetail>): Briefing
     computed: {
       seed_edition: "2026-12-01-test",
       seed_valid_from: "2026-12-01",
-      seed_valid_to: "2026-12-28",
+      seed_valid_to: "2999-12-31",
     },
     oldest_input_at: "2026-12-26T09:00:00Z",
     inputs: [
@@ -136,7 +136,7 @@ function makeBaseSnapshot(overrides?: Partial<BriefingSnapshotDetail>): Briefing
         kind: "reference",
         edition: "2026-12-01-test",
         valid_from: "2026-12-01",
-        valid_to: "2026-12-28",
+        valid_to: "2999-12-31",
         unverified: false,
       },
     ],
@@ -224,6 +224,11 @@ afterEach(() => {
   client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
   vi.restoreAllMocks();
 });
+
+// the first chip of the summary is the rating of the flight, the others count findings
+function summaryRating() {
+  return screen.getByRole("region", { name: "Briefing summary" }).querySelector("[data-rating]");
+}
 
 describe("FlightBriefingPage", () => {
   test("renders normal all-GREEN briefing collapsed, keeps version_no absent, opens Row Detail with verbatim METAR, and renders ending cards in order", async () => {
@@ -416,14 +421,14 @@ describe("FlightBriefingPage", () => {
 
     const trigger = screen.getByRole("button", { name: "LZA1 Alpha Test Field" });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(35_000);
     });
 
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
     expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
   });
 
@@ -697,7 +702,7 @@ describe("FlightBriefingPage", () => {
               source: "test",
               edition: "2026-12-01-test",
               valid_from: "2026-12-01",
-              valid_to: "2026-12-28",
+              valid_to: "2999-12-31",
               expired: false,
               default_seed_status: "ok",
             },
@@ -816,7 +821,7 @@ describe("FlightBriefingPage", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Quick check: LZA1" })).toBeInTheDocument();
     });
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
 
     act(() => {
       setOnline(false);
@@ -824,7 +829,7 @@ describe("FlightBriefingPage", () => {
 
     expect(screen.getByText(/Offline, as of 0900Z/i)).toBeInTheDocument();
     // fresh cached data keeps GREEN while offline
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
     expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Briefed, going with this" })).toBeDisabled();
     expect(screen.getByText("Marking requires an internet connection")).toBeInTheDocument();
@@ -835,7 +840,7 @@ describe("FlightBriefingPage", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(70 * 60_000);
     });
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
   });
 
   test("keeps briefing visible on session expiry, preserves Briefed at, and shows sign-in copy instead of offline copy", async () => {
@@ -1061,7 +1066,7 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(/device clock appears behind server time/i);
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
     expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
   });
@@ -1102,10 +1107,10 @@ describe("FlightBriefingPage", () => {
       }),
     });
 
-    const { container } = renderBriefingRoute();
+    renderBriefingRoute();
 
     await waitFor(() => {
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+      expect(summaryRating()).toHaveTextContent("● GREEN");
     });
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -1116,15 +1121,14 @@ describe("FlightBriefingPage", () => {
       expect(alert).not.toHaveTextContent("upstream weather 500");
       expect(alert).toHaveTextContent(/Retry/);
     });
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
-    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
 
     failRefresh = false;
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+      expect(summaryRating()).toHaveTextContent("● GREEN");
     }, POLL_WAIT);
   });
 
@@ -1149,10 +1153,10 @@ describe("FlightBriefingPage", () => {
       }),
     });
 
-    const { container } = renderBriefingRoute();
+    renderBriefingRoute();
 
     await waitFor(() => {
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+      expect(summaryRating()).toHaveTextContent("● GREEN");
     });
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -1162,8 +1166,7 @@ describe("FlightBriefingPage", () => {
       expect(alert).toHaveTextContent(/could not refresh the briefing/i);
       expect(alert).toHaveTextContent(/Retry/);
     });
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
-    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
   });
 
   test("switches to Flight not found with zero GREEN when manual Refresh returns 404", async () => {
@@ -1227,7 +1230,7 @@ describe("FlightBriefingPage", () => {
     const { container } = renderBriefingRoute();
 
     await waitFor(() => {
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+      expect(summaryRating()).toHaveTextContent("● GREEN");
     });
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -1239,7 +1242,7 @@ describe("FlightBriefingPage", () => {
     });
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
     expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
   });
 
   test("downgrades Change since your mark target from GREEN to PURPLE stale under clock skew", async () => {
@@ -1393,7 +1396,7 @@ describe("FlightBriefingPage", () => {
     const { container, queryClient } = renderBriefingRoute();
 
     await waitFor(() => {
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+      expect(summaryRating()).toHaveTextContent("● GREEN");
     });
 
     // trigger an online refetch failure before going offline
@@ -1432,7 +1435,7 @@ describe("FlightBriefingPage", () => {
 
     await waitFor(() => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+      expect(summaryRating()).toHaveTextContent("● GREEN");
     });
   });
 
@@ -1462,10 +1465,10 @@ describe("FlightBriefingPage", () => {
       }),
     });
 
-    const { container } = renderBriefingRoute();
+    renderBriefingRoute();
 
     await waitFor(() => {
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+      expect(summaryRating()).toHaveTextContent("● GREEN");
     });
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -1479,8 +1482,7 @@ describe("FlightBriefingPage", () => {
       expect(alert).toHaveTextContent(/could not refresh the briefing/i);
       expect(alert).toHaveTextContent(/Retry/);
     });
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
-    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
   });
 
   test("refetches the flight after a timed-out Refresh and ends the notice for a newer snapshot", async () => {
@@ -1528,7 +1530,7 @@ describe("FlightBriefingPage", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20);
     });
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
 
     const refreshBtn = screen.getByRole("button", { name: "Refresh" });
     await act(async () => {
@@ -1542,7 +1544,7 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(/could not refresh the briefing/i);
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
     expect(flightGetCalls).toBeGreaterThan(getCallsBeforeTimeout);
     expect(queryClient.getQueryState(["flights"])?.isInvalidated).toBe(true);
 
@@ -1554,7 +1556,7 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
   });
 
   test("preserves focus off document.body while Refresh is pending, moves focus to alert on failure, and restores focus when Retry succeeds", async () => {
@@ -1664,10 +1666,10 @@ describe("FlightBriefingPage", () => {
       }),
     });
 
-    const { container } = renderBriefingRoute();
+    renderBriefingRoute();
 
     await waitFor(() => {
-      expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
+      expect(summaryRating()).toHaveTextContent("● GREEN");
     });
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -1692,7 +1694,7 @@ describe("FlightBriefingPage", () => {
     expect(screen.getByText(/a check may have started/)).toBeInTheDocument();
     const offlineBanner = screen.getByText(/Offline, as of 0900Z/i).closest('[role="status"]');
     expect(offlineBanner).toBeInTheDocument();
-    expect(container.querySelectorAll('[data-rating="green"]').length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("● GREEN");
   });
 
   test("shows plain-language error banner without raw server text on 500 and logs detail via console.error", async () => {
@@ -2296,7 +2298,7 @@ describe("a GREEN which ends 2 h before departure", () => {
     // the weather was fetched 65 min ago, which is a hint of its own
     expect(card(container)).toHaveTextContent("Oldest weather input fetched");
     expect(card(container)).not.toHaveTextContent("passed its freshness window");
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
 
     act(() => setOnline(false));
     expect(screen.getByText(TITLE)).toBeInTheDocument();

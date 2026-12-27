@@ -57,7 +57,7 @@ function makeMe(timeDisplay: "utc" | "local" = "utc"): MeResponse {
     has_unverified_aircraft: false,
     default_seed_edition: "2026-12-01-test",
     default_seed_valid_from: "2026-12-01",
-    default_seed_valid_to: "2026-12-28",
+    default_seed_valid_to: "2999-12-31",
     default_seed_status: "ok",
   };
 }
@@ -96,7 +96,7 @@ function makeAerodromes(status: DefaultSeedStatus): AerodromeList {
       source: "test-seed",
       edition: "2026-12-01-test",
       valid_from: "2026-12-01",
-      valid_to: "2026-12-28",
+      valid_to: "2999-12-31",
       expired: status === "expired",
       default_seed_status: status,
     },
@@ -134,7 +134,7 @@ const SAMPLE_AERODROME_DETAIL: AerodromeDetail = {
     source: "test-seed",
     edition: "2026-12-01-test",
     valid_from: "2026-12-01",
-    valid_to: "2026-12-28",
+    valid_to: "2999-12-31",
     expired: false,
     default_seed_status: "ok",
   },
