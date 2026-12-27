@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import type { DefaultSeedStatus } from "@/api";
 import {
   formatSeedDate,
   resolveSeedStatus,
@@ -44,9 +45,39 @@ describe("seedStatus helpers", () => {
     for (const status of ["not_yet_effective", "expired", "missing"] as const) {
       expect(seedEndWarning(status, "2027-01-20", before)).toBeNull();
     }
-    expect(seedEndWarning("ok", "2027-01-20T12:00:00Z", before)).toBeNull();
-    expect(seedEndWarning("ok", null, before)).toBeNull();
-    expect(seedEndWarning("ok", "not-a-date", before)).toBeNull();
+  });
+
+  test("gives no end warning without a readable end", () => {
+    const now = new Date("2027-01-15T12:00:00Z");
+    expect(seedEndWarning("ok", "2027-01-20T12:00:00Z", now)).toBeNull();
+    expect(seedEndWarning("ok", "2027-01-20T00:00:00Z", now)).toBeNull();
+    expect(seedEndWarning("ok", "2027-02-30", new Date("2027-02-26T12:00:00Z"))).toBeNull();
+    expect(seedEndWarning("ok", null, now)).toBeNull();
+    expect(seedEndWarning("ok", "not-a-date", now)).toBeNull();
+  });
+
+  test.each([null, undefined, "", "not-a-date", "2027-02-30", "2027-13-01", "2027-1-20"])(
+    'shows a server "ok" with the end %j as missing',
+    (validTo) => {
+      const now = new Date("2027-01-15T12:00:00Z");
+      expect(resolveSeedStatus("ok", "2026-12-25", validTo, now)).toBe("missing");
+    },
+  );
+
+  test("shows an unreadable date as missing, also without a server state", () => {
+    const now = new Date("2027-01-15T12:00:00Z");
+    expect(resolveSeedStatus("ok", "2026-02-30", "2027-01-20", now)).toBe("missing");
+    expect(resolveSeedStatus(undefined, "2026-12-25", "not-a-date", now)).toBe("missing");
+    expect(resolveSeedStatus(undefined, "not-a-date", "2027-01-20", now)).toBe("missing");
+    expect(resolveSeedStatus(undefined, "2026-12-25", null, now)).toBe("missing");
+  });
+
+  test("labels a state it does not know, and does not take it for ok", () => {
+    const state = "withdrawn" as DefaultSeedStatus;
+    const now = new Date("2027-01-15T12:00:00Z");
+    expect(resolveSeedStatus(state, "2026-12-25", "2027-01-20", now)).toBe(state);
+    expect(seedStatusBadgeLabel(state)).toBe("Unknown");
+    expect(resolveSeedStatus("" as DefaultSeedStatus, "2026-12-25", "2027-01-20", now)).toBe("");
   });
 
   test("formats seed dates in UTC and falls back cleanly on missing or unparseable values", () => {
@@ -54,5 +85,11 @@ describe("seedStatus helpers", () => {
     expect(formatSeedDate(null)).toBe("Unknown");
     expect(formatSeedDate(undefined)).toBe("Unknown");
     expect(formatSeedDate("not-a-date")).toBe("not-a-date");
+  });
+
+  test("reads an empty start as an invalid one", () => {
+    const now = new Date("2027-01-15T12:00:00Z");
+
+    expect(resolveSeedStatus("ok", "", "2027-01-20", now)).toBe("missing");
   });
 });

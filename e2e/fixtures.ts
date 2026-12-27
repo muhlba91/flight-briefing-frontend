@@ -801,7 +801,7 @@ export async function installDefaultApiStubs(page: Page) {
     const updated = {
       ...existing,
       briefed_snapshot_id: existing.latest_snapshot?.id ?? null,
-      briefed_at: "2026-12-26T09:15:00Z",
+      briefed_at: new Date(nowMs()).toISOString(),
       change_since_mark: [],
     };
     flightStore.set(id, updated);

@@ -27,6 +27,7 @@ import { createQueryClient } from "@/lib/query";
 import { flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
+import { serveServerTime } from "@/test/clock";
 import { setOnline } from "@/test/online";
 import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
 
@@ -52,6 +53,7 @@ const ME: MeResponse = {
     theme: "system",
   },
   has_unverified_aircraft: false,
+  default_seed_valid_to: "2999-12-31",
   default_seed_status: "ok",
 };
 
@@ -1561,6 +1563,20 @@ describe("unavailable reference data", () => {
     const item = await screen.findByText("Aerodrome and runway reference data");
 
     expect(item.closest("li")).toHaveTextContent(label);
+  });
+
+  test("is named as expired past its end while the server still says ok", async () => {
+    // the device clock runs a day behind the server, which is past the end
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2027-01-20T12:00:00Z"));
+    open(detail(makeRun("running"), null), (_request, path) =>
+      path === "/api/me" ? jsonResponse({ ...ME, default_seed_valid_to: "2027-01-20" }) : undefined,
+    );
+    serveServerTime("2027-01-21T12:00:00Z");
+
+    const item = await screen.findByText("Aerodrome and runway reference data");
+
+    expect(item.closest("li")).toHaveTextContent("Expired");
   });
 
   test("is not listed while the reference data is ok", async () => {

@@ -56,6 +56,7 @@ import {
   isReadAgain,
   isTimeoutError,
   isUnanswered,
+  latestNowMs,
   noLongerExists,
   serverNow,
   serverNowMs,
@@ -1297,7 +1298,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   ) : null;
 
   if (!snapshot) {
-    const seedStatus = auth.seed.status;
+    const seedStatus = resolveSeedStatus(
+      auth.seed.status,
+      auth.seed.validFrom,
+      auth.seed.validTo,
+      new Date(latestNowMs(deviceNow.getTime())),
+    );
     const isStarting = refreshMutation.isPending;
     const isAwaitingRead = baseTrust.isOutdated || job?.state === "succeeded" || (isUnread && !job);
     const notice = isStarting

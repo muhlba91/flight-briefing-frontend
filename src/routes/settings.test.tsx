@@ -51,6 +51,7 @@ const ME = {
   settings: INITIAL_SETTINGS,
   has_unverified_aircraft: false,
   default_seed_status: "ok",
+  default_seed_valid_to: "2999-12-31",
 };
 
 function makeTypes(type2Status: "confirmed" | "unverified" = "confirmed"): AircraftTypeList {

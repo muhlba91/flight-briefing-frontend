@@ -30,6 +30,7 @@ export const ME: MeResponse = {
   },
   has_unverified_aircraft: false,
   default_seed_status: "ok",
+  default_seed_valid_to: "2999-12-31",
 };
 
 // invented route: LZA1 to LZB2 with the alternate LZC3

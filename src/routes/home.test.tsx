@@ -1176,7 +1176,9 @@ describe("what Home says without flights", () => {
       "true",
     );
   });
+});
 
+describe("the reference seed on Home", () => {
   test("warns of the seed end on a page left open across UTC midnight", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     // the device clock runs a day behind the server

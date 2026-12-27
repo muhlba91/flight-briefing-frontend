@@ -52,6 +52,7 @@ const ME_FIXTURE: MeResponse = {
   },
   has_unverified_aircraft: true,
   default_seed_status: "ok",
+  default_seed_valid_to: "2999-12-31",
 };
 
 const PILOT_FIXTURE: PilotProfileResponse = {
