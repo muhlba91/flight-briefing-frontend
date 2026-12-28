@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { RetryButton } from "@/components/retry-button";
+import { SessionStatus } from "@/components/session-status";
 import { Button } from "@/components/ui/button";
 import { sanitizeNextPath, useAuth } from "@/lib/auth";
 import { useIsOffline } from "@/lib/online";
@@ -55,9 +56,12 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
   const router = useRouter();
   const isOffline = useIsOffline();
   const code = errorCode ?? (auth.logoutFailed ? "logout_failed" : readAuthErrorCode());
-  // the failed session check says this already
+  const isSignOutPending = auth.signOutState === "pending";
+  // the failed session check says this already, and the pending sign-out replaces any other
   const errorMessage =
-    auth.isAccountRefused && code === "account_not_allowed" ? null : resolveAuthErrorMessage(code);
+    isSignOutPending || (auth.isAccountRefused && code === "account_not_allowed")
+      ? null
+      : resolveAuthErrorMessage(code);
   const resolvedNext = sanitizeNextPath(nextPath) ?? readNextPath();
 
   useEffect(() => {
@@ -70,6 +74,11 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
       }
     }
   }, [auth.status, navigate, resolvedNext, router]);
+
+  // the start finishes a sign-out before anything of the session is shown
+  if (auth.isSigningOut) {
+    return <SessionStatus>Signing out...</SessionStatus>;
+  }
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-8 text-foreground">
@@ -87,7 +96,7 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
           </div>
         </div>
 
-        {auth.isSignedOutElsewhere ? (
+        {auth.isSignedOutElsewhere && !isSignOutPending ? (
           <p
             role="alert"
             className="rounded-lg border border-info-border/60 bg-info-bg px-3 py-2.5 text-sm text-foreground"
@@ -103,6 +112,27 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
           >
             <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <p>{errorMessage}</p>
+          </div>
+        ) : null}
+
+        {isSignOutPending ? (
+          <div className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <div className="flex flex-col items-start">
+              <div role="alert">
+                <p>You are signed out on this device.</p>
+                <p>The server could not be told yet.</p>
+                <p className="mt-1.5 text-xs text-foreground">
+                  Clear browser cookies on a shared device.
+                </p>
+              </div>
+              <RetryButton
+                label="Try again"
+                isRetrying={auth.isRetryingSignOut}
+                onClick={auth.retrySignOut}
+                className="mt-2 bg-background px-4 text-foreground"
+              />
+            </div>
           </div>
         ) : null}
 
@@ -134,7 +164,13 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
           <span>Sign in</span>
         </Button>
 
-        {isOffline ? <p className="text-xs text-muted-foreground">Reconnect to sign in.</p> : null}
+        {isOffline ? (
+          <p className="text-xs text-muted-foreground">Reconnect to sign in.</p>
+        ) : isSignOutPending && auth.isSignInBlocked ? (
+          <p role="alert" className="text-xs text-destructive">
+            The server could not be reached.
+          </p>
+        ) : null}
 
         <OfficialBriefingLink className="self-start" />
 

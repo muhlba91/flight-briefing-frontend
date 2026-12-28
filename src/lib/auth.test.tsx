@@ -478,7 +478,7 @@ describe("AuthProvider", () => {
     await user.click(screen.getByRole("button", { name: "Trigger logout" }));
 
     await waitFor(() => {
-      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true });
+      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true, isPending: false });
     });
 
     expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
@@ -490,7 +490,7 @@ describe("AuthProvider", () => {
     expect(queryClient.getQueryData(["settings"])).toBeUndefined();
   });
 
-  test("logout still clears local caches and reports serverRevoked=false when server returns 500", async () => {
+  test("logout still clears local caches and keeps the sign-out when server returns 500", async () => {
     const user = userEvent.setup();
     const onLogoutComplete = vi.fn();
     client.setConfig({
@@ -526,7 +526,7 @@ describe("AuthProvider", () => {
     await user.click(screen.getByRole("button", { name: "Trigger logout" }));
 
     await waitFor(() => {
-      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: false });
+      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: false, isPending: true });
     });
 
     expect(getCsrfToken()).toBeNull();
@@ -586,7 +586,7 @@ describe("AuthProvider", () => {
     await waitFor(() => {
       expect(screen.getByTestId("auth-status")).toHaveTextContent("unauthenticated");
     });
-    expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true });
+    expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true, isPending: false });
   });
 
   test("an aborted in-flight getMe during logout does not restore CSRF token", async () => {
@@ -638,7 +638,7 @@ describe("AuthProvider", () => {
 
     await user.click(screen.getByRole("button", { name: "Trigger logout" }));
     await waitFor(() => {
-      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true });
+      expect(onLogoutComplete).toHaveBeenCalledWith({ serverRevoked: true, isPending: false });
     });
 
     expect(inflightMeSignals[0]?.aborted).toBe(true);

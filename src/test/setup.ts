@@ -19,4 +19,6 @@ afterEach(() => {
   resetRequestTimeoutMs();
   resetServerTime();
   resetThemeChoice();
+  // a sign-out which the server was not told of outlives the page. A test of a script has no window
+  globalThis.window?.localStorage.clear();
 });
