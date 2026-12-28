@@ -300,6 +300,9 @@ export function makeStubStatus(
     latest_snapshot_id: latestSnapshotId,
     refreshing: false,
     refresh_failed: refreshFailed,
+    refresh_failure: refreshFailed
+      ? { failed_at: new Date(nowMs()).toISOString(), error_code: "weather_unavailable" }
+      : null,
     briefing_sequence: sequence,
     version_floor: 0,
     briefing_job: job,
@@ -392,6 +395,7 @@ export function makeStubFlightDetail(options?: {
     briefing_job: null as ReturnType<typeof makeStubRun> | null,
     refreshing: false,
     refresh_failed: false,
+    refresh_failure: null as { failed_at: string; error_code: string | null } | null,
     changed_profiles: [] as ChangedProfile[],
     briefing_sequence: 1,
     version_floor: 0,
@@ -636,6 +640,7 @@ export async function installDefaultApiStubs(page: Page) {
     briefing_job: detail.briefing_job,
     refreshing: detail.refreshing,
     refresh_failed: detail.refresh_failed,
+    refresh_failure: detail.refresh_failure,
     changed_profiles: detail.changed_profiles,
     briefing_sequence: detail.briefing_sequence,
     version_floor: detail.version_floor,

@@ -87,6 +87,7 @@ async function serve(page: Page, id: string, flight: Flight, save: (server: Serv
         latest_snapshot_id: server.flight.latest_snapshot?.id ?? null,
         refreshing: false,
         refresh_failed: false,
+        refresh_failure: null,
         briefing_sequence: server.flight.briefing_sequence,
         version_floor: server.flight.version_floor,
         briefing_job: server.flight.briefing_job,

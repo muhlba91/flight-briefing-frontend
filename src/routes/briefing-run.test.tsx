@@ -21,6 +21,7 @@ import { resetBriefingRuns } from "@/lib/briefing-runs";
 import {
   getFlightFailureState,
   recordFlightOnlineFailure,
+  recordListOnlineFailure,
   resetBriefingTrustStore,
 } from "@/lib/briefing-trust";
 import { createQueryClient } from "@/lib/query";
@@ -29,7 +30,7 @@ import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { serveServerTime } from "@/test/clock";
 import { setOnline } from "@/test/online";
-import { accepted, jsonResponse, makeRun, statusResponse } from "@/test/runs";
+import { accepted, jsonResponse, makeFailure, makeRun, statusResponse } from "@/test/runs";
 
 const FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
 const SNAPSHOT_ID = "00000000-0000-4000-8000-000000000801";
@@ -111,11 +112,19 @@ function detail(
     briefing_job: job,
     refreshing: false,
     refresh_failed: refreshFailed,
+    refresh_failure: refreshFailed ? makeFailure() : null,
     changed_profiles: [],
     briefing_sequence: sequence,
     version_floor: 0,
     change_since_mark: [],
   };
+}
+
+const FAILED_NOTE = /^Refresh failed at /;
+
+// a failure without the server's word that it was a failed refresh
+function unconfirmed(flight: FlightDetail): FlightDetail {
+  return { ...flight, refresh_failure: null };
 }
 
 function summary(flight: FlightDetail): FlightSummary {
@@ -235,7 +244,22 @@ const RUNS: ReadonlyArray<[string, () => BriefingJob | null, boolean]> = [
   ["expired", () => makeRun("expired"), false],
 ];
 
-const FAILURES = ["none", "failed read"] as const;
+const FAILURES = [
+  "none",
+  "failed read",
+  "failed list read",
+  "offline",
+  "offline after a failed read",
+] as const;
+
+// the status of the page besides the region which waits for a failed refresh
+function pageStatus(): HTMLElement {
+  const [status, ...others] = screen
+    .getAllByRole("status")
+    .filter((element) => element.dataset.slot !== "refresh-failure-region");
+  expect(others).toEqual([]);
+  return status;
+}
 
 describe("no rating without a completed, confirmed briefing", () => {
   const cases = RUNS.flatMap(([name, job, isOverdue]) =>
@@ -261,18 +285,30 @@ describe("no rating without a completed, confirmed briefing", () => {
         change_since_mark: [{ subject: "flight", label: "Direction", from: "AMBER", to: "GREEN" }],
       };
       const isFailed = name === "failed" || name === "expired";
-      const mayShowGreen =
-        hasSnapshot && !isOverdue && !refreshFailed && !isFailed && failure === "none";
-
       for (const path of [`/flights/${FLIGHT_ID}`, "/"]) {
+        // only the server says that a failed run was a failed refresh, which ends no GREEN. The flight
+        // page reads its own flight, so a failed read of the list is none of its concern
+        const mayShowGreen =
+          hasSnapshot &&
+          !isOverdue &&
+          (!isFailed || refreshFailed) &&
+          (failure === "none" ||
+            failure === "offline" ||
+            (failure === "failed list read" && path !== "/"));
         cleanup();
+        setOnline(true);
         resetBriefingRuns();
         resetBriefingTrustStore();
         const view = open(flight, undefined, path);
         await screen.findByText(TITLE);
         // after the load, which would end an earlier one
-        if (failure !== "none") {
+        if (failure === "failed list read") {
+          act(() => recordListOnlineFailure("failed"));
+        } else if (failure !== "none" && failure !== "offline") {
           act(() => recordFlightOnlineFailure(FLIGHT_ID, "error", "failed"));
+        }
+        if (failure.startsWith("offline")) {
+          act(() => setOnline(false));
         }
 
         if (mayShowGreen) {
@@ -409,7 +445,7 @@ describe("a refresh of an existing briefing", () => {
     );
 
     const cancel = await findButton("Cancel");
-    expect(screen.getByRole("status")).toHaveTextContent("Refreshing");
+    expect(pageStatus()).toHaveTextContent("Refreshing");
     expect(greens(view.container)).toBeGreaterThan(0);
     await view.user.click(cancel);
 
@@ -446,15 +482,23 @@ describe("a refresh of an existing briefing", () => {
     },
   );
 
-  test("degrades a failed refresh which only the server remembers", async () => {
+  test("notes a failed refresh which only the server remembers and keeps GREEN", async () => {
     const view = open(detail(makeRun("failed"), greenSnapshot(), true));
+
+    expect(await screen.findByText(FAILED_NOTE)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(greens(view.container)).toBeGreaterThan(0);
+  });
+
+  test("degrades a failed run which the server does not confirm", async () => {
+    const view = open(unconfirmed(detail(makeRun("failed"), greenSnapshot(), true)));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh the briefing.");
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(greens(view.container)).toBe(0);
   });
 
-  test("stays stale when the retry of a failed refresh is canceled", async () => {
+  test("keeps GREEN and the note when the retry of a failed refresh is canceled", async () => {
     const view = open(detail(makeRun("failed"), greenSnapshot(), true), (request, path) => {
       if (request.method !== "POST") {
         return undefined;
@@ -469,31 +513,31 @@ describe("a refresh of an existing briefing", () => {
       return statusResponse(makeRun("canceled", { id: "next" }), SNAPSHOT_ID, '"2"', true, 3);
     });
 
-    await view.user.click(await findButton("Retry"));
+    await view.user.click(await findButton("Refresh"));
     await view.user.click(await findButton("Cancel"));
 
     await findButton("Close");
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh the briefing.");
-    expect(greens(view.container)).toBe(0);
+    expect(screen.getByText(FAILED_NOTE)).toBeInTheDocument();
+    expect(greens(view.container)).toBeGreaterThan(0);
   });
 
-  test("shows no GREEN after failed, canceled and a new page load", async () => {
+  test("keeps GREEN and the note after failed, canceled and a new page load", async () => {
     const flight = detail(makeRun("canceled"), greenSnapshot(), true);
 
     const page = open(flight);
     await findButton("Close");
     expect(screen.getByText("Refresh canceled")).toBeInTheDocument();
-    expect(screen.getByText(/The previous briefing is not confirmed\./)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh the briefing.");
-    expect(greens(page.container)).toBe(0);
+    expect(screen.getByText("Showing the previous briefing.")).toBeInTheDocument();
+    expect(screen.getByText(FAILED_NOTE)).toBeInTheDocument();
+    expect(greens(page.container)).toBeGreaterThan(0);
 
     cleanup();
     resetBriefingRuns();
     resetBriefingTrustStore();
     const list = open(flight, undefined, "/");
     expect(await screen.findByText("Refresh failed")).toBeInTheDocument();
-    expect(screen.getByText("◆ PURPLE · stale")).toBeInTheDocument();
-    expect(greens(list.container)).toBe(0);
+    expect(screen.getByText(FAILED_NOTE)).toBeInTheDocument();
+    expect(greens(list.container)).toBeGreaterThan(0);
   });
 
   test("offers a status check, not a retry, past the end", async () => {
@@ -793,12 +837,11 @@ describe("the age of an older briefing whose newer one cannot be read", () => {
     return load.closest('[data-slot="run-notice"]');
   }
 
-  test("is left to the banner of a failed refresh", async () => {
+  test("is named after a failed refresh, which shows no note on the older briefing", async () => {
     const notice = await failedReload(greenSnapshot(), true);
 
-    expect(screen.getByText(/Showing cached data from/)).toBeInTheDocument();
-    expect(notice).toHaveTextContent("Load it again.");
-    expect(notice).not.toHaveTextContent("It shows data");
+    expect(notice).toHaveTextContent("It shows data");
+    expect(screen.queryByText(FAILED_NOTE)).not.toBeInTheDocument();
   });
 
   test("is not named with a device clock behind the server", async () => {
@@ -940,10 +983,9 @@ describe("an answer with a lower sequence", () => {
         expect(screen.getByText("Refresh failed")).toBeInTheDocument();
       } else if (source === "status") {
         expect(screen.getByText("Refreshing", { selector: "p" })).toBeInTheDocument();
-        expect(screen.getByText(/GREEN ratings are shown as stale/)).toBeInTheDocument();
       } else {
         expect(screen.getByText("Refresh canceled")).toBeInTheDocument();
-        expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh the briefing.");
+        expect(screen.getByText(FAILED_NOTE)).toBeInTheDocument();
       }
     },
   );
@@ -1480,10 +1522,7 @@ describe("the not checked list of a flight without a briefing", () => {
 });
 
 describe("a status answer while the other reads do not succeed", () => {
-  test.each([
-    ["a failed refresh", SNAPSHOT_ID, true],
-    ["another snapshot", NEWER_ID, false],
-  ])("takes GREEN from a list row on %s", async (_name, snapshotId, refreshFailed) => {
+  test("takes GREEN from a list row on another snapshot", async () => {
     const job = makeRun("running");
     const status = deferred();
     let isListRead = false;
@@ -1499,7 +1538,7 @@ describe("a status answer while the other reads do not succeed", () => {
     });
     await screen.findByText("● GREEN");
 
-    await act(async () => status.resolve(statusResponse(job, snapshotId, '"2"', refreshFailed, 2)));
+    await act(async () => status.resolve(statusResponse(job, NEWER_ID, '"2"', false, 2)));
 
     await waitFor(() => expect(greens(view.container)).toBe(0), { timeout: 3_000 });
   });
@@ -1614,10 +1653,20 @@ describe("the offline banner", () => {
     expect(banner).not.toHaveTextContent("failed");
   });
 
-  test("says that the last refresh failed when the server reported it", async () => {
+  test("blames the run in doubt and not the earlier failed refresh", async () => {
     const job = makeRun("running", OLD());
 
     const banner = await offlineBanner(detail(job, greenSnapshot(), true));
+
+    expect(banner).toHaveTextContent("Showing cached briefing as stale.");
+    expect(banner).not.toHaveTextContent("failed");
+    expect(screen.getByText("Result unknown")).toBeInTheDocument();
+  });
+
+  test("says that the last refresh failed where the server does not confirm it", async () => {
+    const job = makeRun("running", OLD());
+
+    const banner = await offlineBanner(unconfirmed(detail(job, greenSnapshot(), true)));
 
     expect(banner).toHaveTextContent("Last refresh failed");
     expect(screen.getByText("Result unknown")).toBeInTheDocument();
@@ -1872,7 +1921,7 @@ describe("the refresh buttons", () => {
 
 describe("messages of a failed refresh", () => {
   test("say once that GREEN is stale after a canceled retry", async () => {
-    open(detail(makeRun("canceled"), greenSnapshot(), true));
+    open(unconfirmed(detail(makeRun("canceled"), greenSnapshot(), true)));
 
     await findButton("Close");
 
@@ -1906,7 +1955,7 @@ describe("messages of a failed refresh", () => {
     expect(title.closest('[data-slot="run-notice"]')).toHaveClass("bg-destructive/10");
   });
 
-  test("keep the refresh failure of the server over a failed read", async () => {
+  test("keep the note of a failed refresh beside a failed read", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     let isBroken = false;
     const view = serve(
@@ -1933,10 +1982,9 @@ describe("messages of a failed refresh", () => {
       { timeout: 3_000 },
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent(FAILED_TITLE);
-    await view.user.click(await findButton("Retry"));
-
-    await waitFor(() => expect(view.posts).toEqual([`${API_PATH}/refresh`]));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load the briefing");
+    expect(screen.getByText(FAILED_NOTE)).toBeInTheDocument();
+    expect(greens(view.container)).toBe(0);
   });
 
   test("give no departure warning without a briefing", async () => {
@@ -2304,8 +2352,8 @@ describe("Retry on the error banner", () => {
   test.each([
     ["a failed read", detail(null, greenSnapshot()), `/api/flights/${FLIGHT_ID}`],
     [
-      "a failed refresh",
-      detail(makeRun("failed"), greenSnapshot(), true),
+      "an unconfirmed failed refresh",
+      unconfirmed(detail(makeRun("failed"), greenSnapshot(), true)),
       `/api/flights/${FLIGHT_ID}/refresh`,
     ],
   ])("is disabled and keeps GREEN stale while it runs after %s", async (name, flight, held) => {
@@ -2469,7 +2517,7 @@ describe("the notices of a run without a final state", () => {
     expect(screen.queryByText(CONTINUES)).not.toBeInTheDocument();
   });
 
-  test.each(["failed", "expired"] as const)("offers Retry after a slow run %s", async (state) => {
+  test.each(["failed", "expired"] as const)("notes a slow run which %s", async (state) => {
     const run = queued(90);
     const view = serve(detail(run, greenSnapshot()), FLIGHT_PATH, (_request, path) => {
       if (!path.endsWith("/briefing-status")) {
@@ -2482,7 +2530,8 @@ describe("the notices of a run without a final state", () => {
 
     await act(() => vi.advanceTimersByTimeAsync(2_000));
 
-    expect(await findButton("Retry")).toBeEnabled();
+    expect(await screen.findByText(FAILED_NOTE)).toBeInTheDocument();
+    expect(await findButton("Refresh")).toBeEnabled();
     expect(screen.queryByText(SLOW)).not.toBeInTheDocument();
   });
 
@@ -2501,8 +2550,8 @@ describe("the notices of a run without a final state", () => {
   test.each([
     ["silent", () => queued(0), failing],
     ["past its end", () => makeRun("running", OLD()), undefined],
-  ])("promises no GREEN after a failed refresh, %s", async (_name, job, handler) => {
-    serve(detail(job(), greenSnapshot(), true), FLIGHT_PATH, handler);
+  ])("promises no GREEN after an unconfirmed failed refresh, %s", async (_name, job, handler) => {
+    serve(unconfirmed(detail(job(), greenSnapshot(), true)), FLIGHT_PATH, handler);
     await findButton("Cancel");
 
     await act(() => vi.advanceTimersByTimeAsync(121_000));
@@ -2729,7 +2778,7 @@ describe("the notices of a run without a final state", () => {
       if (to) {
         await waitFor(() => expect(screen.getByRole("button", { name: to })).toHaveFocus());
       } else {
-        expect(document.activeElement).toHaveTextContent("Could not refresh the briefing.");
+        expect(document.activeElement).toHaveTextContent(FAILED_NOTE);
       }
     },
   );
@@ -2798,7 +2847,7 @@ describe("the notices of a run without a final state", () => {
     expect(elsewhere).toHaveFocus();
   });
 
-  test("offers Retry for a run which expired while the device was offline", async () => {
+  test("notes a run which expired while the device was offline", async () => {
     const run = queued(0);
     let isExpired = false;
     const view = serve(detail(run, greenSnapshot()), FLIGHT_PATH, (_request, path) => {
@@ -2817,7 +2866,7 @@ describe("the notices of a run without a final state", () => {
 
     await act(() => vi.advanceTimersByTimeAsync(10_000));
 
-    expect(await findButton("Retry")).toBeEnabled();
+    expect(await screen.findByText(FAILED_NOTE)).toBeInTheDocument();
   });
 
   test("marks an unknown first check as an error", async () => {

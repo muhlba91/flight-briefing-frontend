@@ -26,9 +26,11 @@ import { isApiErrorStatus, serverNowMs } from "@/lib/api-client";
 import {
   cancelBriefingRun,
   cancelFailureMessage,
+  describeRefreshCause,
   goneAerodromeMessage,
   isNothingToRead,
   SessionEndedError,
+  UNKNOWN_RUN_ERROR,
 } from "@/lib/briefing-runs";
 import { isActiveRun } from "@/lib/briefing-trust";
 import { cancelToastId, closeErrorToast, showErrorToast } from "@/lib/error-toast";
@@ -74,20 +76,24 @@ const ERRORS: Record<BriefingJobErrorCode, string> = {
   inputs_changed: "The flight or its reference data changed during the check.",
   internal_error: "The check stopped because of an internal error.",
   lease_expired: "The check stopped responding and was given up.",
+  weather_unavailable: "The weather service could not be reached.",
   worker_shutdown: "The server stopped while the check was running.",
 };
-const UNKNOWN_ERROR = "The check did not finish.";
 const EXPIRED_ERROR = "The check took too long and was stopped.";
 
 function describeFailure(job: BriefingJob): string | null {
+  const isRefresh = job.trigger === "refresh";
   if (job.state === "expired") {
-    return EXPIRED_ERROR;
+    return isRefresh ? describeRefreshCause(null) : EXPIRED_ERROR;
   }
   if (job.state !== "failed") {
     return null;
   }
+  if (isRefresh && job.error_code) {
+    return describeRefreshCause(job.error_code);
+  }
   // a newer server may send a code which this app does not know
-  return (job.error_code && ERRORS[job.error_code]) || UNKNOWN_ERROR;
+  return (job.error_code && ERRORS[job.error_code]) || UNKNOWN_RUN_ERROR;
 }
 
 // a line may break between its parts, not inside a local time or a duration

@@ -6,6 +6,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import {
   type BriefingJob,
+  type BriefingJobErrorCode,
   type BriefingJobFlight,
   type BriefingJobList,
   type BriefingJobListItem,
@@ -299,6 +300,7 @@ export function withoutReplaced<T extends FlightSummary | FlightDetail>(flight: 
     briefing_job: report ? report.job : null,
     refreshing: false,
     refresh_failed: report?.refreshFailed ?? false,
+    refresh_failure: report?.refreshFailure ?? null,
   };
 }
 
@@ -510,7 +512,14 @@ function withoutBriefing(
   versionFloor: number,
   job: BriefingJob | null,
 ): FlightReport {
-  return { ...report, versionFloor, job, snapshotId: null, refreshFailed: false };
+  return {
+    ...report,
+    versionFloor,
+    job,
+    snapshotId: null,
+    refreshFailed: false,
+    refreshFailure: null,
+  };
 }
 
 function adopt(run: Run, report: FlightReport): void {
@@ -867,6 +876,8 @@ function takeInEnded(run: Run, report: FlightReport, job: BriefingJob): boolean 
       ...report,
       job,
       refreshFailed: hasFailed || report.refreshFailed,
+      // only an answer about the flight confirms that this run failed as a refresh
+      refreshFailure: hasFailed ? null : report.refreshFailure,
       snapshotId: isSnapshotKept ? report.snapshotId : null,
     },
   });
@@ -927,6 +938,9 @@ function applyStatus(flightId: string, status: BriefingStatus, queryClient: Quer
   }
   if (isActiveRun(status.briefing_job)) {
     invalidateOutdated(queryClient, flightId);
+  } else if (isFailedRun(status.briefing_job)) {
+    // a confirmed failure ends no GREEN, so a lost read has to
+    void readAndRecord([flightId], queryClient);
   } else {
     void reloadFlights([flightId], queryClient);
   }
@@ -1283,6 +1297,14 @@ function watchBriefingRun(flightId: string, queryClient: QueryClient): () => voi
 }
 
 // follows the flight's runs for as long as the caller is mounted
+// a run which is under way and followed speaks for itself
+export function isRunFollowed(
+  run: Pick<ReturnType<typeof useBriefingRun>, "job" | "paused" | "doubt">,
+  isInDoubt: boolean,
+): boolean {
+  return isActiveRun(run.job) && !run.paused && run.doubt === null && !isInDoubt;
+}
+
 export function useBriefingRun(
   flightId: string,
   shown: FlightSummary | FlightDetail | null | undefined,
@@ -1417,6 +1439,25 @@ export function canRetryRefresh(error: unknown): boolean {
 // a refresh stays possible, but it is not offered as a retry of this failure
 export function isAerodromeGone(job: BriefingJob | null | undefined): boolean {
   return isFailedRun(job) && job?.error_code === "aerodrome_not_found";
+}
+
+const REFRESH_CAUSES: Record<BriefingJobErrorCode, string> = {
+  aerodrome_not_found: "An aerodrome is missing from the reference data.",
+  inputs_changed: "The flight or its data changed during the refresh.",
+  internal_error: "The server hit an error.",
+  lease_expired: "The refresh was interrupted.",
+  weather_unavailable: "The weather service could not be reached.",
+  worker_shutdown: "The refresh was interrupted.",
+};
+export const UNKNOWN_RUN_ERROR = "The check did not finish.";
+
+// why a refresh failed; null is an expired run
+export function describeRefreshCause(code: BriefingJobErrorCode | null): string {
+  if (code === null) {
+    return "The refresh took too long and was stopped.";
+  }
+  // a newer server may send a code which this app does not know
+  return REFRESH_CAUSES[code] ?? UNKNOWN_RUN_ERROR;
 }
 
 export function goneAerodromeMessage(aerodrome: string | null | undefined): string {

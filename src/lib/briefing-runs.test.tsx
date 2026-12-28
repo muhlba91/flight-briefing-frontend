@@ -57,6 +57,7 @@ function answer(
     briefing_job: job,
     latest_snapshot: snapshotId ? { id: snapshotId } : undefined,
     refresh_failed: false,
+    refresh_failure: null,
     changed_profiles: [] as FlightDetail["changed_profiles"],
   } as FlightDetail;
 }

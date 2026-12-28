@@ -684,6 +684,7 @@ describe("the end of a session", () => {
           briefing_sequence: sequence,
           briefing_job: null,
           refresh_failed: false,
+          refresh_failure: null,
         } as FlightDetail,
         nextReadNumber(),
       ).isCurrent;
@@ -760,6 +761,7 @@ describe("the end of a session", () => {
           briefing_sequence: sequence,
           briefing_job: null,
           refresh_failed: false,
+          refresh_failure: null,
         } as FlightDetail,
         nextReadNumber(),
       ).isCurrent;

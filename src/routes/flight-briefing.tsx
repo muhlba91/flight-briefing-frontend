@@ -38,6 +38,7 @@ import {
   useDeviceClock,
   YourMarkCard,
 } from "@/components/aviation";
+import { RefreshFailureNotice } from "@/components/aviation/refresh-failure-note";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { RetryButton } from "@/components/retry-button";
 import { RouteAerodromeLines } from "@/components/route/route-aerodrome-lines";
@@ -73,6 +74,7 @@ import {
   inSession,
   isAerodromeGone,
   isNothingToRead,
+  isRunFollowed,
   lateRefreshFailureMessage,
   nextReadNumber,
   readFlightLists,
@@ -93,7 +95,7 @@ import {
   isActiveRun,
   isFailedRun,
   isOfflineNetworkFailure,
-  isReportedFailure,
+  isUnconfirmedFailure,
   markFlightRetrying,
   RUN_FAILED_MESSAGE,
   recordFlightOnlineFailure,
@@ -406,7 +408,8 @@ const UNKNOWN_REFRESH = {
   overdue: "The refresh should have ended by now, but the server has not reported a result.",
 } as const satisfies Record<UnknownReason, string>;
 
-// what ends the stale GREEN of a doubted run; after a failed refresh only a successful one does
+// what ends the stale GREEN of a doubted run; after an unconfirmed failed refresh only a successful
+// one does
 const STALE_UNTIL = {
   silent: "GREEN ratings are shown as stale until the server answers.",
   overdue: "GREEN ratings are shown as stale until the check ends.",
@@ -595,6 +598,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const errorBannerRef = useRef<HTMLDivElement | null>(null);
   const offlineBannerRef = useRef<HTMLDivElement | null>(null);
   const userActionRef = useRef<"refresh" | "retry" | "cancel" | null>(null);
+  const failureNoteRef = useRef<HTMLDivElement | null>(null);
   const runNoticeRef = useRef<HTMLDivElement | null>(null);
   // a button of the run notice which goes while it has the focus leaves it to the notice
   const keepFocusInNotice = useCallback((element: HTMLElement | null) => {
@@ -862,7 +866,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   );
   const unknownReason = resultUnknownReason(run, baseTrust);
   const isUnknown = unknownReason !== null;
-  const isLimitOnly = baseTrust.isTimeoutFailure && !(run.report && isReportedFailure(run.report));
+  const isLimitOnly =
+    baseTrust.isTimeoutFailure && !(run.report && isUnconfirmedFailure(run.report));
   const isCoolingDown = cooldown !== null;
   const pausedNotice =
     run.paused === "offline"
@@ -960,6 +965,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
     if (runNoticeRef.current) {
       focusAlertIfSafe(runNoticeRef.current);
+      return;
+    }
+
+    if (failureNoteRef.current) {
+      focusAlertIfSafe(failureNoteRef.current);
       return;
     }
 
@@ -1521,7 +1531,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     stuckRead && !isAgeNamed && age && age !== "device clock behind server"
       ? `It shows data from ${age}.`
       : null;
-  // after a failed refresh or read neither an answer nor the end of the run brings GREEN back
+  // after an unconfirmed failed refresh or a failed read neither an answer nor the end of the run
+  // brings GREEN back
   const untilRecovery = `GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`;
   const unknownNotice =
     isRunActive && !refreshMutation.isPending && unknownReason
@@ -1846,6 +1857,28 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           onRetry={handleRetryRefresh}
         />
       ) : null}
+
+      {/* mounted before a failure appears, so that it is announced. A run which is under way and
+          followed has its own notice */}
+      <div role="status" data-slot="refresh-failure-region" className="empty:-mt-4">
+        {baseTrust.refreshFailure &&
+        !refreshMutation.isPending &&
+        !isRunFollowed(run, baseTrust.isRunInDoubt) ? (
+          <RefreshFailureNotice
+            ref={failureNoteRef}
+            failure={baseTrust.refreshFailure}
+            reportsAt={snapshot.oldest_input_at}
+            briefedAt={snapshot.created_at}
+            nowMs={serverNowMs(deviceNow.getTime())}
+            timeDisplay={timeDisplay}
+            canRetry={
+              !mutationsBlocked &&
+              !isRunActive &&
+              baseTrust.refreshFailure.error_code !== "aerodrome_not_found"
+            }
+          />
+        ) : null}
+      </div>
 
       {isRequestNoticeShown && !isRunPending ? (
         <RunNotice

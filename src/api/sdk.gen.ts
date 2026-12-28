@@ -62,6 +62,8 @@ export const patchSettings = <ThrowOnError extends boolean = false>(options: Opt
 
 /**
  * List the user's weather station pins
+ *
+ * Per aerodrome, the user's own pins or otherwise the current seed defaults. The `id` of a default pin is the same for all users and changes with each seed edition.
  */
 export const listStationPins = <ThrowOnError extends boolean = false>(options?: Options<ListStationPinsData, ThrowOnError>): RequestResult<ListStationPinsResponses, ListStationPinsErrors, ThrowOnError> => (options?.client ?? client).get<ListStationPinsResponses, ListStationPinsErrors, ThrowOnError>({ url: '/api/station-pins', ...options });
 

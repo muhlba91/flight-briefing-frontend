@@ -9,6 +9,7 @@ import type {
   FlightDetail,
   FlightSummary,
   Rating,
+  RefreshFailure,
   SnapshotChangeItem,
 } from "@/api";
 
@@ -77,6 +78,8 @@ export interface FlightReport {
   snapshotId: string | null;
   job: BriefingJob | null;
   refreshFailed: boolean;
+  // set for a failed refresh which the server confirms; it ends no GREEN
+  refreshFailure?: RefreshFailure | null;
   // profiles which changed after the latest snapshot; a status does not say
   changedProfiles?: ChangedProfile[];
   // the flight was not read since a profile was saved or a save of the flight got no answer
@@ -95,6 +98,7 @@ export function toFlightReport(
     snapshotId: snapshotId ?? null,
     job: answer.briefing_job,
     refreshFailed: answer.refresh_failed,
+    refreshFailure: answer.refresh_failure,
     changedProfiles: (answer as FlightSummary).changed_profiles,
   };
 }
@@ -115,6 +119,8 @@ export interface ResolvedFlightTrust {
   errorMessage: string | null;
   asOfLabel: string;
   failureSource: TrustFailureSource | null;
+  // the confirmed failed refresh of the shown briefing, for its note alone
+  refreshFailure: RefreshFailure | null;
   changedProfiles: ChangedProfile[];
   // the flight was not read since a profile was saved or a save of the flight got no answer
   isReadDue: boolean;
@@ -176,8 +182,13 @@ export function hasRunExpired(job: BriefingJob, serverNowMs: number, isOffline: 
   return !(serverNowMs < Date.parse(job.expires_at) + (isOffline ? 0 : RUN_END_GRACE_MS));
 }
 
-export function isReportedFailure({ refreshFailed, job }: FlightReport): boolean {
-  return refreshFailed || isFailedRun(job);
+// a failed run which the server does not confirm as a failed refresh of the briefing
+export function isUnconfirmedFailure({
+  refreshFailed,
+  refreshFailure,
+  job,
+}: FlightReport): boolean {
+  return !refreshFailure && (refreshFailed || isFailedRun(job));
 }
 
 // derived from what the server reports, so that a reload or a cached list keeps the degradation
@@ -186,7 +197,7 @@ function resolveServerFailure(
   nowMs: number,
   isTimeout: boolean,
 ): OnlineFailureState | null {
-  if (!isTimeout && !isReportedFailure(report)) {
+  if (!isTimeout && !isUnconfirmedFailure(report)) {
     return null;
   }
   return {
@@ -419,9 +430,9 @@ export function resolveFlightTrust({
     (isInDoubt || hasRunExpired(job, runEndNowMs(isOffline, nowMs), isOffline));
   const serverFailure =
     shownId && report ? resolveServerFailure(report, nowMs, isRunInDoubt) : null;
-  // a failed read does not hide the failed refresh which the server reports
+  // a failed read does not hide the unconfirmed failure which the server reports
   const effectiveFailure =
-    failureState?.kind === "error" && serverFailure && report && isReportedFailure(report)
+    failureState?.kind === "error" && serverFailure && report && isUnconfirmedFailure(report)
       ? { ...serverFailure, retrying: failureState.retrying }
       : (failureState ?? serverFailure ?? listFailureState ?? null);
 
@@ -513,6 +524,7 @@ export function resolveFlightTrust({
     errorMessage: effectiveFailure?.kind === "error" ? effectiveFailure.message : null,
     asOfLabel: formatAsOfLabel(asOfSource, timeDisplay),
     failureSource: effectiveFailure?.source ?? null,
+    refreshFailure: shownId && !outdated ? (report?.refreshFailure ?? null) : null,
     changedProfiles,
     isReadDue,
     isForcedByProfilesOnly: isProfileOutdated && !isForcedOtherwise,

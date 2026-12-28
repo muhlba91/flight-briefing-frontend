@@ -92,6 +92,7 @@ function makeSummary(overrides?: Partial<FlightSummary>): FlightSummary {
     briefing_job: null,
     refreshing: false,
     refresh_failed: false,
+    refresh_failure: null,
     changed_profiles: [],
     briefing_sequence: 1,
     version_floor: 0,
@@ -672,5 +673,102 @@ describe("the summary trust of a list row", () => {
       isStale: true,
       isClockBehind: false,
     });
+  });
+});
+
+describe("a failed refresh which the server confirms", () => {
+  const NOW_MS = Date.parse("2026-12-26T09:15:00Z");
+  const FAILURE = { failed_at: "2026-12-26T09:12:00Z", error_code: "weather_unavailable" } as const;
+
+  function resolve(
+    options: Partial<Parameters<typeof resolveSummaryTrust>[2]> = {},
+    overrides: Partial<FlightSummary> = {},
+    nowMs = NOW_MS,
+  ) {
+    const summary = makeSummary({
+      refresh_failed: true,
+      refresh_failure: FAILURE,
+      briefing_job: makeRun("failed", { error_code: "weather_unavailable" }),
+      ...overrides,
+    });
+    return resolveSummaryTrust(summary, new Date(nowMs), options);
+  }
+
+  test.each([false, true])("keeps GREEN and records no failure state, offline %s", (isOffline) => {
+    const { trust, effective } = resolve({ isOffline });
+
+    expect(effective?.rating).toBe("green");
+    expect(trust.forceStale).toBe(false);
+    expect(trust.hasPriorOnlineFailure).toBe(false);
+    expect(trust.failureSource).toBeNull();
+    expect(trust.bannerMode).toBe(isOffline ? "offline" : "none");
+    expect(trust.refreshFailure).toEqual(FAILURE);
+  });
+
+  test("keeps GREEN for an expired run", () => {
+    const { effective } = resolve(
+      {},
+      {
+        refresh_failure: { ...FAILURE, error_code: null },
+        briefing_job: makeRun("expired"),
+      },
+    );
+
+    expect(effective?.rating).toBe("green");
+  });
+
+  test("ends GREEN at its normal end", () => {
+    const { trust, effective } = resolve({}, {}, Date.parse("2026-12-26T10:25:00Z"));
+
+    expect(effective?.rating).toBe("purple");
+    expect(trust.forceStale).toBe(false);
+  });
+
+  const failedRead = {
+    kind: "error",
+    message: "failed",
+    failedAtMs: NOW_MS,
+    retrying: false,
+    source: "fetch",
+  } as const;
+  const laterRun = makeRun("running", { id: "j2", enqueued_at: "2026-12-26T09:14:00Z" });
+
+  test.each([
+    ["a failed flight read", { flightFailure: failedRead }, {}],
+    ["a failed flight read, offline", { flightFailure: failedRead, isOffline: true }, {}],
+    ["a failed list read", { listFailure: failedRead }, {}],
+    ["a failed list read, offline", { listFailure: failedRead, isOffline: true }, {}],
+    ["a later run in doubt", { isInDoubt: true }, { briefing_job: laterRun }],
+    ["an expired session", { isSessionExpired: true }, {}],
+    ["changed profiles", {}, { changed_profiles: ["aircraft" as const] }],
+    ["a device clock behind", {}, { oldest_input_at: "2026-12-26T09:30:00Z" }],
+  ])("ends GREEN with %s", (_name, options, overrides) => {
+    const { trust, effective } = resolve(options, overrides);
+
+    expect(effective?.rating).toBe("purple");
+    expect(trust.refreshFailure).toEqual(FAILURE);
+  });
+
+  test("ends GREEN when another briefing than the shown one is reported", () => {
+    const report = toFlightReport(
+      makeSummary({ latest_snapshot_id: "00000000-0000-4000-8000-000000000802" }),
+    );
+    const { trust, effective } = resolve({
+      report: { ...report, refreshFailed: true, refreshFailure: FAILURE },
+    });
+
+    expect(effective?.rating).toBe("purple");
+    // the note would speak about the briefing which is not shown
+    expect(trust.refreshFailure).toBeNull();
+  });
+
+  test.each([
+    ["a failed refresh which the server does not confirm", { briefing_job: null }],
+    ["a failed run which the server does not confirm", { refresh_failed: false }],
+  ])("ends GREEN after %s", (_name, overrides) => {
+    const { trust, effective } = resolve({}, { refresh_failure: null, ...overrides });
+
+    expect(effective?.rating).toBe("purple");
+    expect(trust.refreshFailure).toBeNull();
   });
 });

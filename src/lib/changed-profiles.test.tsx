@@ -28,6 +28,7 @@ function detail(changed: ChangedProfile[] = [], sequence = 1): FlightDetail {
     briefing_job: null,
     latest_snapshot: { id: "snapshot-1" },
     refresh_failed: false,
+    refresh_failure: null,
     changed_profiles: changed,
   } as FlightDetail;
 }

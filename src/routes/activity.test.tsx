@@ -121,6 +121,7 @@ function greenFlight(): FlightDetail {
     briefing_job: null,
     refreshing: false,
     refresh_failed: false,
+    refresh_failure: null,
     changed_profiles: [],
     briefing_sequence: 1,
     version_floor: 0,
@@ -247,6 +248,42 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("the cause of a failed refresh", () => {
+  test.each([
+    ["weather_unavailable", "The weather service could not be reached."],
+    ["internal_error", "The server hit an error."],
+    ["lease_expired", "The refresh was interrupted."],
+    ["worker_shutdown", "The refresh was interrupted."],
+    ["inputs_changed", "The flight or its data changed during the refresh."],
+    ["aerodrome_not_found", "An aerodrome is missing from the reference data."],
+    ["a_later_code", "The check did not finish."],
+  ])("is named for %s", async (code, text) => {
+    open(() => [item(run("failed", "j1", { error_code: code as BriefingJob["error_code"] }))]);
+
+    const [row] = await rows();
+
+    expect(row).toHaveTextContent("Failed");
+    expect(row).toHaveTextContent(text);
+  });
+
+  test("is named for an expired run, which stays `Timed out`", async () => {
+    open(() => [item(run("expired", "j1"))]);
+
+    const [row] = await rows();
+
+    expect(row).toHaveTextContent("Timed out");
+    expect(row).toHaveTextContent("The refresh took too long and was stopped.");
+  });
+
+  test("is not used for another run than a refresh", async () => {
+    open(() => [item(run("failed", "j1", { trigger: "create", error_code: "internal_error" }))]);
+
+    const [row] = await rows();
+
+    expect(row).toHaveTextContent("The check stopped because of an internal error.");
+  });
+});
+
 describe("the activity list", () => {
   test("shows every state with its title, times and reason", async () => {
     const view = open(() => [
@@ -279,8 +316,8 @@ describe("the activity list", () => {
     expect(list[2]).toHaveTextContent(/Flight changed · \d{4}Z · 0 s/);
     expect(list[2]).toHaveTextContent("Attempt 2 of the run");
     expect(list[3]).not.toHaveTextContent("Attempt");
-    expect(list[3]).toHaveTextContent("The check stopped because of an internal error.");
-    expect(list[4]).toHaveTextContent("The check took too long and was stopped.");
+    expect(list[3]).toHaveTextContent("The server hit an error.");
+    expect(list[4]).toHaveTextContent("The refresh took too long and was stopped.");
     const trigger = within(list[1]).getByRole("button", { name: /1 of 2 stations/ });
     expect(trigger).toHaveAccessibleDescription("Quick check: LZA1");
     await view.user.click(trigger);
@@ -310,8 +347,9 @@ describe("the activity list", () => {
     ["lease_expired", "The check stopped responding and was given up."],
     ["worker_shutdown", "The server stopped while the check was running."],
     ["a_later_code", "The check did not finish."],
-  ])("explains the error code %s", async (code, text) => {
-    open(() => [item(run("failed", "j1", { error_code: code as BriefingJob["error_code"] }))]);
+  ])("explains the error code %s of a check which is no refresh", async (code, text) => {
+    const error_code = code as BriefingJob["error_code"];
+    open(() => [item(run("failed", "j1", { trigger: "create", error_code }))]);
 
     expect((await rows())[0]).toHaveTextContent(text);
   });
@@ -1535,11 +1573,11 @@ describe("a run which ends while only the activity list is shown", () => {
     act(() => view.queryClient.refetchQueries({ queryKey: ["briefing-jobs"] }));
 
   // both pages have seen the queued run before the list is all that is shown
-  async function withQueuedRun(handler?: Handler) {
+  async function withQueuedRun(handler?: Handler, flight: Partial<FlightDetail> = {}) {
     const queued = run("queued", "j2");
     let items = [item(queued), item(before)];
     const started = start(() => items, handler);
-    Object.assign(started.view.flight, { briefing_job: queued, briefing_sequence: 2 });
+    Object.assign(started.view.flight, flight, { briefing_job: queued, briefing_sequence: 2 });
     await visit(started.view, page);
     await visit(started.view, "/");
     await started.view.goTo("/activity");
@@ -1561,18 +1599,59 @@ describe("a run which ends while only the activity list is shown", () => {
     },
   });
 
+  const failed = (error_code: "internal_error" | null) => () => ({
+    refresh_failed: true,
+    refresh_failure: { failed_at: fromNow(0), error_code },
+  });
+
   test.each([
-    ["failed", "failed", () => ({ refresh_failed: true })],
-    ["timed out", "expired", () => ({ refresh_failed: true })],
-    ["finished with a RED briefing", "succeeded", red],
-  ] as const)("shows no old GREEN after it %s", async (_name, state, change) => {
+    ["failed", "failed", failed("internal_error")],
+    ["timed out", "expired", failed(null)],
+  ] as const)(
+    "keeps the GREEN after it %s, once the flight says so",
+    async (_name, state, change) => {
+      const { view, queued, end } = await withQueuedRun();
+
+      end({ ...queued, state }, change());
+      await poll(view);
+
+      for (const path of ["/", page]) {
+        await visit(view, path);
+        expect(greens(view.container)).toBeGreaterThan(0);
+        expect(screen.getByText(/^Refresh failed at /)).toBeInTheDocument();
+      }
+    },
+  );
+
+  test("shows no old GREEN after it finished with a RED briefing", async () => {
     const { view, queued, end } = await withQueuedRun();
 
-    end({ ...queued, state }, change());
+    end({ ...queued, state: "succeeded" }, red());
     await poll(view);
 
     for (const path of ["/", page]) {
       await visit(view, path);
+      expect(greens(view.container)).toBe(0);
+    }
+  });
+
+  test("does not take an earlier confirmed failure for the run which the list reports", async () => {
+    let isHeld = false;
+    const { view, queued, end } = await withQueuedRun(
+      (request, path) =>
+        isHeld && (path === flightPath || path === listPath) ? hang(request) : undefined,
+      failed("internal_error")(),
+    );
+
+    isHeld = true;
+    end({ ...queued, state: "failed" });
+    await poll(view);
+    act(() => setOnline(false));
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+
+    for (const path of ["/", page]) {
+      await view.goTo(path);
+      await screen.findByRole(path === "/" ? "link" : "heading", { name: /Quick check: LZA1/ });
       expect(greens(view.container)).toBe(0);
     }
   });
@@ -1584,7 +1663,7 @@ describe("a run which ends while only the activity list is shown", () => {
     );
 
     isHeld = true;
-    end({ ...queued, state: "failed" }, { refresh_failed: true });
+    end({ ...queued, state: "failed" }, failed("internal_error")());
     await poll(view);
     act(() => setOnline(false));
     await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));

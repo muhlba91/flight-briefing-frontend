@@ -84,6 +84,7 @@ const listed = (job: BriefingJob | null) =>
     briefing_sequence: 1,
     briefing_job: job,
     refresh_failed: false,
+    refresh_failure: null,
     changed_profiles: [],
     version_floor: 0,
     latest_snapshot_id: "snapshot",

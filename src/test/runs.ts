@@ -1,4 +1,4 @@
-import type { BriefingJob, BriefingJobState, BriefingStatus } from "@/api";
+import type { BriefingJob, BriefingJobState, BriefingStatus, RefreshFailure } from "@/api";
 
 export function makeRun(state: BriefingJobState, overrides?: Partial<BriefingJob>): BriefingJob {
   const now = new Date().toISOString();
@@ -14,6 +14,10 @@ export function makeRun(state: BriefingJobState, overrides?: Partial<BriefingJob
     progress: { stage: "queued", stations: [] },
     ...overrides,
   };
+}
+
+export function makeFailure(overrides?: Partial<RefreshFailure>): RefreshFailure {
+  return { failed_at: new Date().toISOString(), error_code: "internal_error", ...overrides };
 }
 
 export function jsonResponse(
@@ -48,6 +52,7 @@ export function statusResponse(
     latest_snapshot_id: latestSnapshotId,
     refreshing: false,
     refresh_failed: refreshFailed,
+    refresh_failure: refreshFailed ? makeFailure() : null,
     briefing_sequence: sequence,
     version_floor: versionFloor,
     briefing_job: job,

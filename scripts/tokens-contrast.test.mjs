@@ -115,3 +115,19 @@ describe("primary link token WCAG 2.1 AA contrast", () => {
     }
   });
 });
+
+describe("warning token WCAG 2.1 AA contrast", () => {
+  test.each([":root", ".dark"])("meets text and graphics contrast in %s", (selector) => {
+    const block = extractBlock(TOKENS_CSS, selector);
+    const token = (name) => hexToRgb(readHexToken(block, name));
+    const box = token("--warning-bg");
+
+    expect(contrastRatio(token("--warning-text"), box)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(token("--foreground"), box)).toBeGreaterThanOrEqual(4.5);
+    // the triangle of a list row, and the border of the box against the page
+    expect(contrastRatio(token("--warning-text"), token("--card"))).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(token("--warning-border"), token("--background"))).toBeGreaterThanOrEqual(
+      3,
+    );
+  });
+});
