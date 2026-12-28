@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 
-import { authLogout, type DefaultSeedStatus, getMe, type MeResponse, type Settings } from "@/api";
+import { type DefaultSeedStatus, getMe, type MeResponse, type Settings } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
   ApiRequestError,
@@ -32,6 +32,15 @@ import { closeSessionToasts } from "@/lib/error-toast";
 import { quickCheckSubmit, routeSubmit } from "@/lib/flight-submit";
 import { useReconnectRefetch } from "@/lib/query";
 import { FLIGHTS_QUERY_KEY, ME_QUERY_KEY } from "@/lib/query-keys";
+import {
+  dropSignOut,
+  finishSignOut,
+  keepSignOut,
+  listenToSignOut,
+  pendingSignOut,
+  revokeServerSession,
+  type SignOutResult,
+} from "@/lib/sign-out";
 import { listenToOtherTabs, tellOtherTabs } from "@/lib/tab-messages";
 import { isThemePreference, useOptionalTheme } from "@/lib/theme";
 import { hasChosenTheme, resetThemeChoice } from "@/lib/theme-save";
@@ -59,7 +68,21 @@ interface SeedEditionInfo {
 
 interface LogoutOutcome {
   serverRevoked: boolean;
+  // the sign-out is kept and finished later
+  isPending: boolean;
 }
+
+// `failed`: the server was not told, and no flag keeps the sign-out; `other`: the server's session
+// is of another user, and stays
+type SignOutEnd = "revoked" | "pending" | "failed" | "other";
+
+// `outdated`: a session has arrived since the attempt began
+type FinishOutcome = SignOutResult | "outdated";
+
+type FinishAttempt = { request: Promise<SignOutResult>; outcome: Promise<FinishOutcome> };
+
+// `checking`: the start finishes a kept sign-out; `pending`: the server could not be told yet
+type SignOutState = "checking" | "pending" | "done" | null;
 
 interface AuthContextValue {
   status: AuthStatus;
@@ -74,6 +97,12 @@ interface AuthContextValue {
   logoutFailed: boolean;
   // cleared by a sign-out in another tab, until a session is there again
   isSignedOutElsewhere: boolean;
+  // a kept sign-out which waits for the server (pending), or any other one (done)
+  signOutState: "pending" | "done" | null;
+  isRetryingSignOut: boolean;
+  // signing in found that the sign-out cannot be finished
+  isSignInBlocked: boolean;
+  retrySignOut: () => void;
   // the name of another user who signed in in place of the previous one, until the notice is dismissed
   switchedTo: string | null;
   dismissSwitch: () => void;
@@ -153,15 +182,6 @@ export function buildLoginUrl(currentPath?: string): string {
   return `${LOGIN_URL}?next=${encodeURIComponent(safeNext)}`;
 }
 
-async function revokeServerSession(): Promise<boolean> {
-  try {
-    const result = await authLogout();
-    return Boolean(result.response?.ok || result.response?.status === 401);
-  } catch {
-    return false;
-  }
-}
-
 // everything a session keeps outside the query cache
 export function resetSessionStores(): void {
   quickCheckSubmit.reset();
@@ -206,6 +226,11 @@ export function AuthProvider({
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutFailed, setLogoutFailed] = useState(false);
   const [isSignedOutElsewhere, setSignedOutElsewhere] = useState(false);
+  const [signOutState, setSignOutState] = useState<SignOutState>(() =>
+    pendingSignOut() ? "checking" : null,
+  );
+  const [isRetryingSignOut, setRetryingSignOut] = useState(false);
+  const [isSignInBlocked, setSignInBlocked] = useState(false);
   const [switchedTo, setSwitchedTo] = useState<string | null>(null);
 
   // why the account was refused, and how often the data had been set then: only newer data, as a
@@ -221,10 +246,104 @@ export function AuthProvider({
   const lastFocusCheckRef = useRef(Number.NEGATIVE_INFINITY);
   // a sign-in is a full page load, so a page tells the others once, after its first session
   const hasToldTabsRef = useRef(false);
+  const finishingRef = useRef<FinishAttempt | null>(null);
+  // set while this tab ends its session for a sign-out which it did not make itself
+  const followedRef = useRef<Promise<unknown> | null>(null);
+
+  // clears everything of the session from this tab, also after a sign-out in another one
+  const signOutHere = useCallback(
+    async (revoke: () => Promise<SignOutEnd>): Promise<SignOutEnd> => {
+      loggingOutRef.current = true;
+      setLoggingOut(true);
+      resetSessionStores();
+      // neither the revocation nor the cache rejects, so the tab cannot stay in signing out
+      const end = await revoke();
+      setCsrfToken(null);
+      resetSessionStores();
+      await queryClient.cancelQueries();
+      queryClient.clear();
+      hadSessionRef.current = false;
+      isExpiredRef.current = false;
+      lastAuthenticatedUserIdRef.current = null;
+      syncedServerThemeRef.current = null;
+      setRefusal(null);
+      setSwitchedTo(null);
+      setLogoutFailed(end === "failed");
+      if (end === "pending") {
+        setSignOutState("pending");
+      }
+      setSessionExpired(false);
+      // the session of another user is read again
+      setLoggedOut(end !== "other");
+      loggingOutRef.current = false;
+      setLoggingOut(false);
+      return end;
+    },
+    [queryClient],
+  );
+
+  const endFollowedSession = useCallback(() => {
+    followedRef.current = signOutHere(async () => "revoked").finally(() => {
+      followedRef.current = null;
+    });
+  }, [signOutHere]);
+
+  // a kept sign-out which this tab did not make itself
+  const followSignOut = useCallback(
+    (hasSession: boolean, state: "done" | "pending") => {
+      setSignOutState((known) => (known === "pending" || known === "checking" ? known : state));
+      setSignInBlocked(false);
+      setLoggedOut(true);
+      if (!hasSession) {
+        return;
+      }
+      // also when this is heard before the message of that tab
+      setSignedOutElsewhere(true);
+      if (!loggingOutRef.current) {
+        endFollowedSession();
+      }
+    },
+    [endFollowedSession],
+  );
+
+  // after a session has arrived, an earlier attempt says nothing
+  const outdateSignOutAttempt = useCallback(() => {
+    finishingRef.current = null;
+    setRetryingSignOut(false);
+  }, []);
+
+  // one attempt at a time, which everyone who asks meanwhile shares
+  const finishPending = useCallback((): Promise<FinishOutcome> => {
+    if (finishingRef.current !== null) {
+      return finishingRef.current.outcome;
+    }
+    setRetryingSignOut(true);
+    const request = finishSignOut();
+    const outcome = request.then((result): FinishOutcome => {
+      if (finishingRef.current?.request !== request) {
+        return "outdated";
+      }
+      finishingRef.current = null;
+      setRetryingSignOut(false);
+      setSignOutState(result === "other" ? null : result === "done" ? "done" : "pending");
+      setLoggedOut(result !== "other");
+      if (result === "failed") {
+        tellOtherTabs("sign_out_failed");
+      }
+      return result;
+    });
+    finishingRef.current = { request, outcome };
+    return outcome;
+  }, []);
 
   const meQuery = useQuery<MeResponse>({
     queryKey: ME_QUERY_KEY,
-    enabled: enabled && !loggedOut && !loggingOut,
+    enabled:
+      enabled &&
+      !loggedOut &&
+      !loggingOut &&
+      signOutState !== "checking" &&
+      signOutState !== "pending",
     networkMode: "always",
     queryFn: async ({ signal }) => {
       let data: MeResponse;
@@ -241,6 +360,15 @@ export function AuthProvider({
       }
       if (signal.aborted || loggingOutRef.current) {
         return data;
+      }
+      const signedOut = pendingSignOut();
+      if (signedOut === data.user_id) {
+        followSignOut(true, "pending");
+        return data;
+      }
+      if (signedOut) {
+        // of a user who has no session here anymore
+        dropSignOut(signedOut);
       }
       if (
         lastAuthenticatedUserIdRef.current !== null &&
@@ -276,6 +404,9 @@ export function AuthProvider({
       setSessionExpired(false);
       setLogoutFailed(false);
       setSignedOutElsewhere(false);
+      setSignOutState(null);
+      setSignInBlocked(false);
+      outdateSignOutAttempt();
       resumeSignedOutRuns();
       if (!hasToldTabsRef.current) {
         hasToldTabsRef.current = true;
@@ -363,68 +494,136 @@ export function AuthProvider({
 
   const login = useCallback(
     (nextPath?: string) => {
-      onRedirect(buildLoginUrl(typeof nextPath === "string" ? nextPath : undefined));
+      const url = buildLoginUrl(typeof nextPath === "string" ? nextPath : undefined);
+      if (!pendingSignOut()) {
+        onRedirect(url);
+        return;
+      }
+      setSignInBlocked(false);
+      void finishPending().then((result) => {
+        if (result === "failed") {
+          setSignInBlocked(true);
+        } else if (result !== "outdated") {
+          onRedirect(url);
+        }
+      });
     },
-    [onRedirect],
-  );
-
-  // clears everything of the session from this tab, also after a sign-out in another one
-  const signOutHere = useCallback(
-    async (revoke: () => Promise<boolean>): Promise<boolean> => {
-      loggingOutRef.current = true;
-      setLoggingOut(true);
-      resetSessionStores();
-      // neither the revocation nor the cache rejects, so the tab cannot stay in signing out
-      const serverRevoked = await revoke();
-      setCsrfToken(null);
-      resetSessionStores();
-      await queryClient.cancelQueries();
-      queryClient.clear();
-      hadSessionRef.current = false;
-      isExpiredRef.current = false;
-      lastAuthenticatedUserIdRef.current = null;
-      syncedServerThemeRef.current = null;
-      setRefusal(null);
-      setSwitchedTo(null);
-      setLogoutFailed(!serverRevoked);
-      setSessionExpired(false);
-      setLoggedOut(true);
-      loggingOutRef.current = false;
-      setLoggingOut(false);
-      return serverRevoked;
-    },
-    [queryClient],
+    [finishPending, onRedirect],
   );
 
   const logout = useCallback(async () => {
     if (loggingOutRef.current) {
       return;
     }
+    // before the request, so that a reload in between finishes it
+    const userId = lastAuthenticatedUserIdRef.current;
+    const isKept = userId !== null && keepSignOut(userId);
     tellOtherTabs("signed_out");
-    const serverRevoked = await signOutHere(revokeServerSession);
-    onLogoutComplete?.({ serverRevoked });
+    const end = await signOutHere(async () => {
+      const revoked = await revokeServerSession();
+      if (!isKept) {
+        return revoked ? "revoked" : "failed";
+      }
+      if (revoked) {
+        dropSignOut(userId);
+        return "revoked";
+      }
+      // asks whose session it is, and tries once more
+      const result = await finishSignOut();
+      return result === "failed" ? "pending" : result === "done" ? "revoked" : "other";
+    });
+    if (end === "other") {
+      // so that the check says who is signed in now
+      lastAuthenticatedUserIdRef.current = userId;
+      tellOtherTabs("session_changed");
+      return;
+    }
+    if (end === "pending") {
+      tellOtherTabs("sign_out_failed");
+    }
+    onLogoutComplete?.({ serverRevoked: end === "revoked", isPending: end === "pending" });
   }, [onLogoutComplete, signOutHere]);
 
+  const retrySignOut = useCallback(() => {
+    setSignInBlocked(false);
+    void finishPending();
+  }, [finishPending]);
+
   useEffect(() => {
-    return listenToOtherTabs((message) => {
+    if (enabled && signOutState === "checking") {
+      void finishPending();
+    }
+    if (signOutState !== "pending") {
+      return;
+    }
+    window.addEventListener("online", retrySignOut);
+    return () => window.removeEventListener("online", retrySignOut);
+  }, [enabled, finishPending, retrySignOut, signOutState]);
+
+  // the check which is pending may still bring a session from before the sign-out
+  const hasSessionToEnd = useCallback(
+    () =>
+      hadSessionRef.current ||
+      refusal !== null ||
+      queryClient.getQueryState(ME_QUERY_KEY)?.fetchStatus === "fetching",
+    [queryClient, refusal],
+  );
+
+  useEffect(() => {
+    return listenToSignOut(() => {
+      if (pendingSignOut()) {
+        followSignOut(hasSessionToEnd(), "done");
+      } else {
+        setSignOutState((state) => (state === "pending" ? "done" : state));
+      }
+    });
+  }, [followSignOut, hasSessionToEnd]);
+
+  useEffect(() => {
+    return listenToOtherTabs(function receive(message) {
       if (loggingOutRef.current) {
+        const followed = followedRef.current;
+        // this tab's own logout says for itself how it went
+        if (!followed || message === "signed_out") {
+          return;
+        }
+        if (message === "session_changed") {
+          void followed.then(() => receive(message));
+          return;
+        }
+      }
+      if (message === "sign_out_failed") {
+        if (pendingSignOut()) {
+          followSignOut(hasSessionToEnd(), "pending");
+        }
         return;
       }
       if (message === "signed_out") {
-        // without a session, expired and refused ones included, there is nothing to end; a first
-        // check which is pending may still bring one from before the sign-out
-        const isPending = queryClient.getQueryState(ME_QUERY_KEY)?.fetchStatus === "fetching";
-        if (!hadSessionRef.current && !refusal && !isPending) {
+        // without a session, expired and refused ones included, there is nothing to end
+        if (!hasSessionToEnd()) {
           return;
         }
         setSignedOutElsewhere(true);
-        void signOutHere(async () => true);
+        endFollowedSession();
         return;
       }
+      if (pendingSignOut() && !hadSessionRef.current) {
+        void finishPending();
+        return;
+      }
+      outdateSignOutAttempt();
+      setSignOutState(null);
       setLoggedOut(false);
       void queryClient.refetchQueries({ queryKey: ME_QUERY_KEY });
     });
-  }, [queryClient, refusal, signOutHere]);
+  }, [
+    endFollowedSession,
+    finishPending,
+    followSignOut,
+    hasSessionToEnd,
+    outdateSignOutAttempt,
+    queryClient,
+  ]);
 
   const refresh = useCallback(async () => {
     setLoggedOut(false);
@@ -450,8 +649,10 @@ export function AuthProvider({
     !loggingOut &&
     refusal?.dataCount === (queryClient.getQueryState(ME_QUERY_KEY)?.dataUpdateCount ?? 0);
 
+  const isFinishingAtStart = signOutState === "checking";
+
   let status: AuthStatus;
-  if (loggingOut) {
+  if (loggingOut || isFinishingAtStart) {
     status = "loading";
   } else if (isRefused) {
     status = "error";
@@ -518,10 +719,14 @@ export function AuthProvider({
       isAnswered,
       isAccountRefused: isRefused,
       isChecking: meQuery.isFetching,
-      isSigningOut: loggingOut,
+      isSigningOut: loggingOut || isFinishingAtStart,
       recheckFailure,
       logoutFailed,
       isSignedOutElsewhere,
+      signOutState: signOutState === "checking" ? null : signOutState,
+      isRetryingSignOut,
+      isSignInBlocked,
+      retrySignOut,
       switchedTo,
       dismissSwitch,
       user: activeMe
@@ -556,7 +761,12 @@ export function AuthProvider({
       logout,
       logoutFailed,
       loggingOut,
+      isFinishingAtStart,
       isSignedOutElsewhere,
+      signOutState,
+      isRetryingSignOut,
+      isSignInBlocked,
+      retrySignOut,
       switchedTo,
       dismissSwitch,
       meQuery.isFetching,

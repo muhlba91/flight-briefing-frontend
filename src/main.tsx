@@ -32,10 +32,10 @@ createRoot(root).render(
       <ThemeProvider>
         <QueryClientProvider client={queryClient}>
           <AuthProvider
-            onLogoutComplete={({ serverRevoked }) => {
+            onLogoutComplete={({ serverRevoked, isPending }) => {
               void router.navigate({
                 to: "/login",
-                search: serverRevoked ? undefined : { error: "logout_failed" },
+                search: serverRevoked || isPending ? undefined : { error: "logout_failed" },
                 replace: true,
               });
             }}

@@ -19,6 +19,7 @@ import { FlightSubmitBanner } from "@/components/flight-submit-banner";
 import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
 import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { RetryButton } from "@/components/retry-button";
+import { SessionStatus } from "@/components/session-status";
 import { Button } from "@/components/ui/button";
 import { SessionExpiredBanner, sanitizeNextPath, useAuth } from "@/lib/auth";
 import { loadFlightPage } from "@/lib/flight-page";
@@ -66,7 +67,7 @@ function AuthenticatedLayout() {
   const isOffline = useIsOffline();
 
   // after a sign-out the next one to sign in does not land on a page of the previous user
-  const keptNext = auth.isSignedOutElsewhere ? null : safeNext;
+  const keptNext = auth.isSignedOutElsewhere || auth.signOutState ? null : safeNext;
 
   useEffect(() => {
     if (auth.status === "unauthenticated" && pathname !== "/login") {
@@ -112,11 +113,7 @@ function AuthenticatedLayout() {
 
   if (auth.status === "loading") {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-background p-6 text-foreground">
-        <p role="status" className="text-sm text-muted-foreground">
-          {auth.isSigningOut ? "Signing out..." : "Checking session..."}
-        </p>
-      </div>
+      <SessionStatus>{auth.isSigningOut ? "Signing out..." : "Checking session..."}</SessionStatus>
     );
   }
 
