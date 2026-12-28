@@ -72,6 +72,7 @@ function greenFlight(overrides?: Partial<FlightDetail>): FlightDetail {
       ],
       not_checked: [],
       references: [],
+      sources: [],
     },
     ...overrides,
   };

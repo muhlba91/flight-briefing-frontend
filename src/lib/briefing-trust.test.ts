@@ -78,6 +78,7 @@ function makeSnapshot(overrides?: Partial<BriefingSnapshotDetail>): BriefingSnap
     ],
     not_checked: [],
     references: [],
+    sources: [],
     ...overrides,
   };
 }

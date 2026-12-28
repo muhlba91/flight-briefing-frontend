@@ -1,4 +1,4 @@
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { AlertCircle, LogIn, Plane } from "lucide-react";
 import { useEffect } from "react";
 
@@ -34,6 +34,8 @@ export function resolveAuthErrorMessage(code: string | null | undefined): string
   }
   return AUTH_ERROR_MESSAGES.get(code) ?? AUTH_ERROR_MESSAGES.get("auth_failed") ?? null;
 }
+
+const ABOUT_LINK_CLASS = "inline-flex min-h-11 items-center font-semibold text-primary";
 
 function readAuthErrorCode(): string | null {
   if (typeof window === "undefined") {
@@ -171,9 +173,24 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
           </p>
         ) : null}
 
-        <p className="border-t border-dashed border-border-strong pt-4 text-xs leading-relaxed text-muted-foreground">
-          {ADVISORY_NOTICE}
-        </p>
+        <div className="border-t border-dashed border-border-strong pt-4 text-xs leading-relaxed text-muted-foreground">
+          <p>{ADVISORY_NOTICE}</p>
+          {/* the links are high enough to tap, which the card need not show below them */}
+          <p className="mt-1 -mb-3.5 flex items-center gap-2">
+            <Link to="/about" search={{ next: resolvedNext }} className={ABOUT_LINK_CLASS}>
+              About
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link
+              to="/about"
+              hash="privacy"
+              search={{ next: resolvedNext }}
+              className={ABOUT_LINK_CLASS}
+            >
+              Privacy
+            </Link>
+          </p>
+        </div>
       </main>
     </div>
   );

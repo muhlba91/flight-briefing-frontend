@@ -56,6 +56,7 @@ function makeFlight(overrides?: Partial<FlightDetail>): FlightDetail {
       findings: [],
       not_checked: [],
       references: [],
+      sources: [],
     },
     ...overrides,
   };

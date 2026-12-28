@@ -8,9 +8,10 @@ import {
   Outlet,
   useNavigate,
   useRouterState,
+  useSearch,
 } from "@tanstack/react-router";
-import { AlertCircle, WifiOff, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, Plane, WifiOff, X } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation/not-checked-card";
 import type { AppNotCheckedItem } from "@/components/aviation/types";
@@ -25,6 +26,7 @@ import { loadFlightPage } from "@/lib/flight-page";
 import { useIsOffline } from "@/lib/online";
 import type { ThemePreference } from "@/lib/theme";
 import { saveTheme } from "@/lib/theme-save";
+import { AboutPage } from "@/routes/about";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 
@@ -50,6 +52,118 @@ export function NotFoundPage() {
   );
 }
 
+function SignedInShell({ children }: { children: ReactNode }) {
+  const auth = useAuth();
+  const queryClient = useQueryClient();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const isOffline = useIsOffline();
+
+  const handleThemeChange = useCallback(
+    (next: ThemePreference) => {
+      void saveTheme(next, queryClient, auth.status === "session-expired");
+    },
+    [auth.status, queryClient],
+  );
+
+  return (
+    <AppShell
+      activePath={pathname}
+      user={auth.user}
+      onLogout={() => void auth.logout()}
+      onThemeChange={handleThemeChange}
+      sessionExpiredBanner={
+        auth.status === "session-expired" ? (
+          <SessionExpiredBanner onSignIn={() => auth.login()} />
+        ) : undefined
+      }
+      submitBanner={<FlightSubmitBanner activePath={pathname} />}
+      offlineIndicator={
+        isOffline ? (
+          <span className="rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-foreground">
+            Offline
+          </span>
+        ) : undefined
+      }
+      renderNavLink={(item, props) => (
+        <Link
+          to={item.href}
+          className={props.className}
+          aria-current={props["aria-current"]}
+          aria-label={props["aria-label"]}
+          title={props.title}
+        >
+          {props.children}
+        </Link>
+      )}
+    >
+      {children}
+    </AppShell>
+  );
+}
+
+// outside the signed-in layout, so that it is readable without a session
+function AboutLayout() {
+  const auth = useAuth();
+  // the page which the sign-in was for
+  const { next } = useSearch({ strict: false });
+  const navigate = useNavigate();
+  const isSignedIn = auth.status === "authenticated" || auth.status === "session-expired";
+  const [hadSession, setHadSession] = useState(false);
+  // a sign-out which the start finishes ends a session too
+  if ((isSignedIn || auth.isSigningOut) && !hadSession) {
+    setHadSession(true);
+  }
+
+  // a session which ends here goes to where an unfinished sign-out is told, and another user starts
+  // at the flight list, as on the signed-in routes
+  useEffect(() => {
+    if (auth.switchedTo) {
+      void navigate({ to: "/", replace: true });
+    } else if (hadSession && auth.status === "unauthenticated") {
+      void navigate({
+        to: "/login",
+        search: auth.logoutFailed ? { error: "logout_failed" } : {},
+        replace: true,
+      });
+    }
+  }, [auth.logoutFailed, auth.status, auth.switchedTo, hadSession, navigate]);
+
+  if (auth.isSigningOut) {
+    return <SessionStatus>Signing out...</SessionStatus>;
+  }
+  if (isSignedIn) {
+    return (
+      <SignedInShell>
+        <AboutPage />
+      </SignedInShell>
+    );
+  }
+  return (
+    <div className="flex min-h-dvh flex-col items-center bg-background px-4 py-4 text-foreground">
+      <div className="flex w-full max-w-xl flex-col gap-4">
+        <div className="flex min-h-11 items-center justify-between gap-2">
+          <span className="flex items-center gap-2 font-bold">
+            <Plane className="size-5 shrink-0 text-primary" aria-hidden="true" />
+            Flight Briefing
+          </span>
+          {auth.status === "loading" ? null : (
+            <Link
+              to="/login"
+              search={{ next }}
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-primary"
+            >
+              Back to sign in
+            </Link>
+          )}
+        </div>
+        <main className="focus:outline-none">
+          <AboutPage />
+        </main>
+      </div>
+    </div>
+  );
+}
+
 function AuthenticatedLayout() {
   const auth = useAuth();
   const [hasRechecked, setHasRechecked] = useState(false);
@@ -57,7 +171,6 @@ function AuthenticatedLayout() {
   if (hasRechecked && !auth.isAccountRefused) {
     setHasRechecked(false);
   }
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
@@ -83,13 +196,6 @@ function AuthenticatedLayout() {
       });
     }
   }, [auth.logoutFailed, auth.status, keptNext, navigate, pathname]);
-
-  const handleThemeChange = useCallback(
-    (next: ThemePreference) => {
-      void saveTheme(next, queryClient, auth.status === "session-expired");
-    },
-    [auth.status, queryClient],
-  );
 
   // another user starts at the flight list, told who is signed in now
   const { switchedTo, dismissSwitch } = auth;
@@ -203,36 +309,7 @@ function AuthenticatedLayout() {
   }
 
   return (
-    <AppShell
-      activePath={pathname}
-      user={auth.user}
-      onLogout={() => void auth.logout()}
-      onThemeChange={handleThemeChange}
-      sessionExpiredBanner={
-        auth.status === "session-expired" ? (
-          <SessionExpiredBanner onSignIn={() => auth.login()} />
-        ) : undefined
-      }
-      submitBanner={<FlightSubmitBanner activePath={pathname} />}
-      offlineIndicator={
-        isOffline ? (
-          <span className="rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 text-xs font-semibold text-foreground">
-            Offline
-          </span>
-        ) : undefined
-      }
-      renderNavLink={(item, props) => (
-        <Link
-          to={item.href}
-          className={props.className}
-          aria-current={props["aria-current"]}
-          aria-label={props["aria-label"]}
-          title={props.title}
-        >
-          {props.children}
-        </Link>
-      )}
-    >
+    <SignedInShell>
       {/* there from the start, so that what is put in is announced */}
       <div aria-live="polite" className="empty:sr-only">
         {switchedTo && !isArriving ? (
@@ -255,7 +332,7 @@ function AuthenticatedLayout() {
       </div>
       {/* another user starts with fresh pages: no draft or open dialog of the previous one */}
       {isArriving ? null : <Outlet key={auth.user?.id} />}
-    </AppShell>
+    </SignedInShell>
   );
 }
 
@@ -285,6 +362,15 @@ const authenticatedRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/about",
+    validateSearch: (search: Record<string, unknown>): { next?: string } => ({
+      next:
+        typeof search.next === "string" ? (sanitizeNextPath(search.next) ?? undefined) : undefined,
+    }),
+    component: AboutLayout,
+  }),
   authenticatedRoute.addChildren([
     createRoute({
       getParentRoute: () => authenticatedRoute,

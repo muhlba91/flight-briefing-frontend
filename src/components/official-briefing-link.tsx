@@ -1,12 +1,12 @@
 import { ExternalLink } from "lucide-react";
 
-// the address which the user saved; nothing but https becomes a link
-export function isBriefingUrl(url: string | null | undefined): url is string {
+// nothing but https becomes a link
+export function isHttpsUrl(url: string | null | undefined): url is string {
   return url?.startsWith("https://") ?? false;
 }
 
 export function OfficialBriefingLink({ url }: { url?: string | null }) {
-  if (!isBriefingUrl(url)) {
+  if (!isHttpsUrl(url)) {
     return null;
   }
   return (

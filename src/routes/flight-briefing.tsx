@@ -39,6 +39,7 @@ import {
   YourMarkCard,
 } from "@/components/aviation";
 import { RefreshFailureNotice } from "@/components/aviation/refresh-failure-note";
+import { SourcesBlock } from "@/components/aviation/sources-block";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { RetryButton } from "@/components/retry-button";
 import { RouteAerodromeLines } from "@/components/route/route-aerodrome-lines";
@@ -2100,6 +2101,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         timeDisplay={timeDisplay}
         onMark={() => markMutation.mutate({ snapshotId: snapshot.id, name: flightTitle })}
         onUnmark={() => unmarkMutation.mutate(flightTitle)}
+      />
+
+      <SourcesBlock
+        sources={snapshot.sources}
+        nowMs={serverNowMs(deviceNow.getTime())}
+        timeDisplay={timeDisplay}
       />
 
       <FindingDetailDrawer

@@ -3,6 +3,7 @@ import {
   Activity,
   Compass,
   Gauge,
+  Info,
   LogOut,
   Monitor,
   Moon,
@@ -95,6 +96,9 @@ const DEFAULT_NAV_ITEMS: readonly AppNavItem[] = [
   },
   { id: "settings", label: "Settings", href: "/settings", icon: "settings", group: "personal" },
 ];
+
+// in the lower part of the sidebar; on the phone Settings links to it
+const ABOUT_ITEM: AppNavItem = { id: "about", label: "About", href: "/about", icon: Info };
 
 const BUILTIN_ICONS: Record<AppNavIconName, ComponentType<{ className?: string }>> = {
   flights: Plane,
@@ -309,6 +313,8 @@ export function AppShell({
           {offlineIndicator ? (
             <div className={cn(collapsed ? "flex justify-center" : "px-1")}>{offlineIndicator}</div>
           ) : null}
+
+          {renderItem(ABOUT_ITEM, "sidebar")}
 
           <ThemeToggleButton compact={collapsed} onThemeChange={onThemeChange} />
 

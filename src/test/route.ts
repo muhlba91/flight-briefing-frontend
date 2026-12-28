@@ -180,6 +180,7 @@ export function makeRouteSnapshot(
     ],
     not_checked: [{ item: "Weather between the aerodromes", reason: "later_phase" }],
     references: [],
+    sources: [],
     ...overrides,
   };
 }

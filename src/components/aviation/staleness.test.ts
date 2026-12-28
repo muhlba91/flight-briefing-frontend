@@ -323,6 +323,7 @@ describe("isSnapshotClockBehind", () => {
       findings: [],
       not_checked: [],
       references: [],
+      sources: [],
     };
 
     expect(isSnapshotClockBehind(snapshot, new Date("2026-12-26T09:11:00Z"))).toBe(false);

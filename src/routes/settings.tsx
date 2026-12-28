@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check, Clock, Info, MapPin, Save, Star } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { AlertCircle, Check, ChevronRight, Clock, Info, MapPin, Save, Star } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import {
@@ -976,6 +977,15 @@ export function SettingsPage() {
           </div>
         )}
       </section>
+
+      {/* from md up the sidebar has it */}
+      <Link
+        to="/about"
+        className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 text-sm font-semibold text-primary shadow-card md:hidden"
+      >
+        About and Privacy
+        <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+      </Link>
     </div>
   );
 }

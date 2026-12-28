@@ -140,6 +140,7 @@ function makeBaseSnapshot(overrides?: Partial<BriefingSnapshotDetail>): Briefing
         unverified: false,
       },
     ],
+    sources: [],
     ...overrides,
   };
 }
@@ -241,6 +242,36 @@ function pageStatus(): HTMLElement {
 }
 
 describe("FlightBriefingPage", () => {
+  test("ends a shown briefing with the sources it used", async () => {
+    const snapshot = makeBaseSnapshot({
+      sources: [
+        {
+          kind: "aerodromes",
+          name: "Austrian eAIP",
+          url: "https://eaip.austrocontrol.at/",
+          products: [],
+          fetched_at: null,
+          edition: "2026-12-01-test",
+        },
+      ],
+    });
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) =>
+        new URL((input as Request).url).pathname === "/api/me"
+          ? jsonResponse(makeMe())
+          : jsonResponse(makeFlightDetail({ latest_snapshot: snapshot })),
+      ),
+    });
+
+    renderBriefingRoute();
+
+    const block = await screen.findByRole("region", { name: "Sources" });
+    const mark = screen.getByRole("region", { name: /mark/i });
+    expect(mark.compareDocumentPosition(block)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(block).toHaveTextContent("Austrian eAIP (opens in a new tab), edition 2026-12-01-test");
+  });
+
   test("renders normal all-GREEN briefing collapsed, keeps version_no absent, opens Row Detail with verbatim METAR, and renders ending cards in order", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));

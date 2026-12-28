@@ -140,6 +140,7 @@ function greenFlight(): FlightDetail {
       findings: [greenCheck(fromNow(600))],
       not_checked: [],
       references: [],
+      sources: [],
     },
   };
 }

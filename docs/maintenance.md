@@ -18,6 +18,14 @@ Files in this repository that require manual upkeep when contracts, security hea
 
 - **What catches mistakes:** `make api-check` regenerates into `node_modules/.cache/api-check` and diffs it against `src/api/`. CI runs `api-check` and `typecheck`, but nothing compares `api/openapi.yaml` against the backend repository automatically.
 
+## About and Privacy Texts (`src/routes/about.tsx`)
+
+- **What it controls:** the fixed texts of `/about`: the purpose, the data sources, the route import and the privacy section.
+- **Why it matters:** the page states what the app stores, logs and sends, and where its data comes from.
+- **Who updates it and when:** the author of a change of anything stored, logged or sent, in either repository, changes the privacy text in the same pull request. The source lines change together with the sources, as do the sections "Data Sources" and "Route Import" of `README.md`.
+- **What to watch out for:** the page names neither the origin nor the edition of the reference data, signed in or out. It never says that the app fetches anything from SkyDemon.
+- **What catches mistakes:** `src/routes/about.test.tsx` covers the signed-out wording and the links; nothing compares the privacy text with the code.
+
 ## Content Security Policy (`csp.ts`)
 
 - **What it controls:** the single `contentSecurityPolicy` directive list sent by the Vite preview server (`vite.config.ts`) and written into `Caddyfile` by `scripts/csp-header.mjs` during container builds.

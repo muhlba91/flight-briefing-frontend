@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import { RefreshCw } from "lucide-react";
 
-import { isBriefingUrl, OfficialBriefingLink } from "@/components/official-briefing-link";
+import { isHttpsUrl, OfficialBriefingLink } from "@/components/official-briefing-link";
 import { Button } from "@/components/ui/button";
 import { serverNow } from "@/lib/api-client";
 import { formatDataAge } from "@/lib/time";
@@ -67,7 +67,7 @@ export function BeforeYouGoCard({
   className,
 }: BeforeYouGoCardProps) {
   const staleCue = computeStaleCue(oldestInputAt, etdUtc, serverNow(deviceNow), isStale);
-  const hasLink = isBriefingUrl(officialBriefingUrl);
+  const hasLink = isHttpsUrl(officialBriefingUrl);
   const refreshDisabled = isOffline || isSessionExpired || isRefreshing || isRefreshDisabled;
   const disabledHint = isOffline
     ? "Offline: refreshing weather requires an internet connection."

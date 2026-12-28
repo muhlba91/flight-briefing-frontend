@@ -305,6 +305,18 @@ export type SettingsPatch = {
     official_briefing_url?: string | null;
 };
 
+export type About = {
+    /**
+     * plain text of the operator of the instance, `null` without one
+     */
+    operator_text: string | null;
+};
+
+export type SeedAttribution = {
+    name: string;
+    url: string;
+};
+
 export type MeResponse = {
     user_id: string;
     email: string;
@@ -313,6 +325,10 @@ export type MeResponse = {
     preferred_registration_id?: string | null;
     has_unverified_aircraft: boolean;
     default_seed_edition?: string | null;
+    /**
+     * origin of the reference data, `null` without one or with a disabled seed
+     */
+    default_seed_attribution?: SeedAttribution | null;
     default_seed_valid_from?: string | null;
     default_seed_valid_to?: string | null;
     default_seed_status: DefaultSeedStatus;
@@ -953,6 +969,27 @@ export type DecidingAerodrome = {
     subject: string;
 };
 
+export type DataSource = {
+    kind: 'weather' | 'aerodromes';
+    name: string;
+    /**
+     * official page of the source, `null` for reference data without an attribution
+     */
+    url: string | null;
+    /**
+     * the kinds of report a weather source gave, empty for other sources. A `NIL` or `CNL` report stores no text, so it is not listed although it can cap a rating
+     */
+    products: Array<'metar' | 'taf'>;
+    /**
+     * oldest fetch time of the weather reports, `null` for other sources
+     */
+    fetched_at: string | null;
+    /**
+     * cited edition of the reference data, `null` for other sources
+     */
+    edition: string | null;
+};
+
 export type BriefingSnapshotDetail = {
     id: string;
     created_at: string;
@@ -979,6 +1016,10 @@ export type BriefingSnapshotDetail = {
     findings: Array<Finding>;
     not_checked: Array<NotCheckedItem>;
     references: Array<SnapshotReference>;
+    /**
+     * the external data the briefing used, computed when it is read, one entry per kind
+     */
+    sources: Array<DataSource>;
 };
 
 export type SnapshotChangeItem = {
@@ -1341,6 +1382,35 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type GetAboutData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/about';
+};
+
+export type GetAboutErrors = {
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type GetAboutError = GetAboutErrors[keyof GetAboutErrors];
+
+export type GetAboutResponses = {
+    /**
+     * the details of the instance
+     */
+    200: About;
+};
+
+export type GetAboutResponse = GetAboutResponses[keyof GetAboutResponses];
 
 export type AuthLoginData = {
     body?: never;
