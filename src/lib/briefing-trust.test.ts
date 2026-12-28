@@ -424,6 +424,7 @@ describe("changed profiles", () => {
     ["personal_minima"],
     ["aircraft"],
     ["personal_minima", "aircraft"],
+    ["reference_data"],
   ];
 
   function resolveAll(overrides: Partial<FlightSummary>, isOffline = false) {

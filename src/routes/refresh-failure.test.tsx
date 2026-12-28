@@ -387,6 +387,16 @@ describe("the flight page after a failed refresh", () => {
     expect(region).toContainElement(await note());
   });
 
+  test("says that data changed for an entry which it does not know", async () => {
+    const changed = ["a_later_entry"] as unknown as FlightDetail["changed_profiles"];
+    const { container } = open({ ...flightWith(FAILURE), changed_profiles: changed });
+
+    expect(
+      await screen.findByText("The data used changed after this briefing."),
+    ).toBeInTheDocument();
+    expect(greens(container)).toBe(0);
+  });
+
   test("has a warning tone and no rating color", async () => {
     open(flightWith(FAILURE));
 
@@ -440,6 +450,14 @@ describe("a list row after a failed refresh", () => {
     });
 
     expect(lines(await note())[1]).toBe("Reports from 0920Z, newer ones may exist.");
+  });
+
+  test("says that data changed for an entry which it does not know", async () => {
+    const changed = ["a_later_entry"] as unknown as FlightDetail["changed_profiles"];
+    open({ ...flightWith(FAILURE), changed_profiles: changed }, "/");
+
+    await note();
+    expect(screen.getByText("Data changed")).toBeVisible();
   });
 
   test("names what ends the GREEN before the failed refresh", async () => {
