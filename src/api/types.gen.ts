@@ -1037,7 +1037,7 @@ export type BriefingStatus = {
     latest_snapshot_id: string | null;
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
      */
     refresh_failed: boolean;
     /**
@@ -1157,7 +1157,7 @@ export type FlightSummary = {
      */
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
      */
     refresh_failed: boolean;
     /**
@@ -1221,7 +1221,7 @@ export type FlightDetail = {
      */
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
      */
     refresh_failed: boolean;
     /**

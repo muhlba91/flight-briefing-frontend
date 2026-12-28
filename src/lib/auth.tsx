@@ -371,6 +371,8 @@ export function AuthProvider({
       const signedOut = pendingSignOut();
       if (signedOut === data.user_id) {
         followSignOut(true, "pending");
+        // the server has just answered, so it is told as soon as this tab is cleared
+        void followedRef.current?.then(finishPending);
         return data;
       }
       if (signedOut) {

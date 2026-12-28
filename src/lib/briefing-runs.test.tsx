@@ -13,6 +13,7 @@ import {
   pauseSignedOutRuns,
   readAfterProfileSave,
   readAfterUnclearSave,
+  readFlightsAgain,
   receiveFlight,
   receiveFlightList,
   receiveSavedFlight,
@@ -1292,6 +1293,22 @@ describe("a run which only the activity list reports", () => {
   });
 
   test.each([
+    ["succeeded", run("succeeded")],
+    ["failed", run("failed")],
+    ["missing", null],
+  ])("leaves no briefing current when the held run, %s, is not listed anymore", (_case, held) => {
+    const view = follow(held as BriefingJob);
+    expect(view.result.current.report?.snapshotId).toBe(SNAPSHOT_ID);
+
+    act(() =>
+      reloadEndedRuns(listed(run("failed", NEWER_ID, { finished_at: AT })), view.queryClient),
+    );
+
+    expect(view.result.current.report?.snapshotId).toBeNull();
+    expect(view.result.current.report?.refreshFailure ?? null).toBeNull();
+  });
+
+  test.each([
     ["failed", "refresh", { failed_at: AT, error_code: "internal_error" }],
     ["expired", "refresh", { failed_at: AT, error_code: null }],
     ["failed", "edit", null],
@@ -1553,6 +1570,33 @@ describe("a failed read and the flight list", () => {
     );
 
     expect(getFlightFailureState(FLIGHT_ID)?.kind ?? null).toBe(state);
+  });
+});
+
+describe("a return to the tab while the reads after a save are pending", () => {
+  test("does not count the successful read of a closed flight as failed", async () => {
+    const queryClient = new QueryClient();
+    const detailKey = flightDetailQueryKey(FLIGHT_ID);
+    const answerLists: Array<() => void> = [];
+    queryClient.setQueryDefaults(FLIGHTS_QUERY_KEY, {
+      queryFn: ({ queryKey }) =>
+        queryKey.length > 1
+          ? Promise.resolve({ id: FLIGHT_ID })
+          : new Promise((resolve) => answerLists.push(() => resolve({ items: [] }))),
+      retry: false,
+    });
+    queryClient.setQueryData(FLIGHTS_QUERY_KEY, { items: [] });
+    queryClient.setQueryData(detailKey, { id: FLIGHT_ID });
+
+    await readAfterProfileSave(queryClient);
+    await vi.waitFor(() => expect(queryClient.getQueryState(detailKey)?.dataUpdateCount).toBe(2));
+    readFlightsAgain(queryClient);
+    await vi.waitFor(() => expect(answerLists).toHaveLength(2));
+    answerLists[1]?.();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);
+    expect(getFlightFailureState(FLIGHT_ID)).toBeNull();
   });
 });
 

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { getSettings } from "@/api";
@@ -51,11 +52,26 @@ function serve() {
   return server;
 }
 
-function Lists({ queryClient, flight }: { queryClient: QueryClient; flight: () => unknown }) {
-  useQuery(flightsQueryOptions(queryClient));
+function OpenFlight({ flight }: { flight: () => unknown }) {
   useQuery({ queryKey: flightDetailQueryKey(FLIGHT_ID), queryFn: flight });
   return null;
 }
+
+// closed as on another page, which leaves the flight cached
+function Lists({ queryClient, flight }: { queryClient: QueryClient; flight: () => unknown }) {
+  const [isOpen, setOpen] = useState(true);
+  useQuery(flightsQueryOptions(queryClient));
+  return (
+    <>
+      <button type="button" onClick={() => setOpen((open) => !open)}>
+        Toggle flight
+      </button>
+      {isOpen ? <OpenFlight flight={flight} /> : null}
+    </>
+  );
+}
+
+const toggleFlight = () => act(async () => screen.getByRole("button").click());
 
 function Status({ children }: { children: React.ReactNode }) {
   const { status, user } = useAuth();
@@ -219,6 +235,33 @@ describe("a return to the tab", () => {
     expect(getFlightFailureState(FLIGHT_ID)?.kind).toBe("error");
     expect(server.paths).toEqual(["/api/me", "/api/me"]);
     expect(flight).not.toHaveBeenCalled();
+  });
+
+  test("reads a closed flight only once it is opened again", async () => {
+    const { flight } = await openTab();
+    await toggleFlight();
+
+    await comeBack();
+    await settle();
+    expect(flight).not.toHaveBeenCalled();
+
+    // long before its data is stale by age
+    await toggleFlight();
+    await waitFor(() => expect(flight).toHaveBeenCalledTimes(1));
+  });
+
+  test("counts the read of a closed flight as failed, too, and reads it when opened", async () => {
+    const { server, flight } = await openTab();
+    await toggleFlight();
+    server.me = () => jsonResponse({ message: "boom" }, 500);
+
+    await comeBack();
+
+    await waitFor(() => expect(getListFailureState()).not.toBeNull(), { timeout: 3_000 });
+    expect(getFlightFailureState(FLIGHT_ID)?.kind).toBe("error");
+    expect(flight).not.toHaveBeenCalled();
+    await toggleFlight();
+    await waitFor(() => expect(flight).toHaveBeenCalledTimes(1));
   });
 
   test("reads nothing for the previous user when another one is found", async () => {
