@@ -17,7 +17,6 @@ import type { AppNotCheckedItem } from "@/components/aviation/types";
 import { ErrorPage } from "@/components/error-page";
 import { FlightSubmitBanner } from "@/components/flight-submit-banner";
 import { ADVISORY_NOTICE, AppShell } from "@/components/layout/app-shell";
-import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { RetryButton } from "@/components/retry-button";
 import { SessionStatus } from "@/components/session-status";
 import { Button } from "@/components/ui/button";
@@ -181,7 +180,6 @@ function AuthenticatedLayout() {
                   Sign in again
                 </Button>
               ) : null}
-              <OfficialBriefingLink />
             </div>
           </section>
 

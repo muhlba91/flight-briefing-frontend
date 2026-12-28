@@ -1096,6 +1096,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
         <NotCheckedCard items={failureNotChecked} timeDisplay={timeDisplay} />
         <BeforeYouGoCard
+          officialBriefingUrl={auth.settings?.official_briefing_url}
           deviceNow={deviceNow}
           isOffline={isOffline}
           isSessionExpired={isSessionExpired}
@@ -1511,6 +1512,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
         <NotCheckedCard items={notCheckedWithoutSnapshot} timeDisplay={timeDisplay} />
         <BeforeYouGoCard
+          officialBriefingUrl={auth.settings?.official_briefing_url}
           deviceNow={deviceNow}
           isOffline={isOffline}
           isSessionExpired={isSessionExpired}
@@ -2070,6 +2072,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       )}
 
       <BeforeYouGoCard
+        officialBriefingUrl={auth.settings?.official_briefing_url}
         oldestInputAt={snapshot.oldest_input_at}
         etdUtc={flight.etd_utc}
         deviceNow={deviceNow}

@@ -44,6 +44,9 @@ describe("AppShell", () => {
     const main = screen.getByRole("main");
     const footer = within(main).getByRole("contentinfo");
     expect(footer).toHaveTextContent(ADVISORY_NOTICE);
+    expect(ADVISORY_NOTICE).toBe(
+      "Advisory only. Does not replace the official, legally required briefing. Never a go/no-go decision; the pilot-in-command is responsible.",
+    );
     expect(footer.className).not.toMatch(/\b(fixed|sticky)\b/);
   });
 

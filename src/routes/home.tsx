@@ -272,6 +272,7 @@ export function HomePage() {
             </div>
             <NotCheckedCard items={unavailableNotChecked} timeDisplay={timeDisplay} />
             <BeforeYouGoCard
+              officialBriefingUrl={auth.settings?.official_briefing_url}
               deviceNow={deviceNow}
               isOffline={isOffline}
               isSessionExpired={isSessionExpired}

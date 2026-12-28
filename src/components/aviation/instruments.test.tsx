@@ -2,8 +2,6 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { OFFICIAL_BRIEFING_URL } from "@/components/official-briefing-link";
-
 import { BeforeYouGoCard } from "./before-you-go-card";
 import { CeilingSkyLines } from "./ceiling-sky-lines";
 import { CrosswindScale } from "./crosswind-scale";
@@ -544,12 +542,13 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
     expect(screen.getByText("Reported hazard without a check of its own")).toBeInTheDocument();
   });
 
-  test("BeforeYouGoCard links to Austro Control with rel=noopener noreferrer and stale cue", async () => {
+  test("BeforeYouGoCard links to the official briefing with rel=noopener noreferrer and stale cue", async () => {
     const user = userEvent.setup();
     const onRefresh = vi.fn();
 
     const { container } = render(
       <BeforeYouGoCard
+        officialBriefingUrl="https://briefing.example.org"
         oldestInputAt="2026-12-26T08:00:00Z"
         deviceNow={new Date("2026-12-26T09:15:00Z")}
         isStale
@@ -557,8 +556,9 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
       />,
     );
 
-    const link = screen.getByRole("link", { name: "Austro Control Flugwetter" });
-    expect(link).toHaveAttribute("href", OFFICIAL_BRIEFING_URL);
+    const link = screen.getByRole("link", { name: "Official briefing" });
+    expect(link).toHaveAttribute("href", "https://briefing.example.org");
+    expect(screen.queryByText(/does not replace/)).not.toBeInTheDocument();
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.getByRole("status")).toHaveTextContent("freshness window");
 
@@ -566,6 +566,20 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
+
+  test.each([undefined, null, "", "http://briefing.example.org", "javascript:alert(1)"])(
+    "BeforeYouGoCard has no link for %s and says that it does not replace the briefing",
+    (url) => {
+      render(
+        <BeforeYouGoCard officialBriefingUrl={url} deviceNow={new Date("2026-12-26T09:15:00Z")} />,
+      );
+
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "Before you go" })).toHaveTextContent(
+        "Check the official briefing for MET, NOTAMs, GAFOR, Low-Level SWC and AUP/UUP before flight. This app does not replace the official, legally required briefing.",
+      );
+    },
+  );
 
   test("BeforeYouGoCard suggests a refresh 45 min after the oldest input was fetched", () => {
     const renderAt = (deviceNow: string) => (

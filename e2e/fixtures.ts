@@ -44,6 +44,7 @@ export const STUB_SETTINGS: {
   preferred_registration_id: string | null;
   etd_before_min_default: number | null;
   etd_after_min_default: number | null;
+  official_briefing_url: string | null;
 } = {
   display_name: "Test Pilot",
   units: {
@@ -59,6 +60,7 @@ export const STUB_SETTINGS: {
   preferred_registration_id: "00000000-0000-4000-8000-000000000010",
   etd_before_min_default: 60,
   etd_after_min_default: 120,
+  official_briefing_url: "https://briefing.example.org",
 };
 
 export const STUB_ME = {
@@ -689,6 +691,12 @@ export async function installDefaultApiStubs(page: Page) {
           patch.preferred_registration_id === null)
       ) {
         next.preferred_registration_id = patch.preferred_registration_id;
+      }
+      if (
+        "official_briefing_url" in patch &&
+        (typeof patch.official_briefing_url === "string" || patch.official_briefing_url === null)
+      ) {
+        next.official_briefing_url = patch.official_briefing_url || null;
       }
       settings = next;
       await route.fulfill({ json: settings });

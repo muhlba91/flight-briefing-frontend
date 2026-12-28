@@ -13,7 +13,6 @@ import type {
 } from "@/api";
 import { client } from "@/api/client.gen";
 import { getFlight } from "@/api/sdk.gen";
-import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { Toaster } from "@/components/ui/toast";
 import { AuthProvider } from "@/lib/auth";
@@ -52,6 +51,7 @@ const ME: MeResponse = {
     },
     time_display: "utc",
     theme: "system",
+    official_briefing_url: "https://briefing.example.org",
   },
   has_unverified_aircraft: false,
   default_seed_valid_to: "2999-12-31",
@@ -223,9 +223,9 @@ async function findButton(name: string) {
 function expectNoBriefingParts() {
   expect(screen.getByText("Weather at LZA1 against your minima")).toBeInTheDocument();
   expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /Austro Control Flugwetter/ })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Official briefing" })).toHaveAttribute(
     "href",
-    OFFICIAL_BRIEFING_URL,
+    "https://briefing.example.org",
   );
 }
 

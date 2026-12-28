@@ -1,20 +1,22 @@
-import { cn } from "cn";
 import { ExternalLink } from "lucide-react";
 
-export const OFFICIAL_BRIEFING_URL = "https://www.austrocontrol.at/flugwetter";
+// the address which the user saved; nothing but https becomes a link
+export function isBriefingUrl(url: string | null | undefined): url is string {
+  return url?.startsWith("https://") ?? false;
+}
 
-export function OfficialBriefingLink({ className }: { className?: string }) {
+export function OfficialBriefingLink({ url }: { url?: string | null }) {
+  if (!isBriefingUrl(url)) {
+    return null;
+  }
   return (
     <a
-      href={OFFICIAL_BRIEFING_URL}
+      href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className={cn(
-        "inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-sm font-semibold text-primary transition-colors visited:text-primary hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring active:text-primary",
-        className,
-      )}
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-sm font-semibold text-primary transition-colors visited:text-primary hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring active:text-primary"
     >
-      <span>Austro Control Flugwetter</span>
+      <span>Official briefing</span>
       <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
     </a>
   );
