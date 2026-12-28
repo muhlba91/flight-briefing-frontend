@@ -41,6 +41,7 @@ interface FlightListRowProps {
 const CHANGED_LABELS = {
   personal_minima: "Minima changed",
   aircraft: "Aircraft changed",
+  reference_data: "Reference data changed",
 } as const satisfies Record<ChangedProfile, string>;
 
 // what is wrong with the briefing of a flight without an active run; the flight page says what to do
@@ -60,7 +61,8 @@ function describeStaleness(
   }
   const [changed, ...others] = trust.changedProfiles;
   if (changed) {
-    return others.length > 0 ? "Profiles changed" : CHANGED_LABELS[changed];
+    // a newer server may list an entry which this app does not know
+    return others.length > 0 ? "Data changed" : (CHANGED_LABELS[changed] ?? "Data changed");
   }
   if (trust.isReadDue && trust.bannerMode !== "session_expired") {
     return isOffline ? "Changes not checked" : "Checking changes";

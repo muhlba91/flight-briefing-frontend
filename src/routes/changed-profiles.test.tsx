@@ -194,6 +194,19 @@ describe("a briefing with changed profiles", () => {
       ["personal_minima", "aircraft"],
       "Your personal minima and the aircraft data changed after this briefing.",
     ],
+    [["reference_data"], "The reference data changed after this briefing."],
+    [
+      ["personal_minima", "reference_data"],
+      "Your personal minima and the reference data changed after this briefing.",
+    ],
+    [
+      ["aircraft", "reference_data"],
+      "The aircraft data and the reference data changed after this briefing.",
+    ],
+    [
+      ["personal_minima", "aircraft", "reference_data"],
+      "Your personal minima, the aircraft data and the reference data changed after this briefing.",
+    ],
   ])("shows %s as stale and says what changed", async (changed, hint) => {
     serve(greenFlight({ changed_profiles: changed }));
     open();
@@ -360,7 +373,9 @@ describe("the reason in the flight list", () => {
   test.each<[ChangedProfile[], string]>([
     [MINIMA, "Minima changed"],
     [["aircraft"], "Aircraft changed"],
-    [["personal_minima", "aircraft"], "Profiles changed"],
+    [["reference_data"], "Reference data changed"],
+    [["personal_minima", "aircraft"], "Data changed"],
+    [["aircraft", "reference_data"], "Data changed"],
   ])("names %s, also for a worse rating", async (changed, label) => {
     const server = serve(greenFlight({ changed_profiles: changed }));
     const { queryClient } = open("/");

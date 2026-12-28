@@ -358,14 +358,19 @@ function RefreshButton({
 // short enough to explain a stale rating, long enough not to flash on a fast connection
 const PROFILE_CHECK_NOTICE_MS = 1_000;
 
+const CHANGED_SUBJECTS = {
+  personal_minima: "your personal minima",
+  aircraft: "the aircraft data",
+  reference_data: "the reference data",
+} as const satisfies Record<ChangedProfile, string>;
+
+// the server lists them in the order of the sentence
 function describeChangedProfiles(changed: readonly ChangedProfile[]): string {
-  const hasMinima = changed.includes("personal_minima");
-  const subject = !hasMinima
-    ? "The aircraft data"
-    : changed.includes("aircraft")
-      ? "Your personal minima and the aircraft data"
-      : "Your personal minima";
-  return `${subject} changed after this briefing.`;
+  // a newer server may list an entry which this app does not know
+  const subjects = [...new Set(changed.map((entry) => CHANGED_SUBJECTS[entry] ?? "the data used"))];
+  const last = subjects.pop() ?? "";
+  const all = subjects.length > 0 ? `${subjects.join(", ")} and ${last}` : last;
+  return `${all.charAt(0).toUpperCase()}${all.slice(1)} changed after this briefing.`;
 }
 
 // a longer timer fires at once
