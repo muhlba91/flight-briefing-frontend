@@ -779,11 +779,23 @@ async function reloadFlights(flightIds: readonly string[], queryClient: QueryCli
   );
 }
 
+function countReads(queryKey: readonly string[], queryClient: QueryClient): number {
+  return queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+}
+
 // also counts an offline abort, which the queries do not record, and a read which was given up
-function recordFailedReads(flightIds: readonly string[], queryClient: QueryClient): void {
+function recordFailedReads(
+  flightIds: readonly string[],
+  queryClient: QueryClient,
+  readsBefore: (queryKey: readonly string[]) => number,
+): void {
   const hasFailed = (queryKey: readonly string[]) => {
     const state = queryClient.getQueryState(queryKey);
-    const isGivenUp = state?.isInvalidated && state.fetchStatus === "idle";
+    // a query which has been read since may be invalidated again, as by a return to the tab
+    const isGivenUp =
+      state?.isInvalidated &&
+      state.fetchStatus === "idle" &&
+      state.dataUpdateCount <= readsBefore(queryKey);
     return state?.status === "error" || (state?.data !== undefined && isGivenUp);
   };
   for (const flightId of flightIds) {
@@ -805,10 +817,16 @@ function readAndRecord(
 ): Promise<void> {
   const started = currentSession();
   const saveNumber = lastSaveNumber;
+  const counts = new Map(
+    [...flightIds.map(flightDetailQueryKey), FLIGHTS_QUERY_KEY].map((queryKey) => [
+      queryKey.join("/"),
+      countReads(queryKey, queryClient),
+    ]),
+  );
   return reloadFlights(flightIds, queryClient).then(() => {
     // after a later profile save, or unanswered save of the flight, its own reads count
     if (started === currentSession() && saveNumber === lastSaveNumber && !isSuperseded()) {
-      recordFailedReads(flightIds, queryClient);
+      recordFailedReads(flightIds, queryClient, (queryKey) => counts.get(queryKey.join("/")) ?? 0);
     }
   });
 }
@@ -861,7 +879,7 @@ function isLater(job: BriefingJob, known: BriefingJob | null): boolean {
 }
 
 // whether there may be a briefing from after the known run: a listed one has succeeded since, or
-// nothing says how the followed one ended
+// the list, which is limited, cannot tell as it does not hold that run
 function mayBeBriefedSince(
   items: readonly BriefingJobListItem[],
   flightId: string,
@@ -869,7 +887,7 @@ function mayBeBriefedSince(
 ): boolean {
   const jobs = items.filter((item) => item.flight.id === flightId).map((item) => item.job);
   return (
-    (isActiveRun(known) && !jobs.some((job) => job.id === known?.id)) ||
+    !jobs.some((job) => job.id === known?.id) ||
     jobs.some(
       (job) =>
         job.state === "succeeded" &&
@@ -1375,7 +1393,6 @@ function watchBriefingRun(flightId: string, queryClient: QueryClient): () => voi
   };
 }
 
-// follows the flight's runs for as long as the caller is mounted
 // a run which is under way and followed speaks for itself
 export function isRunFollowed(
   run: Pick<ReturnType<typeof useBriefingRun>, "job" | "paused" | "doubt">,
@@ -1384,6 +1401,7 @@ export function isRunFollowed(
   return isActiveRun(run.job) && !run.paused && run.doubt === null && !isInDoubt;
 }
 
+// follows the flight's runs for as long as the caller is mounted
 export function useBriefingRun(
   flightId: string,
   shown: FlightSummary | FlightDetail | null | undefined,
@@ -1604,8 +1622,18 @@ export async function requestRefresh(flightId: string, queryClient: QueryClient)
   return answer;
 }
 
+// a flight which is not shown is read once it is opened again, also while its data is young
+function outdateFlightDetails(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({
+    queryKey: FLIGHTS_QUERY_KEY,
+    predicate: (query) => query.queryKey.length > 1,
+    refetchType: "none",
+  });
+}
+
 // on a return to the tab, whatever their age: the list, also while not shown, and an open flight
 export function readFlightsAgain(queryClient: QueryClient): void {
+  outdateFlightDetails(queryClient);
   void queryClient.refetchQueries({
     queryKey: FLIGHTS_QUERY_KEY,
     predicate: (query) => query.queryKey.length === 1 || query.isActive(),
@@ -1620,12 +1648,13 @@ export function recordUnreadFlights(queryClient: QueryClient): void {
       recordListOnlineFailure("Could not load your flights.");
     } else if (
       typeof flightId === "string" &&
-      query.isActive() &&
+      (query.state.data !== undefined || query.isActive()) &&
       getFlightFailureState(flightId)?.kind !== "not_found"
     ) {
       recordFlightOnlineFailure(flightId, "error", "Could not load the briefing from the server.");
     }
   }
+  outdateFlightDetails(queryClient);
 }
 
 // after a delete whose result is not certain; the flight itself is not read, as its page may show the dialog

@@ -424,19 +424,51 @@ describe("a sign-out which the server was not told of", () => {
     other.close();
   });
 
-  test("ends a session whose check finds it, when the tab heard nothing of it", async () => {
-    const server = serve();
+  // as a tab which was in the background while another one signed out offline
+  async function findFlagByCheck(server: ReturnType<typeof serve>) {
     open();
     await signedIn();
-    server.me = () => jsonResponse(ME);
     window.localStorage.setItem(KEY, ME.user_id);
-
     act(() => void window.dispatchEvent(new Event("blur")));
     await act(async () => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(server.logouts).toEqual(["first-token"]));
+  }
 
-    expect(await screen.findByText(PENDING)).toBeInTheDocument();
+  test("ends and revokes a session whose check finds it, when the tab heard nothing", async () => {
+    const server = serve();
+
+    await findFlagByCheck(server);
+
+    await waitFor(() => expect(window.localStorage.getItem(KEY)).toBeNull());
+    await waitFor(() => expect(signInButton()).toBeEnabled());
+    expect(screen.queryByText(PENDING)).toBeNull();
     expect(flights()).toBeNull();
     expect(getCsrfToken()).toBeNull();
+    expect(server.logouts).toHaveLength(1);
+  });
+
+  test("keeps the sign-out which its check finds while the logout fails, without a loop", async () => {
+    const server = serve();
+    server.logout = () => jsonResponse({ message: "boom" }, 500);
+    const me = vi.spyOn(server, "me");
+    const other = new BroadcastChannel("flight-briefing-session");
+    const received: unknown[] = [];
+    other.onmessage = ({ data }) => received.push(data);
+
+    await findFlagByCheck(server);
+
+    expect(await screen.findByText(PENDING)).toBeInTheDocument();
+    await waitFor(() => expect(received).toContain("sign_out_failed"));
+    me.mockClear();
+    act(() => void window.dispatchEvent(new Event("blur")));
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await settle();
+
+    expect(me).not.toHaveBeenCalled();
+    expect(server.logouts).toHaveLength(1);
+    expect(window.localStorage.getItem(KEY)).toBe(ME.user_id);
+    expect(flights()).toBeNull();
+    other.close();
   });
 
   test("is as before without storage", async () => {

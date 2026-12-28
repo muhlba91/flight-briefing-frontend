@@ -1718,13 +1718,13 @@ describe("a run which ends while only the activity list is shown", () => {
   });
 
   test("reads nothing for an ended run below the newest one of a flight", async () => {
+    const held = run("canceled", "j0", { enqueued_at: fromNow(-30) });
     const { view, reads } = start(() => [
       item(run("queued", "j2")),
+      item(held),
       item(run("failed", "j1", { enqueued_at: fromNow(-40) })),
     ]);
-    Object.assign(view.flight, {
-      briefing_job: run("canceled", "j0", { enqueued_at: fromNow(-30) }),
-    });
+    Object.assign(view.flight, { briefing_job: held });
     await visit(view, page);
     await visit(view, "/");
     const seen = { ...reads };
