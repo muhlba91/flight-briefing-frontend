@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import {
   ApiRequestError,
   configureApiClient,
+  currentSession,
   endSession,
   extractErrorMessage,
   isApiErrorCode,
@@ -26,8 +27,14 @@ import {
   subscribeUnauthorized,
   unwrapApiResult,
 } from "@/lib/api-client";
-import { pauseSignedOutRuns, resetBriefingRuns, resumeSignedOutRuns } from "@/lib/briefing-runs";
-import { resetBriefingTrustStore } from "@/lib/briefing-trust";
+import {
+  pauseSignedOutRuns,
+  readFlightsAgain,
+  recordUnreadFlights,
+  resetBriefingRuns,
+  resumeSignedOutRuns,
+} from "@/lib/briefing-runs";
+import { isOfflineNetworkFailure, resetBriefingTrustStore } from "@/lib/briefing-trust";
 import { closeSessionToasts } from "@/lib/error-toast";
 import { quickCheckSubmit, routeSubmit } from "@/lib/flight-submit";
 import { useReconnectRefetch } from "@/lib/query";
@@ -48,7 +55,7 @@ import { useLoadError } from "@/lib/use-load-error";
 
 const LOGIN_URL = "/api/auth/login";
 const NEXT_PATH_SENTINEL_ORIGIN = "https://app.invalid";
-// how often getting the focus checks the session, unless it has expired
+// how often getting the focus checks the session, unless it has expired or the tab was left
 const FOCUS_CHECK_INTERVAL_MS = 30_000;
 
 type AuthStatus = "loading" | "authenticated" | "unauthenticated" | "session-expired" | "error";
@@ -467,26 +474,64 @@ export function AuthProvider({
     });
   }, []);
 
-  // what another tab did is also noticed by asking, without a message from it
+  // what another tab did is also noticed by asking, without a message from it. A return to the tab
+  // also reads the flights again, once, as they may have changed elsewhere
   useEffect(() => {
-    const check = () => {
-      if (!hadSessionRef.current || document.visibilityState !== "visible" || !navigator.onLine) {
+    // a return fires several events, of which only the first counts as one
+    let isAway = document.visibilityState !== "visible";
+    const leave = () => {
+      isAway = true;
+    };
+    const check = async () => {
+      if (document.visibilityState !== "visible") {
+        leave();
         return;
       }
+      // a return while offline still counts once the check runs
+      if (!hadSessionRef.current || !navigator.onLine) {
+        return;
+      }
+      const isReturn = isAway;
+      isAway = false;
       // the device clock, as the elapsed time may stand still while it sleeps
       const now = Date.now();
+      const wasExpired = isExpiredRef.current;
       if (
-        !isExpiredRef.current &&
+        !isReturn &&
+        !wasExpired &&
         Math.abs(now - lastFocusCheckRef.current) < FOCUS_CHECK_INTERVAL_MS
       ) {
         return;
       }
       lastFocusCheckRef.current = now;
-      void queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: false });
+      const started = currentSession();
+      const meState = () => queryClient.getQueryState(ME_QUERY_KEY);
+      const checks = meState()?.dataUpdateCount ?? 0;
+      const failures = meState()?.errorUpdateCount ?? 0;
+      // a pending check may be from before the return
+      await queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: isReturn });
+      // after an expired session the check itself reads them
+      if (!isReturn || wasExpired || isExpiredRef.current || started !== currentSession()) {
+        return;
+      }
+      const me = meState();
+      // only once the server has confirmed the same user
+      if ((me?.dataUpdateCount ?? 0) > checks) {
+        readFlightsAgain(queryClient);
+      } else if (
+        (me?.errorUpdateCount ?? 0) > failures &&
+        !isApiErrorStatus(me?.error, 401) &&
+        !isApiErrorCode(me?.error, "account_not_allowed") &&
+        !isOfflineNetworkFailure(me?.error)
+      ) {
+        recordUnreadFlights(queryClient);
+      }
     };
+    window.addEventListener("blur", leave);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
     return () => {
+      window.removeEventListener("blur", leave);
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
     };

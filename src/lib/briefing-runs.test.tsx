@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -1182,6 +1182,158 @@ describe("the doubt about a run", () => {
     await advance(120_000);
 
     expect(follow(job).result.current.doubt).not.toBeNull();
+  });
+});
+
+describe("a run which only the activity list reports", () => {
+  const RUN_ID = "00000000-0000-4000-8000-000000000a01";
+  const NEWER_ID = "00000000-0000-4000-8000-000000000a02";
+  const AT = "2026-12-26T09:10:00Z";
+
+  function listed(...jobs: BriefingJob[]): BriefingJobListItem[] {
+    return jobs.map((job) => ({ flight: { id: FLIGHT_ID, version_floor: 0 }, job }) as never);
+  }
+
+  function run(state: BriefingJob["state"], id = RUN_ID, overrides?: Partial<BriefingJob>) {
+    const enqueued = id === RUN_ID ? "2026-12-26T09:00:00Z" : "2026-12-26T09:05:00Z";
+    return makeRun(state, { id, enqueued_at: enqueued, ...overrides });
+  }
+
+  beforeEach(() => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({ message: "boom" }, 500)),
+    });
+  });
+
+  test.each([
+    ["failed", "internal_error", "internal_error"],
+    ["expired", "lease_expired", null],
+  ] as const)("is a confirmed failed refresh at once, when it %s", (state, code, expected) => {
+    const view = follow(run("running"));
+    const job = run(state, RUN_ID, { error_code: code, finished_at: AT });
+
+    act(() => reloadEndedRuns(listed(job), view.queryClient));
+
+    expect(view.result.current.report).toMatchObject({
+      snapshotId: SNAPSHOT_ID,
+      refreshFailed: true,
+      refreshFailure: { failed_at: AT, error_code: expected },
+    });
+  });
+
+  test("is no confirmed refresh when it was none", () => {
+    const view = follow(run("running", RUN_ID, { trigger: "edit" }));
+
+    act(() =>
+      reloadEndedRuns(listed(run("failed", RUN_ID, { trigger: "edit" })), view.queryClient),
+    );
+
+    expect(view.result.current.report?.refreshFailure ?? null).toBeNull();
+  });
+
+  test("is followed and polled when it is newer and runs", async () => {
+    const view = follow(run("running"));
+    const job = run("running", NEWER_ID);
+
+    act(() => reloadEndedRuns(listed(job, run("canceled")), view.queryClient));
+
+    expect(view.result.current.job?.id).toBe(NEWER_ID);
+    expect(view.result.current.report?.snapshotId).toBe(SNAPSHOT_ID);
+    await waitFor(() => expect(client.getConfig().fetch).toHaveBeenCalled(), { timeout: 2_000 });
+  });
+
+  test("leaves no briefing current when nothing says how the followed one ended", () => {
+    const view = follow(run("running"));
+
+    act(() => reloadEndedRuns(listed(run("running", NEWER_ID)), view.queryClient));
+
+    expect(view.result.current.report?.snapshotId).toBeNull();
+  });
+
+  test("is not taken back to an older one", () => {
+    const view = follow(run("running", NEWER_ID));
+
+    act(() => reloadEndedRuns(listed(run("running")), view.queryClient));
+
+    expect(view.result.current.job?.id).toBe(NEWER_ID);
+  });
+
+  test.each(["running", "failed"] as const)(
+    "leaves no briefing current after a success before the %s one",
+    (state) => {
+      const view = follow(run("running"));
+
+      act(() => reloadEndedRuns(listed(run(state, NEWER_ID), run("succeeded")), view.queryClient));
+
+      expect(view.result.current.job?.id).toBe(NEWER_ID);
+      expect(view.result.current.report?.refreshFailure ?? null).toBeNull();
+      if (state === "running") {
+        expect(view.result.current.report?.snapshotId).toBeNull();
+      }
+    },
+  );
+
+  test("brings no old briefing back with a second failure after a success", () => {
+    const view = follow(run("running"));
+    const success = run("succeeded");
+    const failed = run("failed", NEWER_ID, { finished_at: AT });
+    const later = makeRun("failed", {
+      id: "00000000-0000-4000-8000-000000000a03",
+      enqueued_at: "2026-12-26T09:08:00Z",
+      finished_at: AT,
+    });
+
+    act(() => reloadEndedRuns(listed(failed, success), view.queryClient));
+    act(() => reloadEndedRuns(listed(later, failed, success), view.queryClient));
+
+    expect(view.result.current.report?.snapshotId).toBeNull();
+    expect(view.result.current.report?.refreshFailure ?? null).toBeNull();
+  });
+
+  test.each([
+    ["failed", "refresh", { failed_at: AT, error_code: "internal_error" }],
+    ["expired", "refresh", { failed_at: AT, error_code: null }],
+    ["failed", "edit", null],
+  ] as const)(
+    "keeps the followed run which %s as a %s before a newer one",
+    async (state, trigger, expected) => {
+      const view = follow(run("running", RUN_ID, { trigger }));
+      view.queryClient.setQueryDefaults(FLIGHTS_QUERY_KEY, {
+        queryFn: () => Promise.reject(new Error("lost")),
+        retry: false,
+      });
+      view.queryClient.setQueryData(FLIGHTS_QUERY_KEY, { items: [] });
+      const failed = run(state, RUN_ID, {
+        trigger,
+        finished_at: AT,
+        error_code: "internal_error",
+      });
+
+      act(() => reloadEndedRuns(listed(run("queued", NEWER_ID), failed), view.queryClient));
+
+      expect(view.result.current.job?.id).toBe(NEWER_ID);
+      expect(view.result.current.report).toMatchObject({
+        refreshFailed: true,
+        refreshFailure: expected,
+      });
+      await act(async () => {});
+      expect(getListFailureState()).not.toBeNull();
+    },
+  );
+
+  test("records the read which fails after it", async () => {
+    const view = follow(run("running"));
+    view.queryClient.setQueryDefaults(FLIGHTS_QUERY_KEY, {
+      queryFn: () => Promise.reject(new Error("lost")),
+      retry: false,
+    });
+    view.queryClient.setQueryData(FLIGHTS_QUERY_KEY, { items: [] });
+
+    act(() => reloadEndedRuns(listed(run("failed")), view.queryClient));
+    await act(async () => {});
+
+    expect(getListFailureState()).not.toBeNull();
   });
 });
 
