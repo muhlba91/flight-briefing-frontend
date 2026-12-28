@@ -20,7 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import { type ThemePreference, useOptionalTheme } from "@/lib/theme";
 
 export const ADVISORY_NOTICE =
-  "Advisory only. This tool does not replace the official Austro Control briefing (MET, AIS/NOTAM) and never makes a go/no-go decision. Final responsibility rests with the pilot-in-command.";
+  "Advisory only. Does not replace the official, legally required briefing. Never a go/no-go decision; the pilot-in-command is responsible.";
 
 type AppNavIconName =
   "flights" | "quick-check" | "new-route" | "activity" | "profiles" | "settings";

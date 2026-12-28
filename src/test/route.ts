@@ -27,6 +27,7 @@ export const ME: MeResponse = {
     },
     time_display: "utc",
     theme: "system",
+    official_briefing_url: "https://briefing.example.org",
   },
   has_unverified_aircraft: false,
   default_seed_status: "ok",

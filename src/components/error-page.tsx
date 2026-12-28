@@ -1,7 +1,6 @@
 // What a page shows which crashed or could not be loaded. It uses no hook and no router link, as the
 // query client, the session or the router may be the cause.
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
-import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { Button } from "@/components/ui/button";
 
 export function ErrorPage() {
@@ -25,7 +24,6 @@ export function ErrorPage() {
             Home
           </a>
         </div>
-        <OfficialBriefingLink className="self-start" />
         <p className="border-t border-dashed border-border-strong pt-4 text-xs leading-relaxed text-muted-foreground">
           {ADVISORY_NOTICE}
         </p>

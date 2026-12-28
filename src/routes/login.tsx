@@ -3,7 +3,6 @@ import { AlertCircle, LogIn, Plane } from "lucide-react";
 import { useEffect } from "react";
 
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
-import { OfficialBriefingLink } from "@/components/official-briefing-link";
 import { RetryButton } from "@/components/retry-button";
 import { SessionStatus } from "@/components/session-status";
 import { Button } from "@/components/ui/button";
@@ -171,8 +170,6 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
             The server could not be reached.
           </p>
         ) : null}
-
-        <OfficialBriefingLink className="self-start" />
 
         <p className="border-t border-dashed border-border-strong pt-4 text-xs leading-relaxed text-muted-foreground">
           {ADVISORY_NOTICE}

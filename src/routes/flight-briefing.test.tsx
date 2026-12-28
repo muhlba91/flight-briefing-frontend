@@ -6,7 +6,6 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { BriefingSnapshotDetail, FlightDetail, MeResponse } from "@/api";
 import { client } from "@/api/client.gen";
-import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-banner";
 import { Toaster, toast } from "@/components/ui/toast";
@@ -43,6 +42,7 @@ function makeMe(timeDisplay: "utc" | "local" = "utc"): MeResponse {
       },
       time_display: timeDisplay,
       theme: "system",
+      official_briefing_url: "https://briefing.example.org",
     },
     has_unverified_aircraft: false,
     default_seed_edition: "2026-12-01-test",
@@ -619,9 +619,9 @@ describe("FlightBriefingPage", () => {
     expect(
       screen.getByText("All automated checks unavailable due to fetch error"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Official briefing" })).toHaveAttribute(
       "href",
-      OFFICIAL_BRIEFING_URL,
+      "https://briefing.example.org",
     );
     expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
@@ -1013,9 +1013,9 @@ describe("FlightBriefingPage", () => {
       expect(screen.getByRole("heading", { name: "Briefing unavailable" })).toBeInTheDocument();
     });
     expect(screen.queryByLabelText("Loading briefing")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Official briefing" })).toHaveAttribute(
       "href",
-      OFFICIAL_BRIEFING_URL,
+      "https://briefing.example.org",
     );
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.getByLabelText("Not checked")).toBeInTheDocument();
@@ -1045,9 +1045,9 @@ describe("FlightBriefingPage", () => {
       expect(screen.getByRole("heading", { name: "Briefing unavailable" })).toBeInTheDocument();
     });
     expect(flightCalls).toBe(1);
-    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Official briefing" })).toHaveAttribute(
       "href",
-      OFFICIAL_BRIEFING_URL,
+      "https://briefing.example.org",
     );
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.getByLabelText("Not checked")).toBeInTheDocument();

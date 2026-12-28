@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import {
   Field,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
@@ -53,6 +54,7 @@ import {
 } from "@/lib/api-client";
 import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
+import { isSafeToMoveFocus } from "@/lib/focus";
 import { parseStrictInteger } from "@/lib/numbers";
 import { aircraftTypesQueryOptions, registrationsQueryOptions, saveSettings } from "@/lib/queries";
 import {
@@ -127,6 +129,7 @@ interface SettingsDraft {
   etdBeforeMin: string;
   etdAfterMin: string;
   preferredRegistrationId: string;
+  officialBriefingUrl: string;
 }
 
 type SettingsEdits = Partial<Omit<SettingsDraft, "units">> & { units?: Partial<Units> };
@@ -146,6 +149,7 @@ function toDraft(settings: Settings): SettingsDraft {
         ? String(settings.etd_after_min_default)
         : "",
     preferredRegistrationId: settings.preferred_registration_id ?? NONE_AIRCRAFT_VALUE,
+    officialBriefingUrl: settings.official_briefing_url ?? "",
   };
 }
 
@@ -176,6 +180,12 @@ function groupPinsByAerodrome(pins: readonly StationPin[]): Array<[string, Stati
 
 const TOAST_ID = "save:settings";
 
+const LINK_REFUSED =
+  "Enter an https:// address with a host name, without user info, spaces or control characters, of at most 2048 bytes.";
+
+const isLinkMessage = (message: { code: string }) =>
+  message.code === "invalid_official_briefing_url";
+
 function lateFailureMessage(error: unknown): string {
   if (isUnanswered(error)) {
     return "Your settings may have been saved. Check them before you save again.";
@@ -183,7 +193,11 @@ function lateFailureMessage(error: unknown): string {
   if (isApiErrorStatus(error, 401)) {
     return "Your settings were not saved, as your session expired. Sign in again and save them again.";
   }
-  const rejected = rejectionReason(error);
+  const messages = extractValidationMessages(error);
+  // the message of the backend names the field as the contract does
+  const rejected = messages.some(isLinkMessage)
+    ? messages.map((item) => (isLinkMessage(item) ? LINK_REFUSED : `${item.message}.`)).join(" ")
+    : rejectionReason(error);
   if (rejected) {
     return `Your settings were not saved. ${rejected} Correct them and save again.`;
   }
@@ -235,6 +249,8 @@ export function SettingsPage() {
     (registrationsQuery.data ? registrationsError : null) ?? (typesQuery.data ? typesError : null);
 
   const reportLateFailure = useLateFailure();
+  // the refusal of the link ends with its next edit, the other reasons of the answer stay
+  const [isLinkEdited, setLinkEdited] = useState(false);
   const saveMutation = useSessionMutation<Settings, SettingsPatch>({
     mutationFn: (patch) => saveSettings(patch, queryClient),
     onMutate: () => closeErrorToast(TOAST_ID),
@@ -273,8 +289,21 @@ export function SettingsPage() {
       reportLateFailure(TOAST_ID, error, () => lateFailureMessage(error));
       setSavedNotice(false);
       setFormError(saveFailureMessage(error, "Could not save settings."));
+      setLinkEdited(false);
     },
   });
+
+  const isLinkRefused =
+    !isLinkEdited && extractValidationMessages(saveMutation.error).some(isLinkMessage);
+  const linkRef = useRef<HTMLInputElement>(null);
+  // after the locked fields have given the focus back to where the save was sent from
+  useEffect(() => {
+    const link = linkRef.current;
+    // unless the focus has left the form meanwhile
+    if (isLinkRefused && (isSafeToMoveFocus() || link?.form?.contains(document.activeElement))) {
+      link?.focus();
+    }
+  }, [isLinkRefused]);
 
   if (settingsQuery.isPending || !settingsQuery.data) {
     if (settingsError !== null) {
@@ -341,6 +370,8 @@ export function SettingsPage() {
 
   const groupedPins = groupPinsByAerodrome(pinsQuery.data?.items ?? []);
   const validationMessages = extractValidationMessages(saveMutation.error);
+  // said at the field instead of in the list
+  const listedMessages = validationMessages.filter((msg) => !isLinkMessage(msg));
 
   const handleThemeChange = (nextTheme: Theme) => {
     updateDraft({ theme: nextTheme });
@@ -351,6 +382,7 @@ export function SettingsPage() {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSavedNotice(false);
+    saveMutation.reset();
 
     const before = parseOptionalNonNegativeInt(draft.etdBeforeMin);
     const after = parseOptionalNonNegativeInt(draft.etdAfterMin);
@@ -393,6 +425,12 @@ export function SettingsPage() {
     if (draft.etdAfterMin !== baseDraft.etdAfterMin || "etd_after_min_default" in unsure) {
       patch.etd_after_min_default = after;
     }
+    if (
+      draft.officialBriefingUrl !== baseDraft.officialBriefingUrl ||
+      "official_briefing_url" in unsure
+    ) {
+      patch.official_briefing_url = draft.officialBriefingUrl.trim() || null;
+    }
 
     setFormError(null);
     choicesAtSaveRef.current = countThemeChoices();
@@ -404,8 +442,8 @@ export function SettingsPage() {
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Display preferences, units, departure window defaults, preferred aircraft, and station
-          pins.
+          Display preferences, units, departure window defaults, preferred aircraft, official
+          briefing link, and station pins.
         </p>
       </header>
 
@@ -771,6 +809,44 @@ export function SettingsPage() {
             </FieldGroup>
           </section>
 
+          <section
+            aria-label="Official briefing"
+            className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
+          >
+            <h2 className="mb-4 text-base font-bold tracking-tight">Official briefing</h2>
+            <Field data-invalid={isLinkRefused}>
+              <FieldLabel htmlFor="official-briefing-url">Official briefing link</FieldLabel>
+              <Input
+                ref={linkRef}
+                id="official-briefing-url"
+                type="url"
+                value={draft.officialBriefingUrl}
+                onChange={(event) => {
+                  // without another reason the alert of the form has nothing left to say
+                  if (isLinkRefused && listedMessages.length === 0) {
+                    setFormError(null);
+                  }
+                  setLinkEdited(true);
+                  updateDraft({ officialBriefingUrl: event.target.value });
+                }}
+                aria-invalid={isLinkRefused}
+                aria-describedby={
+                  isLinkRefused
+                    ? "official-briefing-help official-briefing-error"
+                    : "official-briefing-help"
+                }
+                className="min-h-11"
+              />
+              <FieldDescription id="official-briefing-help">
+                Shown as the button "Official briefing". Leave empty to show no button. Starts with
+                https://.
+              </FieldDescription>
+              {isLinkRefused ? (
+                <FieldError id="official-briefing-error">{LINK_REFUSED}</FieldError>
+              ) : null}
+            </Field>
+          </section>
+
           {formError ? (
             <div
               role="alert"
@@ -780,9 +856,9 @@ export function SettingsPage() {
                 <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
                 <span>{formError}</span>
               </div>
-              {validationMessages.length > 0 ? (
+              {listedMessages.length > 0 ? (
                 <ul className="list-disc pl-6 text-xs">
-                  {validationMessages.map((msg, index) => (
+                  {listedMessages.map((msg, index) => (
                     <li key={`${msg.code}-${msg.field ?? index}`}>
                       {msg.field ? `${msg.field}: ` : ""}
                       {msg.message}

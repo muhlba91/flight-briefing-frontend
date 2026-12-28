@@ -272,6 +272,7 @@ export type Settings = {
     preferred_registration_id?: string | null;
     etd_before_min_default?: number | null;
     etd_after_min_default?: number | null;
+    official_briefing_url?: string | null;
 };
 
 export type SettingsPatch = {
@@ -298,6 +299,10 @@ export type SettingsPatch = {
      * `null` removes it, a missing field stays as it is
      */
     etd_after_min_default?: number | null;
+    /**
+     * an `https://` address with a host, without user info, spaces or control characters, of at most 2048 bytes; `null` or an empty text removes it, a missing field stays as it is
+     */
+    official_briefing_url?: string | null;
 };
 
 export type MeResponse = {

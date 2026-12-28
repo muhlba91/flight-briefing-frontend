@@ -383,6 +383,159 @@ describe("SettingsPage", () => {
     });
   });
 
+  const LINK_REFUSED =
+    "Enter an https:// address with a host name, without user info, spaces or control characters, of at most 2048 bytes.";
+
+  const LINK_MESSAGE = {
+    severity: "error",
+    code: "invalid_official_briefing_url",
+    field: "official_briefing_url",
+    message: "official_briefing_url must be an https address of at most 2048 bytes",
+  };
+
+  // the answer of the backend to a link which it does not store
+  const refusedLink = (...others: object[]) =>
+    jsonResponse({ message: "Unprocessable Entity", messages: [LINK_MESSAGE, ...others] }, 422);
+
+  function serveSettings(patch: () => Response | Promise<Response>) {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const { pathname } = new URL(req.url);
+        if (pathname === "/api/settings" && req.method === "PATCH") return patch();
+        if (pathname === "/api/me") return jsonResponse(ME);
+        if (pathname === "/api/settings") return jsonResponse(INITIAL_SETTINGS);
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+  }
+
+  async function saveRefusedLink() {
+    const user = userEvent.setup();
+    const field = await screen.findByLabelText("Official briefing link");
+    await user.type(field, "http://briefing.example.org");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    return { user, field };
+  }
+
+  test("keeps a refused briefing link, says why at the field and goes there", async () => {
+    serveSettings(() => refusedLink());
+    renderSettings();
+
+    const field = await screen.findByLabelText("Official briefing link");
+    expect(field).toHaveAccessibleDescription(
+      'Shown as the button "Official briefing". Leave empty to show no button. Starts with https://.',
+    );
+    await saveRefusedLink();
+
+    expect(field).toHaveValue("http://briefing.example.org");
+    expect(field).toHaveAccessibleDescription(expect.stringContaining(LINK_REFUSED));
+    await waitFor(() => expect(field).toHaveFocus());
+    const alerts = screen.getAllByRole("alert").map((alert) => alert.textContent);
+    expect(alerts).toEqual([LINK_REFUSED, "Could not save settings."]);
+  });
+
+  test("drops the refusal of the briefing link once it is edited", async () => {
+    serveSettings(() => refusedLink());
+    renderSettings();
+    const { user, field } = await saveRefusedLink();
+
+    await user.type(field, "/");
+
+    expect(field).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("keeps the other reasons of a refusal once the briefing link is edited", async () => {
+    serveSettings(() =>
+      refusedLink({
+        severity: "error",
+        code: "text_too_long",
+        field: "display_name",
+        message: "display_name is too long",
+      }),
+    );
+    renderSettings();
+    const { user, field } = await saveRefusedLink();
+
+    await user.type(field, "/");
+
+    expect(field).toHaveAttribute("aria-invalid", "false");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Could not save settings.display_name: display_name is too long",
+    );
+    expect(screen.queryByText(LINK_REFUSED)).not.toBeInTheDocument();
+  });
+
+  test("drops the refusal of the briefing link with a later save which is not sent", async () => {
+    serveSettings(() => refusedLink());
+    renderSettings();
+    const { user, field } = await saveRefusedLink();
+
+    await user.clear(screen.getByLabelText(/before/i));
+    await user.type(screen.getByLabelText(/before/i), "1.5");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter whole non-negative minutes");
+    expect(field).toHaveAttribute("aria-invalid", "false");
+  });
+
+  test("leaves the focus where it went while the refused link was sent", async () => {
+    let answer: (response: Response) => void = () => {};
+    serveSettings(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    renderSettings();
+    const outside = document.body.appendChild(document.createElement("button"));
+    const user = userEvent.setup();
+    const field = await screen.findByLabelText("Official briefing link");
+    await user.type(field, "http://briefing.example.org");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    outside.focus();
+
+    await act(async () => answer(refusedLink()));
+
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    expect(outside).toHaveFocus();
+    outside.remove();
+  });
+
+  test("says why the briefing link was refused after the page was left", async () => {
+    let answer: (response: Response) => void = () => {};
+    serveSettings(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = (isOpen: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <Toaster>{isOpen ? <SettingsPage /> : null}</Toaster>
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(tree(true));
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Official briefing link"), "http://a.example.org");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+
+    rerender(tree(false));
+    await act(async () => answer(refusedLink()));
+
+    expect(
+      await screen.findByText(
+        `Your settings were not saved. ${LINK_REFUSED} Correct them and save again.`,
+      ),
+    ).toBeInTheDocument();
+  });
+
   test("omits preferred_registration_id when unchanged so inactive preferred aircraft does not block saving", async () => {
     const user = userEvent.setup();
     let capturedPatch: SettingsPatch | null = null;

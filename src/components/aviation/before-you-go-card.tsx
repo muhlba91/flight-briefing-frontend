@@ -1,12 +1,13 @@
 import { cn } from "cn";
 import { RefreshCw } from "lucide-react";
 
-import { OfficialBriefingLink } from "@/components/official-briefing-link";
+import { isBriefingUrl, OfficialBriefingLink } from "@/components/official-briefing-link";
 import { Button } from "@/components/ui/button";
 import { serverNow } from "@/lib/api-client";
 import { formatDataAge } from "@/lib/time";
 
 interface BeforeYouGoCardProps {
+  officialBriefingUrl?: string | null;
   oldestInputAt?: string | null;
   etdUtc?: string | null;
   deviceNow: Date;
@@ -53,6 +54,7 @@ function computeStaleCue(
 }
 
 export function BeforeYouGoCard({
+  officialBriefingUrl,
   oldestInputAt = null,
   etdUtc = null,
   deviceNow,
@@ -65,6 +67,7 @@ export function BeforeYouGoCard({
   className,
 }: BeforeYouGoCardProps) {
   const staleCue = computeStaleCue(oldestInputAt, etdUtc, serverNow(deviceNow), isStale);
+  const hasLink = isBriefingUrl(officialBriefingUrl);
   const refreshDisabled = isOffline || isSessionExpired || isRefreshing || isRefreshDisabled;
   const disabledHint = isOffline
     ? "Offline: refreshing weather requires an internet connection."
@@ -86,8 +89,9 @@ export function BeforeYouGoCard({
           Before you go
         </h2>
         <p className="text-sm text-foreground">
-          Check the official Austro Control briefing for MET, NOTAMs, GAFOR, Low-Level SWC and
-          AUP/UUP before flight.
+          Check the official briefing for MET, NOTAMs, GAFOR, Low-Level SWC and AUP/UUP before
+          flight.
+          {hasLink ? null : " This app does not replace the official, legally required briefing."}
         </p>
       </div>
 
@@ -100,28 +104,30 @@ export function BeforeYouGoCard({
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <OfficialBriefingLink />
+      {hasLink || onRefresh ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <OfficialBriefingLink url={officialBriefingUrl} />
 
-        {onRefresh ? (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={refreshDisabled}
-            onClick={onRefresh}
-            className="min-h-11 gap-1.5 px-3.5 text-sm font-semibold"
-          >
-            <RefreshCw
-              className={cn(
-                "size-4 shrink-0",
-                isRefreshing && "animate-spin motion-reduce:animate-none",
-              )}
-              aria-hidden="true"
-            />
-            <span>{isRefreshing ? "Refreshing..." : "Refresh weather"}</span>
-          </Button>
-        ) : null}
-      </div>
+          {onRefresh ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={refreshDisabled}
+              onClick={onRefresh}
+              className="min-h-11 gap-1.5 px-3.5 text-sm font-semibold"
+            >
+              <RefreshCw
+                className={cn(
+                  "size-4 shrink-0",
+                  isRefreshing && "animate-spin motion-reduce:animate-none",
+                )}
+                aria-hidden="true"
+              />
+              <span>{isRefreshing ? "Refreshing..." : "Refresh weather"}</span>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       {disabledHint && onRefresh ? (
         <p className="text-xs text-muted-foreground">{disabledHint}</p>

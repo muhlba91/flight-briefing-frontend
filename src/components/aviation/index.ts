@@ -1,4 +1,3 @@
-export { OFFICIAL_BRIEFING_URL } from "@/components/official-briefing-link";
 export { AerodromeBlock } from "./aerodrome-block";
 export { BeforeYouGoCard } from "./before-you-go-card";
 export { BriefingSkeleton } from "./briefing-skeleton";

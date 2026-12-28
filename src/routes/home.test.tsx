@@ -4,7 +4,6 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { FlightDetail, FlightList, MeResponse } from "@/api";
 import { client } from "@/api/client.gen";
-import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { AuthProvider } from "@/lib/auth";
 import { resetBriefingTrustStore } from "@/lib/briefing-trust";
@@ -33,6 +32,7 @@ const TEST_ME: MeResponse = {
     },
     time_display: "utc",
     theme: "system",
+    official_briefing_url: "https://briefing.example.org",
   },
   has_unverified_aircraft: false,
   default_seed_edition: "2026-12-01-test",
@@ -309,7 +309,7 @@ describe("HomePage", () => {
     );
   });
 
-  test("shows unavailable state with Austro Control link, Not checked, advisory notice, and Retry when offline without cache", async () => {
+  test("shows unavailable state with the official briefing link, Not checked, advisory notice, and Retry when offline without cache", async () => {
     setOnline(false);
 
     client.setConfig({
@@ -329,9 +329,9 @@ describe("HomePage", () => {
     });
     expect(screen.queryByText("Loading flights...")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Official briefing" })).toHaveAttribute(
       "href",
-      OFFICIAL_BRIEFING_URL,
+      "https://briefing.example.org",
     );
     expect(screen.getByLabelText("Not checked")).toBeInTheDocument();
     expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();

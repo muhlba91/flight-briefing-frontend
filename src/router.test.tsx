@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { MeResponse, PersonalMinimaResponse, SettingsPatch } from "@/api";
 import { client } from "@/api/client.gen";
 import { getSettings } from "@/api/sdk.gen";
-import { OFFICIAL_BRIEFING_URL } from "@/components/aviation";
 import { ErrorPage } from "@/components/error-page";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { Toaster, toast } from "@/components/ui/toast";
@@ -279,7 +278,7 @@ describe("Router and AuthenticatedLayout", () => {
     expect(onRedirect).toHaveBeenCalledWith("/api/auth/login?next=%2Fsettings");
   });
 
-  test("renders offline/unreachable first-visit fallback with Austro Control link, Not checked, advisory notice, and Retry", async () => {
+  test("renders offline/unreachable first-visit fallback without a briefing link, with Not checked, advisory notice, and Retry", async () => {
     setOnline(false, { notify: false });
     onlineManager.setOnline(false);
     window.dispatchEvent(new Event("offline"));
@@ -298,10 +297,7 @@ describe("Router and AuthenticatedLayout", () => {
     });
     expect(screen.queryByText("Checking session...")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toHaveAttribute(
-      "href",
-      OFFICIAL_BRIEFING_URL,
-    );
+    expect(screen.queryByRole("link", { name: "Official briefing" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Not checked")).toBeInTheDocument();
     expect(screen.getByText(/live weather, aerodrome data/i)).toBeInTheDocument();
     expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
@@ -553,6 +549,69 @@ describe("screen state of the previous user", () => {
     return { ...view, user, state, confirmSession };
   }
 
+  test("shows the saved briefing link without a reload, and only to its user", async () => {
+    let me: MeResponse = TEST_ME;
+    const patches: SettingsPatch[] = [];
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const { pathname } = new URL(req.url);
+        if (pathname === "/api/me") return jsonResponse(me);
+        if (pathname === "/api/settings") {
+          if (req.method === "PATCH") {
+            const patch: SettingsPatch = JSON.parse(await req.text());
+            patches.push(patch);
+            const settings = { ...me.settings, official_briefing_url: patch.official_briefing_url };
+            me = { ...me, settings };
+          }
+          return jsonResponse(me.settings);
+        }
+        // so that the flight list shows "Before you go"
+        if (pathname === "/api/flights") return jsonResponse({ message: "unavailable" }, 503);
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+    const { testRouter, queryClient } = renderAtPath("/settings");
+    const user = userEvent.setup();
+    const openFlights = async () => {
+      await act(() => testRouter.navigate({ to: "/" }));
+      await screen.findByRole("region", { name: "Before you go" }, { timeout: 10_000 });
+    };
+    const save = async (value: string) => {
+      await act(() => testRouter.navigate({ to: "/settings" }));
+      const field = await screen.findByLabelText("Official briefing link");
+      await user.clear(field);
+      if (value) await user.type(field, value);
+      await user.click(screen.getByRole("button", { name: "Save settings" }));
+      await screen.findByText("Saved");
+    };
+    const link = () => screen.queryByRole("link", { name: "Official briefing" });
+
+    await save("https://briefing.example.org");
+    await openFlights();
+    expect(link()).toHaveAttribute("href", "https://briefing.example.org");
+    expect(link()).toHaveAttribute("rel", "noopener noreferrer");
+
+    await save("");
+    await openFlights();
+    expect(link()).not.toBeInTheDocument();
+
+    await save("https://briefing.example.org");
+    await openFlights();
+    expect(link()).toBeInTheDocument();
+    me = { ...TEST_ME, user_id: "00000000-0000-4000-8000-000000000002" };
+    await act(() => queryClient.refetchQueries({ queryKey: ME_QUERY_KEY }));
+    await screen.findByText(/You are now signed in as/);
+    await screen.findByRole("region", { name: "Before you go" }, { timeout: 10_000 });
+    expect(link()).not.toBeInTheDocument();
+    expect(patches.map((patch) => patch.official_briefing_url)).toEqual([
+      "https://briefing.example.org",
+      null,
+      "https://briefing.example.org",
+    ]);
+  }, 30_000);
+
   test("goes with a switch of the user", async () => {
     const { user, state, confirmSession, testRouter } = await openProfiles();
 
@@ -624,7 +683,7 @@ describe("screen state of the previous user", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("This page could not be shown");
     expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
-    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Official briefing" })).not.toBeInTheDocument();
     expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
   });
 
@@ -645,7 +704,7 @@ describe("screen state of the previous user", () => {
     expect(
       await screen.findByText("Could not reach the briefing server.", {}, { timeout: 3_000 }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Austro Control Flugwetter" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Official briefing" })).not.toBeInTheDocument();
 
     shouldFail = false;
     await user.click(screen.getByRole("button", { name: "Retry" }));

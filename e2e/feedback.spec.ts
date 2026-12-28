@@ -110,6 +110,45 @@ test.describe("on a phone", () => {
     await expect(page).toHaveURL(/\/settings$/);
   });
 
+  test("offers the official briefing and says at its field why a link is refused", async ({
+    page,
+  }) => {
+    await page.route("**/api/settings", (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({
+            status: 422,
+            json: {
+              message: "Unprocessable Entity",
+              messages: [
+                {
+                  severity: "error",
+                  code: "invalid_official_briefing_url",
+                  field: "official_briefing_url",
+                  message: "official_briefing_url must be an https address of at most 2048 bytes",
+                },
+              ],
+            },
+          })
+        : route.fallback(),
+    );
+    await page.goto(`/flights/${STUB_FLIGHT_ID}`);
+
+    const button = page.getByRole("link", { name: "Official briefing" });
+    expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await expectOnScreen(page, [button]);
+
+    await page.goto("/settings");
+    const field = page.getByLabel("Official briefing link");
+    await field.fill("http://briefing.example.org");
+    await page.getByRole("button", { name: "Save settings" }).click();
+
+    await expect(page.getByText(/Enter an https:\/\/ address/)).toBeVisible();
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport();
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(await overflow(page)).toBe(0);
+  });
+
   test("fits the page which could not be loaded", async ({ page }) => {
     await page.route("**/assets/profiles-*.js", (route) => route.abort());
 
@@ -119,7 +158,6 @@ test.describe("on a phone", () => {
     await expectOnScreen(page, [
       page.getByRole("button", { name: "Reload" }),
       page.getByRole("link", { name: "Home" }),
-      page.getByRole("link", { name: "Austro Control Flugwetter" }),
     ]);
   });
 
@@ -134,7 +172,6 @@ test.describe("on a phone", () => {
     await expectOnScreen(page, [
       page.getByRole("button", { name: "Retry" }),
       page.getByRole("button", { name: /sign in/i }),
-      page.getByRole("link", { name: "Austro Control Flugwetter" }),
     ]);
   });
 

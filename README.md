@@ -6,8 +6,7 @@
 This repository is for the web frontend of a briefing assistant for VFR (visual flight rules) flights. The backend lives in [flight-briefing-backend](https://github.com/muhlba91/flight-briefing-backend).
 
 > [!IMPORTANT]
-> The tool is advisory only and never makes a go/no-go decision; that decision is always the pilot's.
-> Official briefing sources (aeronautical information and meteorological services) remain mandatory.
+> Advisory only. Does not replace the official, legally required briefing. Never a go/no-go decision; the pilot-in-command is responsible.
 
 > [!WARNING]
 > This project is AI-generated: AI coding assistants write the code and documentation. Automated checks and AI reviewers examine the changes. The maintainer checks them selectively but **does not review every line or file**, and automated dependency updates are not reviewed. Do not assume a human has verified any particular part.
