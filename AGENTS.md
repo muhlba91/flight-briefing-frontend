@@ -34,7 +34,7 @@ The web frontend of a briefing assistant for VFR (visual flight rules) flights. 
 ## Working Rules
 
 - Write in the owner's style: use the `style-write` skill, from the style guide, before creating a file or text.
-- Work on a branch; `main` takes changes through pull requests, and the owner merges; only automated dependency updates merge by themselves.
+- Work on a branch; `main` takes changes through pull requests, an agent merges only with the owner's approval; only automated dependency updates merge by themselves.
 - `make check` passes before a change is done.
 - The policy allows no `unsafe-inline` or `unsafe-eval`: add no library that injects styles or evaluates code, and no override CSS.
 - Never edit `src/api` by hand.
