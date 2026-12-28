@@ -386,6 +386,9 @@ describe("degradation derived from what the server reports", () => {
 
   function resolve(state: BriefingJobState, ageMs = 0, isOffline = false, refreshFailed = false) {
     const enqueuedAt = new Date(nowMs - ageMs).toISOString();
+    // the latest time seen by an earlier call would move on with the elapsed time, past the 1 ms
+    // before the end of a run
+    resetServerTime();
     return summaryDirection(
       makeSummary({
         briefing_job: makeRun(state, { enqueued_at: enqueuedAt }),
