@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type {
@@ -26,6 +27,12 @@ import { ThemeProvider } from "@/lib/theme";
 import { SettingsPage } from "@/routes/settings";
 import { setOnline } from "@/test/online";
 import { ThemeToggle } from "@/test/theme-toggle";
+
+// the page renders here without a router, which its link to About would need
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: ({ to, ...props }: ComponentProps<"a"> & { to: string }) => <a href={to} {...props} />,
+}));
 
 const INITIAL_SETTINGS: Settings = {
   display_name: "Test Pilot",

@@ -91,6 +91,7 @@ function greenSnapshot(): BriefingSnapshotDetail {
     ],
     not_checked: [],
     references: [],
+    sources: [],
   };
 }
 

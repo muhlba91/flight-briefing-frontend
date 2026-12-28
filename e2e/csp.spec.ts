@@ -137,3 +137,15 @@ test("mobile briefing drawer stays within the policy", async ({ page, findings }
 
   expect(findings).toEqual(clean);
 });
+
+test("the About page stays within the policy", async ({ page, findings }) => {
+  await page.route("**/api/about", (route) =>
+    route.fulfill({ json: { operator_text: "Run for tests.\nContact: nobody@example.test" } }),
+  );
+  await page.goto("/about");
+  await expect(page.getByRole("heading", { name: "Operator" })).toBeVisible();
+  await page.getByRole("link", { name: "Privacy" }).click();
+  await expect(page.getByRole("heading", { name: "Privacy" })).toBeInViewport();
+
+  expect(findings).toEqual(clean);
+});

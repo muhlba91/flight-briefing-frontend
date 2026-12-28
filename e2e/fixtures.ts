@@ -607,6 +607,28 @@ export function makeStubFlightDetail(options?: {
             ]
           : []),
       ],
+      sources: [
+        ...(rating === "unknown"
+          ? []
+          : [
+              {
+                kind: "weather",
+                name: "NOAA Aviation Weather Center",
+                url: "https://aviationweather.gov/",
+                products: ["metar"],
+                fetched_at: "2026-12-26T09:05:00Z",
+                edition: null,
+              },
+            ]),
+        {
+          kind: "aerodromes",
+          name: "Austrian eAIP",
+          url: "https://eaip.austrocontrol.at/",
+          products: [],
+          fetched_at: null,
+          edition: "2026-12-01-stub",
+        },
+      ],
     },
   };
 }
@@ -657,6 +679,7 @@ export async function installDefaultApiStubs(page: Page) {
   });
 
   await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok" } }));
+  await page.route("**/api/about", (route) => route.fulfill({ json: { operator_text: null } }));
   await page.route("**/api/me", (route) =>
     route.fulfill({
       json: {

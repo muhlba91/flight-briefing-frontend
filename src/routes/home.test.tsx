@@ -243,6 +243,7 @@ describe("HomePage", () => {
         ],
         not_checked: [],
         references: [],
+        sources: [],
       },
     };
 

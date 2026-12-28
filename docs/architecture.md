@@ -1,6 +1,6 @@
 # Architecture
 
-The frontend is an installable React and TypeScript single-page app under a strict Content Security Policy. It provides OIDC session handling, Settings, Aircraft & Profiles management, reference aerodrome browsing, single-aerodrome Quick Check creation, the import of SkyDemon routes, briefing run progress, briefing pack rendering, editing of flights, and an activity list of recent runs while weather fetching and rating calculations stay in the backend.
+The frontend is an installable React and TypeScript single-page app under a strict Content Security Policy. It provides OIDC session handling, Settings, Aircraft & Profiles management, reference aerodrome browsing, single-aerodrome Quick Check creation, the import of SkyDemon routes, briefing run progress, briefing pack rendering, editing of flights, an activity list of recent runs and an About page, while weather fetching and rating calculations stay in the backend.
 
 ## Overview
 
@@ -133,6 +133,13 @@ A route flight is rated at its departure, destination and alternate only, and th
 - On the page, a 401 adds no message to the session banner. When the session has expired and there is no list to show, the page says that signing in loads the checks. It calls a list empty only when the last read did not fail. A cancel which did not go through offline or with any other error says that the check is, or may be, still running.
 - "Retry" is offered on a failed, timed out or canceled run which is the newest of its flight, but not after `aerodrome_not_found`. The "Retry" dialog stays open until the server has answered.
 - `Deleted within 24 h` marks a run whose `retain_until` is less than 24 h ahead by the server's clock, except the last failed or expired run of a flight, which the backend keeps until a later run ends with a result or the flight is changed.
+
+## About Page and Sources
+
+- `/about` (`src/routes/about.tsx`) is outside the signed-in layout and imported like the sign-in page. It renders in the app shell only while the session is `authenticated` or `session-expired`, otherwise in a public frame with "Back to sign in", which is left out while the session is checked. "About" and "Privacy" jump to the sections. When a session ends there, the app goes to `/login`, and when another user is found signed in, to `/`.
+- Its texts are fixed, so it is complete offline. Only the operator text comes from the public `GET /api/about`, shown as plain text and left out when empty; a failed read says so. The aerodrome line names no origin or edition of the reference data, signed in or out, as an operator may load other data or none.
+- It is linked from the sign-in card, from the sidebar and, on narrow screens, from the end of Settings.
+- A shown briefing ends with its `sources` (`src/components/aviation/sources-block.tsx`), one row for each kind of data which it used.
 
 ## Themes, Time Display and Workspace Views
 

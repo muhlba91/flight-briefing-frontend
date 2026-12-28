@@ -72,6 +72,7 @@ function quickFlight(): FlightDetail {
       ],
       not_checked: [],
       references: [],
+      sources: [],
     },
   };
 }
