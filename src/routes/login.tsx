@@ -120,8 +120,8 @@ export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPat
             <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <div className="flex flex-col items-start">
               <div role="alert">
-                <p>You are signed out on this device.</p>
-                <p>The server could not be told yet.</p>
+                <p className="font-semibold">You are signed out on this device.</p>
+                <p className="font-semibold">The server could not be told yet.</p>
                 <p className="mt-1.5 text-xs text-foreground">
                   Clear browser cookies on a shared device.
                 </p>

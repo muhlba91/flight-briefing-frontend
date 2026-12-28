@@ -19,6 +19,7 @@ import {
   type FlightPatch,
   type FlightSummary,
   getBriefingStatus,
+  type RefreshFailure,
   refreshFlight,
   updateFlight,
 } from "@/api";
@@ -855,9 +856,64 @@ export async function readAfterUnclearSave(flightId: string, queryClient: QueryC
   }
 }
 
+function isLater(job: BriefingJob, known: BriefingJob | null): boolean {
+  return !known || Date.parse(job.enqueued_at) > Date.parse(known.enqueued_at);
+}
+
+// whether there may be a briefing from after the known run: a listed one has succeeded since, or
+// nothing says how the followed one ended
+function mayBeBriefedSince(
+  items: readonly BriefingJobListItem[],
+  flightId: string,
+  known: BriefingJob | null,
+): boolean {
+  const jobs = items.filter((item) => item.flight.id === flightId).map((item) => item.job);
+  return (
+    (isActiveRun(known) && !jobs.some((job) => job.id === known?.id)) ||
+    jobs.some(
+      (job) =>
+        job.state === "succeeded" &&
+        (isLater(job, known) || (job.id === known?.id && known.state !== "succeeded")),
+    )
+  );
+}
+
+// a failed refresh of the shown briefing, as the server will report it
+function listedRefreshFailure(
+  report: FlightReport,
+  job: BriefingJob,
+  isBriefedSince: boolean,
+): RefreshFailure | null {
+  if (job.trigger !== "refresh" || report.snapshotId === null || isBriefedSince) {
+    return null;
+  }
+  return job.finished_at
+    ? { failed_at: job.finished_at, error_code: job.state === "expired" ? null : job.error_code }
+    : null;
+}
+
+// the newest listed run which failed without the app knowing of it, also the followed one
+function findNewFailure(
+  items: readonly BriefingJobListItem[],
+  flightId: string,
+  known: BriefingJob | null,
+): BriefingJob | undefined {
+  return items.find(
+    ({ flight, job }) =>
+      flight.id === flightId &&
+      isFailedRun(job) &&
+      (isLater(job, known) || (job.id === known?.id && known.state !== job.state)),
+  )?.job;
+}
+
 // Taken in before the flight is read, so that no view shows the old rating meanwhile. The sequence
 // stays, so that the server's next answer replaces this one.
-function takeInEnded(run: Run, report: FlightReport, job: BriefingJob): boolean {
+function takeInEnded(
+  run: Run,
+  report: FlightReport,
+  job: BriefingJob,
+  isBriefedSince: boolean,
+): boolean {
   const known = report.job;
   const isSameRun = known?.id === job.id;
   // the list may be the older answer
@@ -867,7 +923,8 @@ function takeInEnded(run: Run, report: FlightReport, job: BriefingJob): boolean 
   }
   const hasFailed = isFailedRun(job);
   // otherwise there may be a briefing which is not shown yet
-  const isSnapshotKept = hasFailed || (job.state === "canceled" && isSameRun);
+  const isSnapshotKept = (hasFailed && !isBriefedSince) || (job.state === "canceled" && isSameRun);
+  const failure = hasFailed ? listedRefreshFailure(report, job, isBriefedSince) : null;
   stopTimers(run);
   run.readAgain.clear();
   setView(run, {
@@ -876,8 +933,7 @@ function takeInEnded(run: Run, report: FlightReport, job: BriefingJob): boolean 
       ...report,
       job,
       refreshFailed: hasFailed || report.refreshFailed,
-      // only an answer about the flight confirms that this run failed as a refresh
-      refreshFailure: hasFailed ? null : report.refreshFailure,
+      refreshFailure: hasFailed ? failure : report.refreshFailure,
       snapshotId: isSnapshotKept ? report.snapshotId : null,
     },
   });
@@ -892,6 +948,7 @@ export function reloadEndedRuns(
 ): void {
   const seen = new Set<string>();
   const outdated: string[] = [];
+  let isFailureTaken = false;
   for (const { flight } of items) {
     raiseVersionFloor(flight.id, flight.version_floor);
   }
@@ -917,13 +974,35 @@ export function reloadEndedRuns(
       if (job.id === report.job?.id) {
         confirm(run);
         check(flight.id, run);
+      } else if (isLater(job, report.job)) {
+        // started elsewhere; a briefing from a run in between is not shown yet
+        const isBriefedSince = mayBeBriefedSince(items, flight.id, report.job);
+        const failed = findNewFailure(items, flight.id, report.job);
+        adopt(run, {
+          ...report,
+          job,
+          snapshotId: isBriefedSince ? null : report.snapshotId,
+          ...(failed && {
+            refreshFailed: true,
+            refreshFailure: listedRefreshFailure(report, failed, isBriefedSince),
+          }),
+        });
+        confirm(run);
+        check(flight.id, run);
+        if (isBriefedSince || failed) {
+          outdated.push(flight.id);
+          isFailureTaken ||= Boolean(failed);
+        }
       }
-    } else if (takeInEnded(run, report, job)) {
+    } else if (takeInEnded(run, report, job, mayBeBriefedSince(items, flight.id, report.job))) {
       outdated.push(flight.id);
+      isFailureTaken ||= isFailedRun(job) && Boolean(run.view.report?.refreshFailure);
     }
   }
   if (outdated.length) {
-    void reloadFlights(outdated, queryClient);
+    // a confirmed failure ends no GREEN, so a lost read has to
+    const read = isFailureTaken ? readAndRecord : reloadFlights;
+    void read(outdated, queryClient);
   }
 }
 
@@ -1523,6 +1602,30 @@ export async function requestRefresh(flightId: string, queryClient: QueryClient)
   stopFlightRetrying(flightId);
   await storeSavedFlight(queryClient, answer.flight, readNumber);
   return answer;
+}
+
+// on a return to the tab, whatever their age: the list, also while not shown, and an open flight
+export function readFlightsAgain(queryClient: QueryClient): void {
+  void queryClient.refetchQueries({
+    queryKey: FLIGHTS_QUERY_KEY,
+    predicate: (query) => query.queryKey.length === 1 || query.isActive(),
+  });
+}
+
+// for a return to the tab whose reads could not be made
+export function recordUnreadFlights(queryClient: QueryClient): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: FLIGHTS_QUERY_KEY })) {
+    const flightId = query.queryKey[1];
+    if (query.queryKey.length === 1 && query.state.data !== undefined) {
+      recordListOnlineFailure("Could not load your flights.");
+    } else if (
+      typeof flightId === "string" &&
+      query.isActive() &&
+      getFlightFailureState(flightId)?.kind !== "not_found"
+    ) {
+      recordFlightOnlineFailure(flightId, "error", "Could not load the briefing from the server.");
+    }
+  }
 }
 
 // after a delete whose result is not certain; the flight itself is not read, as its page may show the dialog
