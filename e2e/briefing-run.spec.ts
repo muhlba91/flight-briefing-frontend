@@ -86,7 +86,7 @@ test("cancels a first check", async ({ page, findings }) => {
   expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
-test("degrades a failed refresh, also after a reload", async ({ page, findings }) => {
+test("keeps GREEN and notes a failed refresh, also after a reload", async ({ page, findings }) => {
   let flight = greenFlight();
   let isFinished = false;
   await page.route("**/api/flights/*", (route) => route.fulfill({ json: flight }));
@@ -102,8 +102,16 @@ test("degrades a failed refresh, also after a reload", async ({ page, findings }
       });
     }
     const job = { ...makeStubRun("failed"), id };
-    flight = { ...flight, briefing_job: job, refresh_failed: true, briefing_sequence: 3 };
-    return route.fulfill({ json: makeStubStatus(job, SNAPSHOT_ID, true, 3) });
+    const status = makeStubStatus(job, SNAPSHOT_ID, true, 3);
+    const { refresh_failed, refresh_failure } = status;
+    flight = {
+      ...flight,
+      briefing_job: job,
+      refresh_failed,
+      refresh_failure,
+      briefing_sequence: 3,
+    };
+    return route.fulfill({ json: status });
   });
   await page.goto(FLIGHT_URL);
   await expect(summaryRating(page)).toContainText("● GREEN");
@@ -112,12 +120,13 @@ test("degrades a failed refresh, also after a reload", async ({ page, findings }
 
   await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
   isFinished = true;
-  await expect(page.getByText(/Could not refresh the briefing\. Showing/)).toBeVisible();
-  await expect(page.getByText("● GREEN")).toHaveCount(0);
+  const note = page.getByText(/Refresh failed at .* The weather service could not be reached\./);
+  await expect(note).toBeVisible();
+  await expect(summaryRating(page)).toContainText("● GREEN");
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
-  await expect(page.getByText("● GREEN")).toHaveCount(0);
+  await expect(note).toBeVisible();
+  await expect(summaryRating(page)).toContainText("● GREEN");
   expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 

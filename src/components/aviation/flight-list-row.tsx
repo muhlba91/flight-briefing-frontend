@@ -6,7 +6,12 @@ import type { ChangedProfile, FlightDetail, FlightSummary } from "@/api";
 import { Button } from "@/components/ui/button";
 import { serverNowMs } from "@/lib/api-client";
 import { isolate } from "@/lib/bidi";
-import { resultUnknownReason, useBriefingRun, withoutReplaced } from "@/lib/briefing-runs";
+import {
+  isRunFollowed,
+  resultUnknownReason,
+  useBriefingRun,
+  withoutReplaced,
+} from "@/lib/briefing-runs";
 import {
   isActiveRun,
   isFailedRun,
@@ -20,6 +25,7 @@ import { useIsOffline } from "@/lib/online";
 import { type TimeDisplay, tryFormatAviationDateTime, tryFormatAviationTime } from "@/lib/time";
 
 import { DirectionChip } from "./rating-chip";
+import { RefreshFailureRowNote } from "./refresh-failure-note";
 
 interface FlightListRowProps {
   flight: FlightSummary;
@@ -45,6 +51,7 @@ function describeStaleness(
   isOffline: boolean,
   isGreen: boolean,
 ): string | null {
+  // an unconfirmed failure or a run in doubt
   if (trust.failureSource === "refresh") {
     return "Refresh failed";
   }
@@ -57,6 +64,10 @@ function describeStaleness(
   }
   if (trust.isReadDue && trust.bannerMode !== "session_expired") {
     return isOffline ? "Changes not checked" : "Checking changes";
+  }
+  // changed data is named first; a confirmed failure comes before "Refresh due"
+  if (trust.refreshFailure) {
+    return "Refresh failed";
   }
   return isGreen && trust.isStale && !trust.forceStale && !hasDeparted ? "Refresh due" : null;
 }
@@ -130,6 +141,7 @@ export function FlightListRow({
     runLabel === "Could not update" ||
     runLabel === "Could not check" ||
     runLabel === "Result unknown";
+  const refreshFailure = isRunFollowed(run, trust.isRunInDoubt) ? null : trust.refreshFailure;
   const title = formatFlightTitle(flight);
   const etdLabel = tryFormatAviationDateTime(flight.etd_utc, timeDisplay);
   const routeEnds = formatRouteEnds(flight);
@@ -138,67 +150,78 @@ export function FlightListRow({
     <Link
       to="/flights/$flightId"
       params={{ flightId: flight.id }}
-      className="group flex min-h-14 min-w-0 flex-1 items-center gap-3 bg-card px-3 py-2.5 transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-ring"
+      className="group block min-w-0 flex-1 bg-card transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-ring"
     >
-      {effective ? (
-        <span
-          className="rating-rail shrink-0 self-stretch"
-          data-rating={effective.rating}
-          aria-hidden="true"
-        />
-      ) : null}
-      <div className="min-w-0 flex-1">
-        <p dir="auto" className="text-sm font-semibold wrap-anywhere text-foreground">
-          {title}
-        </p>
-        <p className="mt-0.5 font-mono text-xs wrap-anywhere text-muted-foreground">
-          {(routeEnds ? [routeEnds, etdLabel] : [etdLabel, isolate(flight.registration ?? "")])
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-        {effective?.isClockBehind ? (
-          <p className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-destructive">
-            <Clock className="size-3 shrink-0" aria-hidden="true" />
-            <span>Device clock behind server</span>
-          </p>
+      <div className="flex min-h-14 items-center gap-3 px-3 py-2.5">
+        {effective ? (
+          <span
+            className="rating-rail shrink-0 self-stretch"
+            data-rating={effective.rating}
+            aria-hidden="true"
+          />
         ) : null}
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        <div className="flex flex-col items-end gap-0.5">
-          {effective ? (
-            <DirectionChip
-              rating={effective.rating}
-              subType={effective.subType}
-              hasExceedsRed={effective.hasExceedsRed}
-              variant="compact"
-            />
-          ) : runLabel ? null : (
-            <span className="font-mono text-xs text-muted-foreground">
-              {`ETD ${tryFormatAviationTime(flight.etd_utc, timeDisplay)}`}
-            </span>
-          )}
-          {runLabel ? (
-            <span
-              className={cn(
-                "flex items-center gap-1 text-xs whitespace-nowrap",
-                isProblem ? "font-semibold text-foreground" : "text-muted-foreground",
-              )}
-            >
-              {isSpinning ? (
-                <RefreshCw
-                  className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-              ) : null}
-              {runLabel}
-            </span>
+        <div className="min-w-0 flex-1">
+          <p dir="auto" className="text-sm font-semibold wrap-anywhere text-foreground">
+            {title}
+          </p>
+          <p className="mt-0.5 font-mono text-xs wrap-anywhere text-muted-foreground">
+            {(routeEnds ? [routeEnds, etdLabel] : [etdLabel, isolate(flight.registration ?? "")])
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {effective?.isClockBehind ? (
+            <p className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-destructive">
+              <Clock className="size-3 shrink-0" aria-hidden="true" />
+              <span>Device clock behind server</span>
+            </p>
           ) : null}
         </div>
-        <ChevronRight
-          className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-          aria-hidden="true"
-        />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex flex-col items-end gap-0.5">
+            {effective ? (
+              <DirectionChip
+                rating={effective.rating}
+                subType={effective.subType}
+                hasExceedsRed={effective.hasExceedsRed}
+                variant="compact"
+              />
+            ) : runLabel ? null : (
+              <span className="font-mono text-xs text-muted-foreground">
+                {`ETD ${tryFormatAviationTime(flight.etd_utc, timeDisplay)}`}
+              </span>
+            )}
+            {runLabel ? (
+              <span
+                className={cn(
+                  "flex items-center gap-1 text-xs whitespace-nowrap",
+                  isProblem ? "font-semibold text-foreground" : "text-muted-foreground",
+                )}
+              >
+                {isSpinning ? (
+                  <RefreshCw
+                    className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                {runLabel}
+              </span>
+            ) : null}
+          </div>
+          <ChevronRight
+            className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+            aria-hidden="true"
+          />
+        </div>
       </div>
+      {refreshFailure ? (
+        <RefreshFailureRowNote
+          failure={refreshFailure}
+          reportsAt={flight.oldest_input_at}
+          briefedAt={flight.latest_snapshot_created_at}
+          nowMs={serverNowMs(deviceNow.getTime())}
+          timeDisplay={timeDisplay}
+        />
+      ) : null}
     </Link>
   );
 

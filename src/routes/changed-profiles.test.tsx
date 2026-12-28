@@ -39,6 +39,7 @@ function greenFlight(overrides?: Partial<FlightDetail>): FlightDetail {
     briefing_job: null,
     refreshing: false,
     refresh_failed: false,
+    refresh_failure: null,
     changed_profiles: [],
     briefing_sequence: 1,
     version_floor: 0,

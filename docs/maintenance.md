@@ -38,6 +38,7 @@ Files in this repository that require manual upkeep when contracts, security hea
 - **Token groups:**
   - **Surfaces and neutral chrome:** `--background`, `--foreground`, `--card`, `--surface-subtle`, `--instrument-bg`, `--instrument-link`, `--primary`, `--muted-foreground`, `--border`, `--border-strong` and `--border-soft`.
   - **Rating colors:** `--rating-green-*`, `--rating-amber-*`, `--rating-red-*`, `--rating-purple-*` and `--rating-unknown-*`, plus `--zone-safe`, `--zone-amber`, `--xbar-amber-dot` and `--xbar-red-hatch` for SVG instruments.
+  - **Warning tone:** `--warning-bg`, `--warning-border` and `--warning-text`, for the note and the triangle of a failed refresh only; never for a rating.
   - **Awareness notes and map palette:** `--note`, `--note-heading`, `--info-border`, `--info-icon`, `--info-bg`, `--star` and `--map-*` (hex values because MapLibre GL cannot parse `oklch`).
 - **Why it matters:** rating colors communicate flight-safety status and must stay isolated from neutral buttons, banners and navigation chrome. Links and text inside instrument wells (`--instrument-bg`) sit on a tinted background that requires higher contrast than `--card`.
 - **Who updates it and when:** the author of any visual or theme change updates both `:root` and `.dark` together and exposes new variables in `@theme inline`.
@@ -45,4 +46,4 @@ Files in this repository that require manual upkeep when contracts, security hea
   - Never use raw Tailwind palette utilities (`bg-green-*`, `text-red-*`, `border-amber-*`) in components; always reference semantic tokens.
   - Maintain WCAG AA contrast of at least 4.5:1 for normal text and 3:1 for large text or UI graphics in both light and dark themes. Specifically, `--instrument-link` (`#0852a8` on `#d9e4f0` in light mode, 5.86:1; `#69cbff` on `#060a10` in dark mode, 10.95:1) exists because `--primary` falls below 4.5:1 on light `--instrument-bg`.
   - Keep `--map-*` values in hex or RGB rather than `oklch`.
-- **What catches mistakes:** Biome enforces valid CSS and Tailwind directives (`make lint-code`), component tests verify semantic classes such as `text-instrument-link`, and `scripts/tokens-contrast.test.mjs` (run by `yarn test`) checks the contrast of the destructive and primary tokens in both themes. The contrast of other tokens is checked in browser review.
+- **What catches mistakes:** Biome enforces valid CSS and Tailwind directives (`make lint-code`), component tests verify semantic classes such as `text-instrument-link`, and `scripts/tokens-contrast.test.mjs` (run by `yarn test`) checks the contrast of the destructive, primary and warning tokens in both themes. The contrast of other tokens is checked in browser review.

@@ -158,6 +158,7 @@ function makeFlightDetail(overrides?: Partial<FlightDetail>): FlightDetail {
     briefing_job: null,
     refreshing: false,
     refresh_failed: false,
+    refresh_failure: null,
     changed_profiles: [],
     briefing_sequence: 1,
     version_floor: 0,
@@ -228,6 +229,15 @@ afterEach(() => {
 // the first chip of the summary is the rating of the flight, the others count findings
 function summaryRating() {
   return screen.getByRole("region", { name: "Briefing summary" }).querySelector("[data-rating]");
+}
+
+// the status of the page besides the region which waits for a failed refresh
+function pageStatus(): HTMLElement {
+  const [status, ...others] = screen
+    .getAllByRole("status")
+    .filter((element) => element.dataset.slot !== "refresh-failure-region");
+  expect(others).toEqual([]);
+  return status;
 }
 
 describe("FlightBriefingPage", () => {
@@ -1609,7 +1619,7 @@ describe("FlightBriefingPage", () => {
 
     // (a) while Refresh is pending, focus must not drop to document.body
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("Refreshing");
+      expect(pageStatus()).toHaveTextContent("Refreshing");
     });
     expect(document.activeElement).not.toBe(document.body);
 
@@ -1775,7 +1785,7 @@ describe("FlightBriefingPage", () => {
 
     // Stage 1 (0s): disabled button has visible "Marking...", status is sr-only so text is not duplicated visually
     expect(screen.getByRole("button", { name: "Marking..." })).toBeDisabled();
-    const status = screen.getByRole("status");
+    const status = pageStatus();
     expect(status).toHaveClass("sr-only");
     expect(status).toHaveTextContent("Marking...");
     expect(status).not.toHaveTextContent("Still working, this can take up to 30 seconds.");
@@ -1788,7 +1798,7 @@ describe("FlightBriefingPage", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    const slowStatus = screen.getByRole("status");
+    const slowStatus = pageStatus();
     expect(slowStatus).not.toHaveClass("sr-only");
     expect(slowStatus).toHaveTextContent("Still working, this can take up to 30 seconds.");
     expect(screen.getAllByText("Marking...").filter((el) => !el.closest(".sr-only"))).toHaveLength(
@@ -1856,7 +1866,7 @@ describe("FlightBriefingPage", () => {
 
     // Stage 1 (0s): disabled button has visible "Removing mark...", status is sr-only so text is not duplicated visually
     expect(screen.getByRole("button", { name: "Removing mark..." })).toBeDisabled();
-    const status = screen.getByRole("status");
+    const status = pageStatus();
     expect(status).toHaveClass("sr-only");
     expect(status).toHaveTextContent("Removing mark...");
     expect(status).not.toHaveTextContent("Still working, this can take up to 30 seconds.");
@@ -1869,7 +1879,7 @@ describe("FlightBriefingPage", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    const slowStatus = screen.getByRole("status");
+    const slowStatus = pageStatus();
     expect(slowStatus).not.toHaveClass("sr-only");
     expect(slowStatus).toHaveTextContent("Still working, this can take up to 30 seconds.");
     expect(

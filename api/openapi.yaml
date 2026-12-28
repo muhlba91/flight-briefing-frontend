@@ -34,7 +34,7 @@ paths:
         - name: next
           in: query
           required: false
-          description: Optional relative path to redirect to after login
+          description: Optional relative path to redirect to after login; `/api`, `/login`, a path below them, a path with `%2F` or a value longer than 1024 bytes leads to `/`
           schema:
             type: string
       responses:
@@ -176,6 +176,9 @@ paths:
     get:
       operationId: listStationPins
       summary: List the user's weather station pins
+      description: >-
+        Per aerodrome, the user's own pins or otherwise the current seed defaults. The `id` of a default pin is
+        the same for all users and changes with each seed edition.
       parameters:
         - name: aerodrome_icao
           in: query
@@ -2709,6 +2712,7 @@ components:
           nullable: true
         points:
           type: array
+          description: A point with tas_kt needs pressure_alt_ft from -2000 to 60000.
           items:
             type: object
             additionalProperties: true
@@ -3773,6 +3777,7 @@ components:
         - inputs_changed
         - internal_error
         - lease_expired
+        - weather_unavailable
         - worker_shutdown
 
     BriefingJobStage:
@@ -3863,6 +3868,22 @@ components:
         progress:
           $ref: "#/components/schemas/BriefingJobProgress"
 
+    RefreshFailure:
+      type: object
+      description: the failed or expired run behind `refresh_failed`
+      required:
+        - failed_at
+        - error_code
+      properties:
+        failed_at:
+          type: string
+          format: date-time
+        error_code:
+          nullable: true
+          description: null for an expired run
+          allOf:
+            - $ref: "#/components/schemas/BriefingJobErrorCode"
+
     BriefingStatus:
       type: object
       required:
@@ -3870,6 +3891,7 @@ components:
         - latest_snapshot_id
         - refreshing
         - refresh_failed
+        - refresh_failure
         - briefing_sequence
         - version_floor
         - briefing_job
@@ -3887,8 +3909,14 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
-            `green` must not be shown until then
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
+            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            The app keeps a `green` after a failed run once frontend issue #72 is merged
+        refresh_failure:
+          nullable: true
+          description: set exactly when `refresh_failed` is true
+          allOf:
+            - $ref: "#/components/schemas/RefreshFailure"
         version_floor:
           $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:
@@ -4000,9 +4028,10 @@ components:
     ChangedProfiles:
       type: array
       description: >-
-        Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty
-        without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not
-        empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+        Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`,
+        `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of
+        the flight while the list is not empty, also while a refresh runs. The list can change without a new
+        `briefing_sequence`.
       items:
         $ref: "#/components/schemas/ChangedProfile"
 
@@ -4011,10 +4040,13 @@ components:
       description: >-
         `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default
         values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for
-        a flight without a registration.
+        a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled
+        seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts
+        too. An extended end date is not reported.
       enum:
         - personal_minima
         - aircraft
+        - reference_data
 
     FlightSummary:
       type: object
@@ -4028,6 +4060,7 @@ components:
         - briefing_job
         - refreshing
         - refresh_failed
+        - refresh_failure
         - briefing_sequence
         - version_floor
         - changed_profiles
@@ -4133,8 +4166,14 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
-            `green` must not be shown until then
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
+            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            The app keeps a `green` after a failed run once frontend issue #72 is merged
+        refresh_failure:
+          nullable: true
+          description: set exactly when `refresh_failed` is true
+          allOf:
+            - $ref: "#/components/schemas/RefreshFailure"
         version_floor:
           $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:
@@ -4170,6 +4209,7 @@ components:
         - briefing_job
         - refreshing
         - refresh_failed
+        - refresh_failure
         - briefing_sequence
         - version_floor
         - changed_profiles
@@ -4265,8 +4305,14 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
-            `green` must not be shown until then
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
+            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            The app keeps a `green` after a failed run once frontend issue #72 is merged
+        refresh_failure:
+          nullable: true
+          description: set exactly when `refresh_failed` is true
+          allOf:
+            - $ref: "#/components/schemas/RefreshFailure"
         version_floor:
           $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:

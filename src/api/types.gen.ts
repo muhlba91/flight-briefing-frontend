@@ -577,6 +577,9 @@ export type AircraftCruiseProfile = {
     fuel_flow_l_h?: number | null;
     fuel_flow_skydemon_l_h?: number | null;
     note?: string | null;
+    /**
+     * A point with tas_kt needs pressure_alt_ft from -2000 to 60000.
+     */
     points?: Array<{
         [key: string]: unknown;
     }>;
@@ -987,7 +990,7 @@ export type SnapshotChangeItem = {
 
 export type BriefingJobState = 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'expired';
 
-export type BriefingJobErrorCode = 'aerodrome_not_found' | 'inputs_changed' | 'internal_error' | 'lease_expired' | 'worker_shutdown';
+export type BriefingJobErrorCode = 'aerodrome_not_found' | 'inputs_changed' | 'internal_error' | 'lease_expired' | 'weather_unavailable' | 'worker_shutdown';
 
 export type BriefingJobStage = 'queued' | 'preparing' | 'fetching' | 'evaluating';
 
@@ -1018,14 +1021,29 @@ export type BriefingJob = {
     progress: BriefingJobProgress;
 };
 
+/**
+ * the failed or expired run behind `refresh_failed`
+ */
+export type RefreshFailure = {
+    failed_at: string;
+    /**
+     * null for an expired run
+     */
+    error_code: BriefingJobErrorCode | null;
+};
+
 export type BriefingStatus = {
     flight_id: string;
     latest_snapshot_id: string | null;
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
      */
     refresh_failed: boolean;
+    /**
+     * set exactly when `refresh_failed` is true
+     */
+    refresh_failure: RefreshFailure | null;
     version_floor: VersionFloor;
     /**
      * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
@@ -1085,14 +1103,14 @@ export type BriefingRunAccepted = {
 export type VersionFloor = number;
 
 /**
- * Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+ * Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
  */
 export type ChangedProfiles = Array<ChangedProfile>;
 
 /**
- * `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration.
+ * `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts too. An extended end date is not reported.
  */
-export type ChangedProfile = 'personal_minima' | 'aircraft';
+export type ChangedProfile = 'personal_minima' | 'aircraft' | 'reference_data';
 
 export type FlightSummary = {
     changed_profiles: ChangedProfiles;
@@ -1139,9 +1157,13 @@ export type FlightSummary = {
      */
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
      */
     refresh_failed: boolean;
+    /**
+     * set exactly when `refresh_failed` is true
+     */
+    refresh_failure: RefreshFailure | null;
     version_floor: VersionFloor;
     /**
      * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
@@ -1199,9 +1221,13 @@ export type FlightDetail = {
      */
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
      */
     refresh_failed: boolean;
+    /**
+     * set exactly when `refresh_failed` is true
+     */
+    refresh_failure: RefreshFailure | null;
     version_floor: VersionFloor;
     /**
      * rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
@@ -1316,7 +1342,7 @@ export type AuthLoginData = {
     path?: never;
     query?: {
         /**
-         * Optional relative path to redirect to after login
+         * Optional relative path to redirect to after login; `/api`, `/login`, a path below them, a path with `%2F` or a value longer than 1024 bytes leads to `/`
          */
         next?: string;
     };
