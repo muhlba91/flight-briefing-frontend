@@ -179,7 +179,7 @@ export function AboutPage() {
             </li>
             <li>
               Your flights: names, descriptions, times, aerodromes, aircraft, cruise settings,
-              briefings with their earlier versions, and briefing marks
+              altitudes you typed, briefings with their earlier versions, and briefing marks
             </li>
             <li>
               The route files you upload, complete and unchanged, with everything SkyDemon wrote

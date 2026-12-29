@@ -8,6 +8,7 @@ import type {
   SnapshotAerodrome,
   SubjectRole,
 } from "../api/types.gen.ts";
+import type { EndedPreview } from "../lib/route-preview.ts";
 
 export const ROUTE_FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
 
@@ -54,6 +55,7 @@ export function makeRoute(overrides?: Partial<FlightRoute>): FlightRoute {
       {
         seq: 1,
         altitude_ft: 2500,
+        altitude_typed: false,
         altitude_ref: "amsl",
         distance_nm: 3.46,
         course_deg: 10,
@@ -62,6 +64,7 @@ export function makeRoute(overrides?: Partial<FlightRoute>): FlightRoute {
       {
         seq: 2,
         altitude_ft: 9500,
+        altitude_typed: false,
         altitude_ref: "fl",
         distance_nm: 105.5,
         course_deg: 10,
@@ -89,12 +92,13 @@ export function makeRoute(overrides?: Partial<FlightRoute>): FlightRoute {
 }
 
 // the answer of the preview for the invented route, with its ETD and aircraft from the file
-export function makePreview(overrides?: Partial<RoutePreview>): RoutePreview {
+export function makePreview(overrides?: Partial<RoutePreview>): EndedPreview {
   const route = makeRoute();
-  return {
+  const preview: RoutePreview = {
     ...route,
     name: "Alpha - Bravo",
     name_from_file: true,
+    last_point_required: false,
     departure: route.points[0] as RoutePreview["departure"],
     destination: route.points[2] as RoutePreview["destination"],
     etd_utc: "2026-12-26T10:00:00Z",
@@ -109,6 +113,7 @@ export function makePreview(overrides?: Partial<RoutePreview>): RoutePreview {
     warnings: [],
     ...overrides,
   };
+  return preview as EndedPreview;
 }
 
 export function makeAerodrome(

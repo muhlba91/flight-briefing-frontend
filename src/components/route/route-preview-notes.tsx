@@ -1,7 +1,8 @@
-import type { RoutePreview, RouteWarning, RouteWarningCode } from "@/api";
+import type { RouteWarning, RouteWarningCode } from "@/api";
 import { RouteNote } from "@/components/route/route-note";
 import { isolate } from "@/lib/bidi";
 import { placeLabel } from "@/lib/flights";
+import type { EndedPreview } from "@/lib/route-preview";
 
 interface Note {
   title: string;
@@ -22,6 +23,7 @@ const TITLES: Partial<Record<RouteWarningCode, string>> = {
   invalid_name: "Name not used",
   reference_data_not_current: "Aerodrome data not current",
   ambiguous_aerodrome: "Aerodrome not certain",
+  last_point_replaced: "Your answer was not used",
 };
 
 function sentence(text: string): string {
@@ -39,7 +41,7 @@ function label(place: Parameters<typeof placeLabel>[0]): string {
   return isolate(placeLabel(place) ?? "The aerodrome");
 }
 
-function missingData(preview: RoutePreview): Note[] {
+function missingData(preview: EndedPreview): Note[] {
   const notes = [
     ["departure", preview.departure],
     ["destination", preview.destination],
@@ -62,14 +64,14 @@ function missingData(preview: RoutePreview): Note[] {
     : ends;
 }
 
-// the departure time is not among them, as its field says what is wrong with it
-function describeNotes(preview: RoutePreview): Note[] {
+// the departure time and the altitudes are not among them, as their fields say what is wrong
+function describeNotes(preview: EndedPreview): Note[] {
   const missing = missingData(preview);
   let isMissingSaid = false;
   return preview.warnings.flatMap((warning): Note[] => {
     const { code } = warning;
     const own = describeWarning(warning);
-    if (code === "missing_etd" || code === "etd_in_past") {
+    if (code === "missing_etd" || code === "etd_in_past" || code === "missing_altitude") {
       return [];
     }
     if (code === "unknown_aerodrome" && missing.length > 0) {
@@ -98,7 +100,7 @@ function describeNotes(preview: RoutePreview): Note[] {
       return [
         {
           title: own.title,
-          text: `${isolate(registration)} from the file is not one of your active aircraft. ${selected}`,
+          text: `${isolate(registration)} from the .flightplan file is not one of your active aircraft. ${selected}`,
         },
       ];
     }
@@ -106,7 +108,7 @@ function describeNotes(preview: RoutePreview): Note[] {
   });
 }
 
-export function RoutePreviewNotes({ preview }: { preview: RoutePreview }) {
+export function RoutePreviewNotes({ preview }: { preview: EndedPreview }) {
   // by what they say, so that the same note twice is shown once
   const notes = new Map(describeNotes(preview).map((note) => [`${note.title}:${note.text}`, note]));
   return [...notes].map(([key, note]) => <RouteNote key={key} {...note} />);

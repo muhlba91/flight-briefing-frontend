@@ -24,11 +24,11 @@ describe("a preview which answers after the page was left", () => {
     );
     client.setConfig({ baseUrl: window.location.origin, fetch });
     const onAnswer = vi.fn();
-    const onFailure = vi.fn(() => ({ flightplan_xml: "again" }));
+    const onFailure = vi.fn(() => ({ gpx_xml: "again" }));
     const { result, unmount } = renderHook(() => useRoutePreview(onAnswer, onFailure));
     let request: Promise<void> | undefined;
     act(() => {
-      request = result.current.request({ flightplan_xml: "invented" });
+      request = result.current.request({ gpx_xml: "invented" });
     });
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
 

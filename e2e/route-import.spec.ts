@@ -14,15 +14,17 @@ const VIEWPORTS = [
 
 const preview = makePreview();
 
+const upload = (name: string) => ({
+  name,
+  mimeType: "application/xml",
+  buffer: Buffer.from("<invented/>"),
+});
+
 async function choose(page: Page, answer: RoutePreview) {
   await page.clock.setFixedTime(new Date("2026-12-26T09:15:00Z"));
   await page.route("**/api/routes/preview", (request) => request.fulfill({ json: answer }));
   await page.goto("/new-route");
-  await page.getByLabel("SkyDemon files").setInputFiles({
-    name: "route.flightplan",
-    mimeType: "application/xml",
-    buffer: Buffer.from("<invented/>"),
-  });
+  await page.getByLabel("Route file (.gpx)").setInputFiles(upload("route.gpx"));
   await expect(page.getByRole("region", { name: "Route" })).toBeVisible();
 }
 
@@ -57,7 +59,8 @@ for (const { name, viewport } of VIEWPORTS) {
       await choose(page, preview);
 
       await expectTouchTargets(page, [
-        "Replace",
+        "Replace the .gpx file",
+        "Add the .flightplan file",
         "Today",
         "Tomorrow",
         "Legs",
@@ -97,7 +100,6 @@ test("previews a route with missing data on the phone", async ({ page, findings 
   });
 
   await expect(page.getByText("No data for the destination")).toBeVisible();
-  await expect(page.getByText("The file has no ETD.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create briefing" })).toBeDisabled();
   expect(await overflow(page)).toBe(0);
   expect(findings).toEqual(clean);
@@ -119,18 +121,14 @@ test("previews a round trip on the phone", async ({ page, findings }) => {
   expect(findings).toEqual(clean);
 });
 
-test("shows a refused file and the picker on the phone", async ({ page, findings }) => {
+test("shows a lone .flightplan file and both fields on the phone", async ({ page, findings }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
   await page.getByRole("link", { name: "New route" }).click();
-  await page.getByLabel("SkyDemon files").setInputFiles({
-    name: "route.gpx",
-    mimeType: "application/xml",
-    buffer: Buffer.from("<invented/>"),
-  });
+  await page.getByLabel("Pre-fill file (.flightplan)").setInputFiles(upload("route.flightplan"));
 
-  await expect(page.getByRole("alert")).toContainText("No .flightplan file");
-  await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Choose the .gpx file of this route.");
+  await expect(page.getByRole("button", { name: "Choose the .gpx file" })).toBeVisible();
   expect(await overflow(page)).toBe(0);
   expect(findings).toEqual(clean);
 });
@@ -157,6 +155,41 @@ test("wraps long names of the import on the phone", async ({ page, findings }) =
   const option = page.getByRole("option", { name: `LZD4 ${long}` });
   await expect(option).toBeVisible();
   expect(await cutTexts(page, '[role="listbox"]'), "alternate options").toEqual([]);
+  expect(await overflow(page)).toBe(0);
+  expect(findings).toEqual(clean);
+});
+
+test("asks for the last point and an altitude on a narrow phone", async ({ page, findings }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.clock.setFixedTime(new Date("2026-12-26T09:15:00Z"));
+  const [first, second] = preview.legs;
+  await page.route("**/api/routes/preview", (request) => {
+    const { last_point } = request.request().postDataJSON();
+    return request.fulfill({
+      json: last_point
+        ? { ...preview, legs: [first, { ...second, altitude_ft: null }] }
+        : {
+            ...preview,
+            legs: [],
+            totals: null,
+            destination: null,
+            alternate: null,
+            last_point_required: true,
+            last_point_hint: "alternate",
+          },
+    });
+  });
+  await page.goto("/new-route");
+  await page.getByLabel("Route file (.gpx)").setInputFiles(upload("route.gpx"));
+
+  const create = page.getByRole("button", { name: "Create briefing" });
+  await expect(create).toHaveAccessibleDescription("Still missing: what the last point is.");
+  expect(await overflow(page)).toBe(0);
+  await page.getByRole("radio", { name: "The destination" }).check();
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await expect(create).toHaveAccessibleDescription("Still missing: the altitude.");
+  await expect(page.getByLabel("Altitude for legs without one (ft)")).toBeVisible();
   expect(await overflow(page)).toBe(0);
   expect(findings).toEqual(clean);
 });

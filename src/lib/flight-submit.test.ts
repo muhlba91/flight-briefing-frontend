@@ -29,7 +29,7 @@ async function startWaiting(open: (flightId: string) => unknown = () => {}) {
     icao: null,
     etdUtc: "2026-12-26T10:00:00Z",
     noun: "flight",
-    body: { etd_utc: "2026-12-26T10:00:00Z", flightplan_xml: "invented" },
+    body: { etd_utc: "2026-12-26T10:00:00Z", gpx_xml: "invented" },
     queryClient: new QueryClient(),
     describeRefusal: () => null,
   });
@@ -67,7 +67,7 @@ describe("the navigation to a started flight", () => {
       icao: null,
       etdUtc: "2026-12-26T10:00:00Z",
       noun: "flight",
-      body: { etd_utc: "2026-12-26T10:00:00Z", flightplan_xml: "invented" },
+      body: { etd_utc: "2026-12-26T10:00:00Z", gpx_xml: "invented" },
       queryClient: new QueryClient(),
       describeRefusal: () => null,
     });
