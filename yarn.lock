@@ -1470,10 +1470,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@fontsource-variable/inter@npm:6.0.0":
-  version: 6.0.0
-  resolution: "@fontsource-variable/inter@npm:6.0.0"
-  checksum: 10c0/416730c2570e681b087e342d4ee2e33cc9e8c104d884e93955a55259cfbc702f3b8b89187056fadbfb57f5a62109ac6e557bec1131922abd041b2b3c8572ca04
+"@fontsource-variable/inter@npm:6.0.1":
+  version: 6.0.1
+  resolution: "@fontsource-variable/inter@npm:6.0.1"
+  checksum: 10c0/665781305f25155885b01501fea3dd1f2efb64ad21da1f96dcc65984234204562447c1c063c59c2c70fd91ba3c935074d4762650e9db1d950069032f3a7a3820
   languageName: node
   linkType: hard
 
@@ -4037,7 +4037,7 @@ __metadata:
   dependencies:
     "@base-ui/react": "npm:1.10.0"
     "@biomejs/biome": "npm:2.6.12"
-    "@fontsource-variable/inter": "npm:6.0.0"
+    "@fontsource-variable/inter": "npm:6.0.1"
     "@fontsource/maple-mono": "npm:6.0.0"
     "@hey-api/openapi-ts": "npm:0.99.0"
     "@hookform/resolvers": "npm:7.0.29"
