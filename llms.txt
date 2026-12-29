@@ -1,6 +1,6 @@
 # Flight Briefing Frontend
 
-> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft, reference aerodromes, single-aerodrome quick checks, the import of SkyDemon routes, briefing views of quick checks and route flights, changes of flight names, descriptions, departure times, aircraft and alternates, the activity list, the data sources of each briefing and an About page with a privacy section are implemented, with fuel, weight and balance, airspace overlays and NOTAM summaries planned.
+> The web frontend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; authenticated platform, settings, profiles, aircraft, reference aerodromes, single-aerodrome quick checks, the import of SkyDemon routes, briefing views of quick checks and route flights, changes of flight names, descriptions, departure times, aircraft, alternates and cruise settings, the activity list, the data sources of each briefing and an About page with a privacy section are implemented, with fuel, weight and balance, airspace overlays and NOTAM summaries planned.
 
 ## Start Here
 

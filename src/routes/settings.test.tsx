@@ -120,6 +120,7 @@ const REGISTRATIONS: RegistrationList = {
       type_name: "PA-28 Test Trainer",
       active: true,
       is_preferred: true,
+      preferred_perf_options: null,
       current_revision: {
         id: "00000000-0000-4000-8000-000000000201",
         rev_no: 1,
@@ -141,6 +142,7 @@ const REGISTRATIONS: RegistrationList = {
       type_name: "DA-40 Test Cruiser",
       active: true,
       is_preferred: false,
+      preferred_perf_options: null,
       current_revision: {
         id: "00000000-0000-4000-8000-000000000202",
         rev_no: 1,

@@ -5,6 +5,7 @@ import {
   isAlternateDestination,
   toRouteAerodromeViews,
   toRouteNotChecked,
+  withoutRouteTimes,
 } from "@/lib/route-briefing";
 import { makeAerodrome, makeRoute, makeRouteFinding } from "@/test/route";
 
@@ -89,5 +90,13 @@ describe("a time which cannot be parsed", () => {
     expect(
       toRouteAerodromeViews([aerodrome], [], new Date(), false, "utc", "also later")[0]?.times,
     ).toContain("later");
+  });
+});
+
+describe("a route whose values no longer hold", () => {
+  test("names no cruise setting", () => {
+    const route = makeRoute({ perf_options: { options: ["eco"], default: "eco" } });
+
+    expect(withoutRouteTimes(route).perf_options).toBeNull();
   });
 });

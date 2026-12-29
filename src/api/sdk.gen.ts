@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AuthCallbackData, AuthCallbackErrors, AuthCallbackResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutErrors, AuthLogoutResponses, CancelBriefingJobData, CancelBriefingJobErrors, CancelBriefingJobResponses, ConfirmAircraftTypeRevisionData, ConfirmAircraftTypeRevisionErrors, ConfirmAircraftTypeRevisionResponses, ConfirmRegistrationRevisionData, ConfirmRegistrationRevisionErrors, ConfirmRegistrationRevisionResponses, CreateAircraftTypeData, CreateAircraftTypeErrors, CreateAircraftTypeResponses, CreateFlightData, CreateFlightErrors, CreateFlightResponses, CreateImportData, CreateImportErrors, CreateImportResponses, CreateRegistrationData, CreateRegistrationErrors, CreateRegistrationResponses, DeleteAircraftTypeData, DeleteAircraftTypeErrors, DeleteAircraftTypeResponses, DeleteFlightData, DeleteFlightErrors, DeleteFlightResponses, DeleteRegistrationData, DeleteRegistrationErrors, DeleteRegistrationResponses, GetAboutData, GetAboutErrors, GetAboutResponses, GetAerodromeData, GetAerodromeErrors, GetAerodromeResponses, GetAircraftTypeData, GetAircraftTypeErrors, GetAircraftTypeResponses, GetBriefingStatusData, GetBriefingStatusErrors, GetBriefingStatusResponses, GetFlightData, GetFlightErrors, GetFlightResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetMeData, GetMeErrors, GetMeResponses, GetPersonalMinimaData, GetPersonalMinimaErrors, GetPersonalMinimaResponses, GetPilotProfileData, GetPilotProfileErrors, GetPilotProfileResponses, GetQuickCheckDefaultsData, GetQuickCheckDefaultsErrors, GetQuickCheckDefaultsResponses, GetRegistrationData, GetRegistrationErrors, GetRegistrationResponses, GetSettingsData, GetSettingsErrors, GetSettingsResponses, GetSystemStatusData, GetSystemStatusErrors, GetSystemStatusResponses, ListAerodromesData, ListAerodromesErrors, ListAerodromesResponses, ListAircraftTypesData, ListAircraftTypesErrors, ListAircraftTypesResponses, ListBriefingJobsData, ListBriefingJobsErrors, ListBriefingJobsResponses, ListFlightsData, ListFlightsErrors, ListFlightsResponses, ListRegistrationsData, ListRegistrationsErrors, ListRegistrationsResponses, ListStationPinsData, ListStationPinsErrors, ListStationPinsResponses, MarkFlightBriefedData, MarkFlightBriefedErrors, MarkFlightBriefedResponses, PatchSettingsData, PatchSettingsErrors, PatchSettingsResponses, PreviewRouteData, PreviewRouteErrors, PreviewRouteResponses, PutPersonalMinimaData, PutPersonalMinimaErrors, PutPersonalMinimaResponses, PutPilotProfileData, PutPilotProfileErrors, PutPilotProfileResponses, RefreshFlightData, RefreshFlightErrors, RefreshFlightResponses, UnmarkFlightBriefedData, UnmarkFlightBriefedErrors, UnmarkFlightBriefedResponses, UpdateAircraftTypeData, UpdateAircraftTypeErrors, UpdateAircraftTypeResponses, UpdateFlightData, UpdateFlightErrors, UpdateFlightResponses, UpdateRegistrationData, UpdateRegistrationErrors, UpdateRegistrationResponses } from './types.gen';
+import type { AuthCallbackData, AuthCallbackErrors, AuthCallbackResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutErrors, AuthLogoutResponses, CancelBriefingJobData, CancelBriefingJobErrors, CancelBriefingJobResponses, ConfirmAircraftTypeRevisionData, ConfirmAircraftTypeRevisionErrors, ConfirmAircraftTypeRevisionResponses, ConfirmRegistrationRevisionData, ConfirmRegistrationRevisionErrors, ConfirmRegistrationRevisionResponses, CreateAircraftTypeData, CreateAircraftTypeErrors, CreateAircraftTypeResponses, CreateFlightData, CreateFlightErrors, CreateFlightResponses, CreateImportData, CreateImportErrors, CreateImportResponses, CreateRegistrationData, CreateRegistrationErrors, CreateRegistrationResponses, DeleteAircraftTypeData, DeleteAircraftTypeErrors, DeleteAircraftTypeResponses, DeleteFlightData, DeleteFlightErrors, DeleteFlightResponses, DeleteRegistrationData, DeleteRegistrationErrors, DeleteRegistrationResponses, GetAboutData, GetAboutErrors, GetAboutResponses, GetAerodromeData, GetAerodromeErrors, GetAerodromeResponses, GetAircraftTypeData, GetAircraftTypeErrors, GetAircraftTypeResponses, GetBriefingStatusData, GetBriefingStatusErrors, GetBriefingStatusResponses, GetFlightData, GetFlightErrors, GetFlightResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetMeData, GetMeErrors, GetMeResponses, GetPersonalMinimaData, GetPersonalMinimaErrors, GetPersonalMinimaResponses, GetPilotProfileData, GetPilotProfileErrors, GetPilotProfileResponses, GetQuickCheckDefaultsData, GetQuickCheckDefaultsErrors, GetQuickCheckDefaultsResponses, GetRegistrationData, GetRegistrationErrors, GetRegistrationResponses, GetSettingsData, GetSettingsErrors, GetSettingsResponses, GetSystemStatusData, GetSystemStatusErrors, GetSystemStatusResponses, ListAerodromesData, ListAerodromesErrors, ListAerodromesResponses, ListAircraftTypesData, ListAircraftTypesErrors, ListAircraftTypesResponses, ListBriefingJobsData, ListBriefingJobsErrors, ListBriefingJobsResponses, ListFlightsData, ListFlightsErrors, ListFlightsResponses, ListRegistrationsData, ListRegistrationsErrors, ListRegistrationsResponses, ListStationPinsData, ListStationPinsErrors, ListStationPinsResponses, MarkFlightBriefedData, MarkFlightBriefedErrors, MarkFlightBriefedResponses, PatchSettingsData, PatchSettingsErrors, PatchSettingsResponses, PreviewRouteData, PreviewRouteErrors, PreviewRouteResponses, PutPersonalMinimaData, PutPersonalMinimaErrors, PutPersonalMinimaResponses, PutPilotProfileData, PutPilotProfileErrors, PutPilotProfileResponses, RefreshFlightData, RefreshFlightErrors, RefreshFlightResponses, SetRegistrationPerfOptionsData, SetRegistrationPerfOptionsErrors, SetRegistrationPerfOptionsResponses, UnmarkFlightBriefedData, UnmarkFlightBriefedErrors, UnmarkFlightBriefedResponses, UpdateAircraftTypeData, UpdateAircraftTypeErrors, UpdateAircraftTypeResponses, UpdateFlightData, UpdateFlightErrors, UpdateFlightResponses, UpdateRegistrationData, UpdateRegistrationErrors, UpdateRegistrationResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -145,6 +145,8 @@ export const getAircraftType = <ThrowOnError extends boolean = false>(options: O
 
 /**
  * Update an aircraft type by appending a new unverified revision
+ *
+ * Removes preferred cruise settings which the type no longer has from its registrations, with a warning in `messages`.
  */
 export const updateAircraftType = <ThrowOnError extends boolean = false>(options: Options<UpdateAircraftTypeData, ThrowOnError>): RequestResult<UpdateAircraftTypeResponses, UpdateAircraftTypeErrors, ThrowOnError> => (options.client ?? client).put<UpdateAircraftTypeResponses, UpdateAircraftTypeErrors, ThrowOnError>({
     url: '/api/aircraft/types/{id}',
@@ -189,9 +191,25 @@ export const getRegistration = <ThrowOnError extends boolean = false>(options: O
 
 /**
  * Update an aircraft registration by appending a new unverified revision
+ *
+ * Another type removes preferred cruise settings which it does not have, with a warning in `messages`.
  */
 export const updateRegistration = <ThrowOnError extends boolean = false>(options: Options<UpdateRegistrationData, ThrowOnError>): RequestResult<UpdateRegistrationResponses, UpdateRegistrationErrors, ThrowOnError> => (options.client ?? client).put<UpdateRegistrationResponses, UpdateRegistrationErrors, ThrowOnError>({
     url: '/api/aircraft/registrations/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Set or remove the preferred cruise settings of an aircraft registration
+ *
+ * Adds no revision, so the confirmation of the registration stays. Saving changes no flight. A flight takes the settings when it is created, changed to an aircraft of another type or reset with `null`, on the first refresh or edit which queues a run of a flight from before cruise settings, and when its default setting is no longer in the type.
+ */
+export const setRegistrationPerfOptions = <ThrowOnError extends boolean = false>(options: Options<SetRegistrationPerfOptionsData, ThrowOnError>): RequestResult<SetRegistrationPerfOptionsResponses, SetRegistrationPerfOptionsErrors, ThrowOnError> => (options.client ?? client).put<SetRegistrationPerfOptionsResponses, SetRegistrationPerfOptionsErrors, ThrowOnError>({
+    url: '/api/aircraft/registrations/{id}/perf-options',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -207,7 +225,7 @@ export const confirmRegistrationRevision = <ThrowOnError extends boolean = false
 /**
  * Validate and import a YAML or JSON profile document
  *
- * The request body is at most 2 MiB, a larger one answers 413. The document is at most 1 MiB, a larger one is rejected with 422 and `payload_too_large`.
+ * The request body is at most 2 MiB, a larger one answers 413. The document is at most 1 MiB, a larger one is rejected with 422 and `payload_too_large`. An aircraft type or registration which removes preferred cruise settings warns in `messages`, as a save does.
  */
 export const createImport = <ThrowOnError extends boolean = false>(options: Options<CreateImportData, ThrowOnError>): RequestResult<CreateImportResponses, CreateImportErrors, ThrowOnError> => (options.client ?? client).post<CreateImportResponses, CreateImportErrors, ThrowOnError>({
     url: '/api/imports',
@@ -272,9 +290,9 @@ export const deleteFlight = <ThrowOnError extends boolean = false>(options: Opti
 export const getFlight = <ThrowOnError extends boolean = false>(options: Options<GetFlightData, ThrowOnError>): RequestResult<GetFlightResponses, GetFlightErrors, ThrowOnError> => (options.client ?? client).get<GetFlightResponses, GetFlightErrors, ThrowOnError>({ url: '/api/flights/{id}', ...options });
 
 /**
- * Change name, description, departure time, aircraft or alternate of a flight
+ * Change name, description, departure time, aircraft, alternate or cruise settings
  *
- * Works at any time, also while a briefing run is active. A name or description starts no run and changes no snapshot, rating, `briefed_at` or `briefing_sequence`, and neither does a value which the flight already has. Another departure time, aircraft or alternate removes the mark, cancels an active run, or lets one past its `expires_at` become `expired`, and queues a new one with the trigger `edit`. From then on the earlier snapshots are not returned, so `latest_snapshot` is `null` until a run succeeds, also when the old values are set again. A change of these three is checked like a new flight, so a flight whose departure window has ended also needs a later `etd_utc`. Either all changes of a request are saved or none. The refresh cooldown does not apply.
+ * Works at any time, also while a briefing run is active. A name or description starts no run and changes no snapshot, rating, `briefed_at` or `briefing_sequence`, and neither does a value which the flight already has. Another departure time, aircraft, alternate or cruise setting removes the mark, cancels an active run, or lets one past its `expires_at` become `expired`, and queues a new one with the trigger `edit`. From then on the earlier snapshots are not returned, so `latest_snapshot` is `null` until a run succeeds, also when the old values are set again. A change of these values is checked like a new flight, so a flight whose departure window has ended also needs a later `etd_utc`. Either all changes of a request are saved or none. The refresh cooldown does not apply.
  */
 export const updateFlight = <ThrowOnError extends boolean = false>(options: Options<UpdateFlightData, ThrowOnError>): RequestResult<UpdateFlightResponses, UpdateFlightErrors, ThrowOnError> => (options.client ?? client).patch<UpdateFlightResponses, UpdateFlightErrors, ThrowOnError>({
     url: '/api/flights/{id}',
@@ -288,7 +306,7 @@ export const updateFlight = <ThrowOnError extends boolean = false>(options: Opti
 /**
  * Queue a briefing run which creates a new snapshot
  *
- * Weather comes from the same cache as for a new flight, so a report can be the one already shown. While a run of the flight is queued or running, that run is returned with `already_running: true`, and neither the cooldown nor the queue limits apply. A run past its `expires_at` is not returned: it becomes `expired`, is stopped and a new one is queued, unless the cooldown or a queue limit refuses it.
+ * Weather comes from the same cache as for a new flight, so a report can be the one already shown. While a run of the flight is queued or running, that run is returned with `already_running: true`, and neither the cooldown nor the queue limits apply. A run past its `expires_at` is not returned: it becomes `expired`, is stopped and a new one is queued, unless the cooldown or a queue limit refuses it. A new run first stores the cruise settings of a route flight from before them, or of one whose aircraft type lost a setting. The latter is a change of the flight, which hides the earlier briefings, and the answer warns with `cruise_settings_replaced`.
  */
 export const refreshFlight = <ThrowOnError extends boolean = false>(options: Options<RefreshFlightData, ThrowOnError>): RequestResult<RefreshFlightResponses, RefreshFlightErrors, ThrowOnError> => (options.client ?? client).post<RefreshFlightResponses, RefreshFlightErrors, ThrowOnError>({ url: '/api/flights/{id}/refresh', ...options });
 

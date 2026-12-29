@@ -85,6 +85,7 @@ function makeRegistrationWithCompanions(): RegistrationDetail {
     type_name: "PA-28 Test Trainer",
     active: true,
     is_preferred: false,
+    preferred_perf_options: null,
     current_revision: {
       id: "reg-rev-1",
       rev_no: 1,

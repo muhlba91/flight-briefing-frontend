@@ -39,7 +39,12 @@ import {
 } from "@/lib/briefing-runs";
 import { closeErrorToast } from "@/lib/error-toast";
 import { formatFlightTitle } from "@/lib/flights";
-import { ACTIVITY_QUERY_KEY, FLIGHTS_QUERY_KEY, REGISTRATIONS_QUERY_KEY } from "@/lib/query-keys";
+import {
+  ACTIVITY_QUERY_KEY,
+  AIRCRAFT_TYPES_QUERY_KEY,
+  FLIGHTS_QUERY_KEY,
+  REGISTRATIONS_QUERY_KEY,
+} from "@/lib/query-keys";
 import { describeLimit, MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH } from "@/lib/text-limit";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
@@ -49,6 +54,10 @@ const AERODROME_GONE =
 
 function isInactiveAircraft(error: unknown): boolean {
   return extractValidationMessages(error).some(({ code }) => code === "inactive_registration");
+}
+
+function isGoneSetting(error: unknown): boolean {
+  return extractValidationMessages(error).some(({ code }) => code === "unknown_cruise_setting");
 }
 
 function saveFlightFailureMessage(error: unknown, patch: FlightPatch | undefined): string {
@@ -71,6 +80,9 @@ function saveFlightFailureMessage(error: unknown, patch: FlightPatch | undefined
   // of the aerodrome of a quick check, which cannot be changed
   if (isApiErrorCode(error, "aerodrome_not_found")) {
     return `Could not save the changes. ${AERODROME_GONE} Name and description can still be saved.`;
+  }
+  if (isGoneSetting(error)) {
+    return "Could not save the changes. A cruise setting is no longer in the aircraft type. Choose the cruise settings again and save.";
   }
   if (isInactiveAircraft(error)) {
     return "Could not save the changes. This aircraft is inactive. Choose another one and save again.";
@@ -120,7 +132,7 @@ interface EditFlightDialogProps {
   flight: FlightDetail;
   blockedReason: string | null;
   // a save which starts a new briefing was answered
-  onBriefingChange: () => void;
+  onBriefingChange: (answer: FlightDetail) => void;
   // where the focus goes once the dialog has closed after such a save
   focusAfterBriefing: () => HTMLElement | null;
 }
@@ -140,17 +152,17 @@ export function EditFlightDialog({
   const reportLateFailure = useLateFailure();
   const toastId = `edit:${flight.id}`;
   const hasBriefed = useRef(false);
-  const mutation = useSessionMutation<void, FlightPatch>({
+  const mutation = useSessionMutation<FlightDetail, FlightPatch>({
     mutationFn: (patch) => saveFlight(flight.id, patch, queryClient),
     onMutate: () => {
       hasBriefed.current = false;
       closeErrorToast(toastId);
     },
-    onSuccess: (_data, patch) => {
+    onSuccess: (answer, patch) => {
       setUnsure({});
       if (isBriefingChange(patch)) {
         hasBriefed.current = true;
-        onBriefingChange();
+        onBriefingChange(answer);
       }
       onClose();
     },
@@ -161,6 +173,9 @@ export function EditFlightDialog({
       }
       if (isApiErrorCode(error, "registration_not_found") || isInactiveAircraft(error)) {
         void queryClient.invalidateQueries({ queryKey: REGISTRATIONS_QUERY_KEY });
+      }
+      if (isGoneSetting(error)) {
+        void queryClient.invalidateQueries({ queryKey: AIRCRAFT_TYPES_QUERY_KEY });
       }
       if (isUnanswered(error) && isBriefingChange(patch)) {
         void readAfterUnclearSave(flight.id, queryClient);
@@ -340,7 +355,7 @@ function EditFlightForm({
             {/* present before it has something to say, so that screen readers announce it */}
             <p role="status" className="text-sm text-muted-foreground empty:-mt-5">
               {briefing.startsBriefing
-                ? "A new ETD, aircraft or alternate starts a new briefing. The current one and your mark no longer apply."
+                ? "A new ETD, aircraft, alternate or cruise setting starts a new briefing. The current one and your mark no longer apply."
                 : null}
             </p>
             {error ? (

@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import type { FlightRoute, RouteLeg, RoutePoint } from "@/api";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { isolate } from "@/lib/bidi";
+import { type CruiseOption, cruiseLabel } from "@/lib/cruise-settings";
 import { placeLabel } from "@/lib/flights";
 import { isAlternateDestination } from "@/lib/route-briefing";
 import { formatDurationMinutes, type TimeDisplay, tryFormatFlightTime } from "@/lib/time";
@@ -24,7 +25,24 @@ function formatLegTime(minutes: number | null | undefined): string {
 }
 
 // what a stored route and a preview share
-type LegsRoute = Pick<FlightRoute, "points" | "legs" | "totals" | "alternate">;
+type LegsRoute = Pick<FlightRoute, "points" | "legs" | "totals" | "alternate" | "perf_options">;
+
+export function flatCruiseKt({ legs }: Pick<FlightRoute, "legs">): number | null {
+  const speed = legs.find(({ tas_source: source }) => source === "aircraft_cruise_default")?.tas_kt;
+  return speed == null ? null : Math.round(speed);
+}
+
+// null for a route of which nothing says how it is flown
+function describeCruise(
+  route: Pick<FlightRoute, "legs" | "perf_options">,
+  options: readonly CruiseOption[],
+): { setting: string | null; flatKt: number | null } | null {
+  const key = route.perf_options?.default;
+  const flatKt = flatCruiseKt(route);
+  return key || flatKt !== null
+    ? { setting: key ? cruiseLabel(key, options) : null, flatKt }
+    : null;
+}
 
 function describeAlternate(route: LegsRoute, formatTime: (iso: string) => string): string | null {
   const { alternate, totals } = route;
@@ -57,6 +75,7 @@ export function RouteLegs({
   noTimes = NO_CRUISE_SPEED,
   isDimmed = false,
   isBusy = false,
+  cruiseOptions = [],
 }: {
   route: LegsRoute;
   timeDisplay: TimeDisplay;
@@ -68,10 +87,13 @@ export function RouteLegs({
   // while the values are not those of the entries
   isDimmed?: boolean;
   isBusy?: boolean;
+  // to name the setting
+  cruiseOptions?: readonly CruiseOption[];
 }) {
   const { points, legs, totals } = route;
   const formatTime = (iso: string) => tryFormatFlightTime(iso, etdUtc, timeDisplay);
   const alternate = describeAlternate(route, formatTime);
+  const cruise = describeCruise(route, cruiseOptions);
   const values = [
     ["Distance", `${totals.distance_nm.toFixed(1)} NM`],
     ["Time", totals.ete_min == null ? "–" : formatDurationMinutes(totals.ete_min)],
@@ -107,6 +129,18 @@ export function RouteLegs({
       {alternate ? (
         <p className={cn("font-mono text-xs wrap-anywhere text-foreground", dimmed)}>
           {`Alternate ${alternate}`}
+        </p>
+      ) : null}
+      {cruise ? (
+        <p className={cn("text-xs wrap-anywhere text-foreground", dimmed)}>
+          Cruise setting:{" "}
+          <strong>
+            {cruise.setting === null
+              ? `none, default speed ${cruise.flatKt} kt`
+              : `${cruise.setting} (default)${
+                  cruise.flatKt === null ? "" : `, default speed ${cruise.flatKt} kt`
+                }`}
+          </strong>
         </p>
       ) : null}
       <p className="text-xs text-muted-foreground">Still air: wind is not included.</p>
@@ -149,7 +183,14 @@ export function RouteLegs({
                       <td className="py-1 pl-2 text-right">
                         {leg ? `${leg.distance_nm.toFixed(1)} NM` : "–"}
                       </td>
-                      <td className="py-1 pl-2 text-right">{formatLegTime(leg?.ete_min)}</td>
+                      <td className="py-1 pl-2 text-right">
+                        {formatLegTime(leg?.ete_min)}
+                        {leg?.tas_kt == null ? null : (
+                          <small className="block text-[11px] text-muted-foreground">
+                            {`${Math.round(leg.tas_kt)} kt`}
+                          </small>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}

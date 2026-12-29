@@ -36,7 +36,7 @@ const OTHER_AIRCRAFT = "00000000-0000-4000-8000-000000000011";
 const CHANGED = "The flight was changed, so the previous briefing no longer applies.";
 const NO_BRIEFING = "There is no briefing for the changed flight yet.";
 const NOTICE =
-  "A new ETD, aircraft or alternate starts a new briefing. The current one and your mark no longer apply.";
+  "A new ETD, aircraft, alternate or cruise setting starts a new briefing. The current one and your mark no longer apply.";
 const UNREAD = "The flight details shown may be from before the change.";
 const AERODROME_GONE =
   "The aerodrome is no longer in the reference data, so no new briefing is possible.";
@@ -158,6 +158,7 @@ function serve(initial: FlightDetail) {
       if (pathname === "/api/aircraft/registrations") {
         return jsonResponse({ items: server.registrations });
       }
+      if (pathname === "/api/aircraft/types") return jsonResponse({ items: [] });
       if (pathname === "/api/aerodromes") return jsonResponse({ items: server.aerodromes });
       if (pathname === `/api/flights/${ID}` && request.method === "PATCH") {
         const patch = (await request.json()) as FlightPatch;
@@ -540,6 +541,7 @@ describe("the briefing values of the edit dialog", () => {
       etd_utc: "2026-12-26T10:00:00Z",
       registration_id: AIRCRAFT,
       alternate_icao: "LZC3",
+      perf_options: null,
     });
   });
 
@@ -1699,6 +1701,8 @@ describe.each(KINDS)("the aircraft of a %s in the dialog", (_name, make) => {
     expect(server.patches[1]).toEqual({
       etd_utc: "2026-12-26T21:00:00.000Z",
       registration_id: AIRCRAFT,
+      // a route sends its cruise settings with a re-sent aircraft, here the stored none
+      ...(server.flight.route ? { perf_options: null } : {}),
     });
   });
 });

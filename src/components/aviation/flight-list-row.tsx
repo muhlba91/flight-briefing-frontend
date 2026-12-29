@@ -42,6 +42,7 @@ const CHANGED_LABELS = {
   personal_minima: "Minima changed",
   aircraft: "Aircraft changed",
   reference_data: "Reference data changed",
+  cruise_settings: "Cruise settings differ",
 } as const satisfies Record<ChangedProfile, string>;
 
 // what is wrong with the briefing of a flight without an active run; the flight page says what to do

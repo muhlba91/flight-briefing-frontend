@@ -173,10 +173,13 @@ export function AboutPage() {
             <li>
               Your settings, with your display name and official briefing link if you set them
             </li>
-            <li>Your pilot profile, personal minima and aircraft, with their earlier versions</li>
             <li>
-              Your flights: names, descriptions, times, aerodromes, aircraft, briefings with their
-              earlier versions, and briefing marks
+              Your pilot profile, personal minima and aircraft, with their earlier versions, and the
+              preferred cruise settings of each aircraft
+            </li>
+            <li>
+              Your flights: names, descriptions, times, aerodromes, aircraft, cruise settings,
+              briefings with their earlier versions, and briefing marks
             </li>
             <li>
               The route files you upload, complete and unchanged, with everything SkyDemon wrote

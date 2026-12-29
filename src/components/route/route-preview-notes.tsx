@@ -1,6 +1,5 @@
-import { Info } from "lucide-react";
-
-import type { RoutePreview, RouteWarningCode } from "@/api";
+import type { RoutePreview, RouteWarning, RouteWarningCode } from "@/api";
+import { RouteNote } from "@/components/route/route-note";
 import { isolate } from "@/lib/bidi";
 import { placeLabel } from "@/lib/flights";
 
@@ -13,7 +12,9 @@ const TITLES: Partial<Record<RouteWarningCode, string>> = {
   unmatched_registration: "Aircraft not found",
   no_aircraft: "No aircraft",
   aircraft_unverified: "Aircraft not verified",
-  cruise_profile_fallback: "Cruise setting not found",
+  cruise_profile_fallback: "Default cruise speed",
+  cruise_setting_unavailable: "Cruise setting not in the type",
+  cruise_settings_replaced: "Cruise settings replaced",
   altitude_outside_cruise_table: "Altitude outside the cruise table",
   no_cruise_speed: "No cruise speed",
   unknown_aerodrome: "Aerodrome without data",
@@ -25,6 +26,13 @@ const TITLES: Partial<Record<RouteWarningCode, string>> = {
 
 function sentence(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/[.!?]$/, "")}.`;
+}
+
+export function describeWarning({ code, message }: RouteWarning): Note {
+  return {
+    title: (Object.hasOwn(TITLES, code) && TITLES[code]) || "Note",
+    text: sentence(message),
+  };
 }
 
 function label(place: Parameters<typeof placeLabel>[0]): string {
@@ -58,11 +66,9 @@ function missingData(preview: RoutePreview): Note[] {
 function describeNotes(preview: RoutePreview): Note[] {
   const missing = missingData(preview);
   let isMissingSaid = false;
-  return preview.warnings.flatMap(({ code, message }): Note[] => {
-    const own = {
-      title: (Object.hasOwn(TITLES, code) && TITLES[code]) || "Note",
-      text: sentence(message),
-    };
+  return preview.warnings.flatMap((warning): Note[] => {
+    const { code } = warning;
+    const own = describeWarning(warning);
     if (code === "missing_etd" || code === "etd_in_past") {
       return [];
     }
@@ -79,7 +85,7 @@ function describeNotes(preview: RoutePreview): Note[] {
         },
       ];
     }
-    const { aircraft, file_registration: registration, file_cruise_setting: setting } = preview;
+    const { aircraft, file_registration: registration } = preview;
     if (code === "unmatched_registration" && registration) {
       const selected =
         aircraft?.source === "preferred"
@@ -96,15 +102,6 @@ function describeNotes(preview: RoutePreview): Note[] {
         },
       ];
     }
-    const tas = preview.legs[0]?.tas_kt;
-    if (code === "cruise_profile_fallback" && setting && tas != null) {
-      return [
-        {
-          title: own.title,
-          text: `The file says ${isolate(setting)}. The times use the default cruise speed of the aircraft, ${Math.round(tas)} kt.`,
-        },
-      ];
-    }
     return [own];
   });
 }
@@ -112,17 +109,5 @@ function describeNotes(preview: RoutePreview): Note[] {
 export function RoutePreviewNotes({ preview }: { preview: RoutePreview }) {
   // by what they say, so that the same note twice is shown once
   const notes = new Map(describeNotes(preview).map((note) => [`${note.title}:${note.text}`, note]));
-  return [...notes].map(([key, note]) => (
-    <div
-      key={key}
-      data-slot="route-note"
-      className="flex items-start gap-2 rounded-xl border border-info-border/60 bg-info-bg px-3.5 py-2.5 text-xs text-foreground"
-    >
-      <Info className="mt-0.5 size-4 shrink-0 text-info-icon" aria-hidden="true" />
-      <div className="min-w-0 wrap-anywhere">
-        <p className="font-bold">{note.title}</p>
-        <p>{note.text}</p>
-      </div>
-    </div>
-  ));
+  return [...notes].map(([key, note]) => <RouteNote key={key} {...note} />);
 }
