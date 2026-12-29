@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { AlertCircle, FileUp, RefreshCw, WifiOff } from "lucide-react";
+import { AlertCircle, RefreshCw, WifiOff } from "lucide-react";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 
 import type {
@@ -10,6 +10,7 @@ import type {
   PerfOptions,
   RegistrationDetail,
   RouteAlternate,
+  RouteLastPoint,
   RoutePreview,
   RoutePreviewRequest,
 } from "@/api";
@@ -18,12 +19,15 @@ import { DepartureFields } from "@/components/departure-fields";
 import { LockedFields } from "@/components/locked-fields";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { RetryButton } from "@/components/retry-button";
+import { AltitudeField, parseAltitudeFt } from "@/components/route/altitude-field";
 import { CruiseField } from "@/components/route/cruise-field";
+import { LastPointAnswer, LastPointQuestion, RoutePoints } from "@/components/route/last-point";
 import { NoAircraftNote } from "@/components/route/no-aircraft-note";
 import { flatCruiseKt, RouteLegs } from "@/components/route/route-legs";
 import { RouteNote } from "@/components/route/route-note";
 import { RoutePreviewNotes } from "@/components/route/route-preview-notes";
 import { RouteSelect } from "@/components/route/route-select";
+import { SkyDemonFiles } from "@/components/route/sky-demon-files";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -64,10 +68,15 @@ import {
   canRetryHelp,
   describePreviewFailure,
   describeRefusedRoute,
+  GPX_REQUIRED_TEXT,
+  isGpxRefusal,
+  isPlanRefusal,
+  type RouteFile,
   type RouteFiles,
   type RouteProblem,
   readRouteFiles,
 } from "@/lib/route-import";
+import { type EndedPreview, isEndedPreview } from "@/lib/route-preview";
 import { describeLimit, MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH } from "@/lib/text-limit";
 import {
   combineUtcDateAndTime,
@@ -81,6 +90,9 @@ import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const ROUTE_TOAST_ID = "route-import";
 
+// how long after the last digit the times are asked for again
+const ALTITUDE_DELAY_MS = 500;
+
 interface Entries {
   // null while the pilot has typed none, so that the preview can name the route
   name: string | null;
@@ -90,12 +102,16 @@ interface Entries {
   isEtdEntered: boolean;
   // null for the aircraft the preview picks
   registrationId: string | null;
-  // null for the alternate of the file, "none" for no alternate
+  // null for the alternate of the files, "none" for no alternate
   alternate: string | null;
   // null for those of the aircraft
   cruise: PerfOptions | null;
   // the aircraft which the choice was made with, which the pilot need not have picked
   cruiseAircraft: string | null;
+  // the answer on the last point, null while there is none
+  lastPoint: RouteLastPoint | null;
+  // of the legs for which the .gpx file has none
+  altitude: string;
 }
 
 const NO_ENTRIES: Entries = {
@@ -108,13 +124,26 @@ const NO_ENTRIES: Entries = {
   alternate: null,
   cruise: null,
   cruiseAircraft: null,
+  lastPoint: null,
+  altitude: "",
 };
 
-function buildPreviewBody(files: RouteFiles, entries: Entries): RoutePreviewRequest {
+// files of which the route can be read
+type GpxFiles = RouteFiles & Required<Pick<RouteFiles, "gpx">>;
+
+function hasGpx(files: RouteFiles): files is GpxFiles {
+  return files.gpx !== undefined;
+}
+
+function buildPreviewBody(files: GpxFiles, entries: Entries): RoutePreviewRequest {
   const etd = entries.isEtdEntered ? combineUtcDateAndTime(entries.date, entries.time) : null;
+  const altitude = parseAltitudeFt(entries.altitude);
   return {
-    flightplan_xml: files.flightplanXml,
-    ...(files.gpxXml === undefined ? {} : { gpx_xml: files.gpxXml }),
+    gpx_xml: files.gpx.xml,
+    ...(files.plan ? { flightplan_xml: files.plan.xml } : {}),
+    // sent with a .flightplan file too, so that a contradiction is said
+    ...(entries.lastPoint ? { last_point: entries.lastPoint } : {}),
+    ...(altitude === null ? {} : { missing_altitude_ft: altitude }),
     ...(entries.registrationId
       ? { registration_id: entries.registrationId }
       : entries.cruise && entries.cruiseAircraft
@@ -122,7 +151,7 @@ function buildPreviewBody(files: RouteFiles, entries: Entries): RoutePreviewRequ
         : {}),
     ...(etd ? { etd_utc: etd.toISOString() } : {}),
     ...(entries.cruise ? { perf_options: entries.cruise } : {}),
-    // left out while unchanged, as then the one of the file counts
+    // left out while unchanged, as then the one of the files counts
     ...(entries.alternate === null
       ? {}
       : { alternate_icao: entries.alternate === "none" ? null : entries.alternate }),
@@ -166,8 +195,11 @@ function describeEtdNote({
   isEtdEntered,
   isEtdOver,
   isCurrent,
+  hasPlan,
 }: {
   preview: RoutePreview | null;
+  // whether a .flightplan file was chosen, which could have an ETD
+  hasPlan: boolean;
   isEtdEntered: boolean;
   // by the clock
   isEtdOver: boolean;
@@ -178,7 +210,7 @@ function describeEtdNote({
     return null;
   }
   if (!isEtdEntered) {
-    return preview.file_etd_utc ? null : "The file has no ETD.";
+    return preview.file_etd_utc || !hasPlan ? null : "The .flightplan file has no ETD.";
   }
   const isPastByPreview = isCurrent && preview.warnings.some(({ code }) => code === "etd_in_past");
   if (isPastByPreview) {
@@ -241,12 +273,96 @@ function describeCruiseHint({
     : `Default of the type ${isolate(type.code)}, as ${name} has no preferred settings.`;
 }
 
+function sameRegistration(one: string, other: string): boolean {
+  const plain = (name: string) => name.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return plain(one) === plain(other);
+}
+
+// a .flightplan file which was added to a shown route
+interface Added {
+  entries: Entries;
+  // the preview which was shown when the file was added
+  before: RoutePreview;
+  answer: RoutePreview | null;
+  // of an accepted .flightplan file
+  isReplacement: boolean;
+}
+
+function isSamePlace(one: RouteAlternate, other: RouteAlternate | null | undefined): boolean {
+  return one.icao === other?.icao && one.lat === other?.lat && one.lon === other?.lon;
+}
+
+// what a .flightplan file which was added later has done to the form
+function describeAdded(
+  { entries, before }: Added,
+  answer: RoutePreview,
+  chosen: string | undefined,
+): string {
+  const kept = [
+    entries.name === null ? null : "name",
+    entries.description ? "description" : null,
+    entries.isEtdEntered && combineUtcDateAndTime(entries.date, entries.time) ? "ETD" : null,
+    entries.registrationId ? "aircraft" : null,
+    entries.cruise ? "cruise settings" : null,
+    entries.alternate === null ? null : "alternate",
+    parseAltitudeFt(entries.altitude) !== null && answer.legs.some((leg) => leg.altitude_typed)
+      ? "altitude"
+      : null,
+  ].filter((part) => part !== null);
+  const isEtdPast = answer.warnings.some(({ code }) => code === "etd_in_past");
+  const filled = [
+    !entries.isEtdEntered && answer.file_etd_utc && !isEtdPast && answer.etd_utc !== before.etd_utc
+      ? "ETD"
+      : null,
+    !entries.registrationId && !entries.cruise && answer.aircraft?.source === "flightplan"
+      ? `aircraft ${isolate(answer.aircraft.registration)}`
+      : null,
+    entries.alternate === null &&
+    answer.alternate &&
+    !isSamePlace(answer.alternate, before.alternate)
+      ? `alternate ${describeAlternateOption(answer.alternate)}`
+      : null,
+  ].filter((part) => part !== null);
+  const named = answer.file_registration;
+  const text = [
+    kept.length > 0 ? `Your entries are kept: ${kept.join(", ")}.` : null,
+    filled.length > 0 ? `Filled from the .flightplan file: ${filled.join(", ")}.` : null,
+    named && chosen && !sameRegistration(named, chosen)
+      ? `The .flightplan file names ${isolate(named)}, you chose ${isolate(chosen)}, which stays.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return text || "It filled in no new values.";
+}
+
+function describeNoTimes({
+  isPreviewed,
+  isAltitudeMissing,
+  hasNoAircraft,
+}: {
+  // whether the preview names an aircraft
+  isPreviewed: boolean;
+  isAltitudeMissing: boolean;
+  // whether the list is there and has no active one
+  hasNoAircraft: boolean;
+}): string | undefined {
+  if (isPreviewed) {
+    return isAltitudeMissing ? "No times: enter the altitude for the legs without one." : undefined;
+  }
+  return hasNoAircraft
+    ? "No times: you have no active aircraft."
+    : "No times: no aircraft is chosen.";
+}
+
 function describeBlocked({
   isOffline,
   isSessionExpired,
   isReading,
   isUpdating,
   failure,
+  isAsking,
+  altitude,
   missing,
   passedFileEtd,
   hasNoTimes,
@@ -257,6 +373,8 @@ function describeBlocked({
   isReading: boolean;
   isUpdating: boolean;
   failure: string | null;
+  isAsking: boolean;
+  altitude: "missing" | "invalid" | null;
   missing: string[];
   passedFileEtd: string | null;
   hasNoTimes: boolean;
@@ -277,6 +395,12 @@ function describeBlocked({
   if (failure) {
     return failure;
   }
+  if (isAsking) {
+    return "Still missing: what the last point is.";
+  }
+  if (altitude) {
+    return altitude === "missing" ? "Still missing: the altitude." : "Correct the altitude.";
+  }
   if (missing.length > 0) {
     return `Still missing: ${missing.join(", ")}.`;
   }
@@ -290,7 +414,7 @@ function describeBlocked({
 }
 
 // the arrival times of an ETD which is being entered are not those of the entry
-function withoutArrivals(preview: RoutePreview): RoutePreview {
+function withoutArrivals(preview: EndedPreview): EndedPreview {
   return { ...preview, totals: { ...preview.totals, eta_utc: null, alternate_eta_utc: null } };
 }
 
@@ -337,12 +461,16 @@ export function NewRoutePage() {
   const timeDisplay: TimeDisplay = auth.settings?.time_display ?? "utc";
   const isSessionExpired = auth.status === "session-expired";
 
-  const [files, setFiles] = useState<RouteFiles | null>(null);
+  const [files, setFiles] = useState<RouteFiles>({});
   const [fileProblem, setFileProblem] = useState<RouteProblem | null>(null);
+  // why a .flightplan file was left out, until files are chosen again
+  const [planProblem, setPlanProblem] = useState<RouteProblem | null>(null);
+  // the chosen files as of now, and the .flightplan file with which a preview came
+  const filesRef = useRef<RouteFiles>({});
+  const acceptedPlanRef = useRef<RouteFile | undefined>(undefined);
   const [isReading, setIsReading] = useState(false);
   const [entries, setEntries] = useState(NO_ENTRIES);
   const [fileAlternate, setFileAlternate] = useState<RouteAlternate | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const selectionRef = useRef(0);
   const statusRef = useRef<HTMLDivElement | null>(null);
   const errorRef = useRef<HTMLDivElement | null>(null);
@@ -358,6 +486,21 @@ export function NewRoutePage() {
   const [answered, setAnswered] = useState<RoutePreviewRequest | null>(null);
   // the entries which were left out because the route could not be read with them
   const [dropped, setDropped] = useState<string[]>([]);
+  // the preview which asked for the last point, whose points the question names
+  const [asked, setAsked] = useState<RoutePreview | null>(null);
+  const [isQuestionOpen, setIsQuestionOpen] = useState(false);
+  const [added, setAdded] = useState<Added | null>(null);
+  const [isAnswerFocusDue, setIsAnswerFocusDue] = useState(false);
+  // an alternate which was picked before the answer made the last point the alternate
+  const [isPickKept, setIsPickKept] = useState(false);
+  // a typed altitude which is not asked for yet
+  const [isAltitudeDue, setIsAltitudeDue] = useState(false);
+  const altitudeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const dropAltitudeTimer = () => {
+    clearTimeout(altitudeTimerRef.current);
+    setIsAltitudeDue(false);
+  };
+  useEffect(() => () => clearTimeout(altitudeTimerRef.current), []);
 
   // whether the list of aircraft may be read again: once for each preview, or a list which stays the
   // same would be read without end
@@ -381,7 +524,34 @@ export function NewRoutePage() {
   };
   // the failure after which another try helps, as it goes without the pick
   const [droppedPickBy, setDroppedPickBy] = useState<unknown>(null);
+  // the ref is read by answers which come before the next render
+  const changeFiles = (next: RouteFiles) => {
+    setFiles(next);
+    filesRef.current = next;
+  };
   const onPreviewError = (failure: unknown, body: RoutePreviewRequest, hadPreview: boolean) => {
+    // the route is read without a .flightplan file which is refused
+    if (body.flightplan_xml !== undefined && isPlanRefusal(failure)) {
+      const accepted = acceptedPlanRef.current;
+      const earlier = accepted?.xml === body.flightplan_xml ? undefined : accepted;
+      const problem = describePreviewFailure(failure);
+      changeFiles({ gpx: filesRef.current.gpx, plan: earlier });
+      setPlanProblem(
+        earlier
+          ? {
+              title: problem.title,
+              text: `The new .flightplan file was refused, the earlier one stays. ${problem.text}`,
+            }
+          : problem,
+      );
+      setAdded(null);
+      const { flightplan_xml: _refused, ...next } = body;
+      return earlier ? { ...next, flightplan_xml: earlier.xml } : next;
+    }
+    // its field is empty again
+    if (!hadPreview && isGpxRefusal(failure)) {
+      changeFiles({ plan: filesRef.current.plan });
+    }
     // the next request leaves the choice to the server
     if (dropRefusedAircraft(failure, body.registration_id)) {
       setDroppedPickBy(body.registration_id ? failure : null);
@@ -417,6 +587,21 @@ export function NewRoutePage() {
   const onPreview = (answer: RoutePreview, body: RoutePreviewRequest) => {
     isListReadDueRef.current = true;
     setAnswered(body);
+    if (answer.last_point_required) {
+      setAsked(answer);
+    }
+    if (body.flightplan_xml !== undefined) {
+      const { plan } = filesRef.current;
+      if (plan?.xml === body.flightplan_xml) {
+        // a pick keeps the answer from naming the alternate of a new file, so none is offered
+        const isNewPlan = acceptedPlanRef.current?.xml !== plan.xml;
+        if (isNewPlan && body.alternate_icao !== undefined) {
+          setFileAlternate(null);
+        }
+        acceptedPlanRef.current = plan;
+      }
+      setAdded((current) => current && { ...current, answer: current.answer ?? answer });
+    }
     if (body.registration_id === undefined) {
       setFileAnswer({
         source: answer.aircraft?.source,
@@ -431,7 +616,13 @@ export function NewRoutePage() {
       date: "",
       time: "",
     };
-    setEntries((current) => (current.isEtdEntered ? current : { ...current, ...split }));
+    const named = answer.aircraft?.registration_id;
+    setEntries((current) => ({
+      ...current,
+      ...(current.isEtdEntered ? {} : split),
+      // picked settings which lost their aircraft hold for the one which the server takes
+      ...(current.cruise && !current.cruiseAircraft && named ? { cruiseAircraft: named } : {}),
+    }));
   };
   const { preview, isUpdating, error, request, reset, hasAnswer } = useRoutePreview(
     onPreview,
@@ -456,13 +647,16 @@ export function NewRoutePage() {
     }
   }, [preview, listed, queryClient]);
 
-  // the button which had the focus is gone with the first preview
-  const hasPreview = preview !== null;
+  // the preview with times and entries; null while the last point is asked for
+  const ended = preview && isEndedPreview(preview) ? preview : null;
+  // the button which had the focus is gone with the first preview, and with the answer on the last
+  // point
+  const step = ended ? "ended" : preview ? "asked" : null;
   useEffect(() => {
-    if (hasPreview) {
+    if (step) {
       focusAlertIfSafe(headingRef.current);
     }
-  }, [hasPreview]);
+  }, [step]);
 
   // files which are still being read when the page is left are not sent
   useEffect(
@@ -501,13 +695,39 @@ export function NewRoutePage() {
     setFileProblem(null);
     const next = { ...entries, ...patch };
     setEntries(next);
-    if (isForPreview) {
+    // the answer on the last point opens the form, which has to say what was left out before
+    if (isForPreview && !("lastPoint" in patch)) {
       setDropped([]);
+    }
+    // the note of an added file stays until its answer has been shown, and counts what was typed
+    // since
+    setAdded((current) => {
+      if (!current) {
+        return null;
+      }
+      if (current.answer) {
+        return isForPreview ? null : current;
+      }
+      return { ...current, entries: { ...current.entries, ...patch } };
+    });
+    if ("alternate" in patch) {
+      setIsPickKept(false);
     }
     const isEtdIncomplete =
       ("date" in patch || "time" in patch) && !combineUtcDateAndTime(next.date, next.time);
-    if (files && isForPreview && !isEtdIncomplete) {
+    if (!hasGpx(files) || !isForPreview || isEtdIncomplete) {
+      return;
+    }
+    dropAltitudeTimer();
+    if (!("altitude" in patch)) {
       void request(buildPreviewBody(files, next));
+    } else if (!next.altitude.trim() || parseAltitudeFt(next.altitude) !== null) {
+      // not for each digit
+      setIsAltitudeDue(true);
+      altitudeTimerRef.current = setTimeout(() => {
+        setIsAltitudeDue(false);
+        void request(buildPreviewBody(files, next));
+      }, ALTITUDE_DELAY_MS);
     }
   };
 
@@ -521,6 +741,7 @@ export function NewRoutePage() {
     selectionRef.current += 1;
     const selection = selectionRef.current;
     setFileProblem(null);
+    setPlanProblem(null);
     setIsReading(true);
     const result = await readRouteFiles(chosen);
     if (selectionRef.current !== selection) {
@@ -529,32 +750,96 @@ export function NewRoutePage() {
     setIsReading(false);
     if ("title" in result) {
       setFileProblem(result);
-      // a loaded route stays, also one which came while these were read; without one nothing of
-      // earlier files is worth keeping
-      if (!hasAnswer()) {
+      // a loaded route stays, also one which is still awaited; without one nothing of earlier files
+      // is worth keeping
+      if (!hasAnswer() && !isUpdating) {
         reset();
-        setFiles(null);
+        if (filesRef.current.gpx) {
+          changeFiles({});
+        }
       }
       return;
     }
     routeSubmit.clearError();
     closeErrorToast(ROUTE_TOAST_ID);
+    dropAltitudeTimer();
+    setDropped([]);
+    // a new .gpx file replaces the route, so a .flightplan file is held only while there was none
+    const chosenFiles: RouteFiles = files.gpx && result.gpx ? result : { ...files, ...result };
+    changeFiles(chosenFiles);
+    // the .flightplan file of a route which is shown: typed entries stay
+    // also while the route is still read
+    if (!result.gpx && hasGpx(chosenFiles)) {
+      setFileAnswer(null);
+      setIsQuestionOpen(false);
+      const isReplacement = acceptedPlanRef.current !== undefined;
+      setAdded(preview && { entries, before: preview, answer: null, isReplacement });
+      void request(buildPreviewBody(chosenFiles, entries));
+      return;
+    }
     reset();
     setFileAlternate(null);
     setFileAnswer(null);
     setAnswered(null);
     setCruiseChange(null);
-    setDropped([]);
+    setAsked(null);
+    setIsQuestionOpen(false);
+    setIsAnswerFocusDue(false);
+    setIsPickKept(false);
+    setAdded(null);
+    // that of another route
+    acceptedPlanRef.current = undefined;
     const next: Entries = {
       ...entries,
       alternate: null,
+      // those of the route before
+      lastPoint: null,
+      altitude: "",
       // the new files may name another aircraft, unless one was picked
       ...(entries.registrationId ? {} : { cruise: null }),
       ...(entries.isEtdEntered ? {} : { date: "", time: "" }),
     };
     setEntries(next);
-    setFiles(result);
-    void request(buildPreviewBody(result, next));
+    if (hasGpx(chosenFiles)) {
+      void request(buildPreviewBody(chosenFiles, next));
+    }
+  };
+
+  // the route is read anew from the .gpx file alone, so that nothing of the other one stays
+  const removePlan = () => {
+    const remaining: RouteFiles = { gpx: files.gpx };
+    routeSubmit.clearError();
+    closeErrorToast(ROUTE_TOAST_ID);
+    dropAltitudeTimer();
+    reset();
+    changeFiles(remaining);
+    acceptedPlanRef.current = undefined;
+    setFileProblem(null);
+    setPlanProblem(null);
+    setDropped([]);
+    setAdded(null);
+    setFileAlternate(null);
+    setFileAnswer(null);
+    setAnswered(null);
+    setAsked(null);
+    setIsQuestionOpen(false);
+    setIsAnswerFocusDue(false);
+    setIsPickKept(false);
+    setCruiseChange(null);
+    // what was picked or typed stays; the last point is asked for anew
+    const next: Entries = {
+      ...entries,
+      lastPoint: null,
+      // the aircraft of the .flightplan file goes with it
+      ...(entries.registrationId ? {} : { cruiseAircraft: null }),
+      ...(entries.isEtdEntered ? {} : { date: "", time: "" }),
+    };
+    setEntries(next);
+    if (hasGpx(remaining)) {
+      void request(buildPreviewBody(remaining, next));
+    }
+    // the button is gone with the file
+    headingRef.current?.focus();
   };
 
   const activeRegistrations = (registrationsQuery.data?.items ?? []).filter((reg) => reg.active);
@@ -587,11 +872,22 @@ export function NewRoutePage() {
       ? withFileAnswer(preview, fileAnswer)
       : preview;
   const aircraftSource = shownPreview?.aircraft?.source;
+  // what is said of the files follows the preview, not the chosen file
+  const isPlanAnswered = answered?.flightplan_xml !== undefined;
+  const namedByFile = isPlanAnswered ? preview?.file_registration : undefined;
+  const chosenName = activeRegistrations.find(({ id }) => id === registrationId)?.registration;
+  const otherNamedHint =
+    entries.registrationId &&
+    namedByFile &&
+    chosenName &&
+    !sameRegistration(namedByFile, chosenName)
+      ? `The .flightplan file names ${isolate(namedByFile)}.`
+      : undefined;
   const aircraftHint =
     entries.registrationId || !aircraftSource || registrationId !== previewed?.registration_id
-      ? undefined
+      ? otherNamedHint
       : {
-          flightplan: "From the file.",
+          flightplan: "From the .flightplan file.",
           preferred: "Your preferred aircraft.",
           last_used: "Your last used aircraft.",
           requested: undefined,
@@ -627,8 +923,10 @@ export function NewRoutePage() {
       .filter(({ icao }) => icao !== fileAlternate?.icao)
       .map((item) => ({ value: item.icao, label: describeAerodromeOption(item) })),
   ];
-  const alternateValue =
-    entries.alternate === null ? (fileAlternate ? "file" : "none") : entries.alternate;
+  // a pick which is the alternate of the files has no option of its own
+  const isFilePick = entries.alternate === null || entries.alternate === fileAlternate?.icao;
+  const alternateValue = fileAlternate && isFilePick ? "file" : (entries.alternate ?? "none");
+  const pickedLabel = alternateOptions.find(({ value }) => value === entries.alternate)?.label;
 
   const name = entries.name ?? preview?.name ?? "";
   const nameLimit = describeLimit(name.trim(), MAX_TITLE_LENGTH);
@@ -641,19 +939,25 @@ export function NewRoutePage() {
   // the pilot did not choose the ETD of the file, so a passed one needs a new entry; a typed one stands
   const passedFileEtd =
     !entries.isEtdEntered && (isEtdPast || isEtdOver) && fileEtd
-      ? `The ETD in the file, ${tryFormatAviationDateTime(fileEtd, timeDisplay)}, has passed. Enter a new one.`
+      ? `The ETD in the .flightplan file, ${tryFormatAviationDateTime(fileEtd, timeDisplay)}, has passed. Enter a new one.`
       : null;
   const etdNote = describeEtdNote({
     preview,
     isEtdEntered: entries.isEtdEntered,
     isEtdOver,
     isCurrent: !isUpdating && !error,
+    hasPlan: isPlanAnswered,
   });
   const previewProblem = error
     ? describePreviewFailure(error, { isSignedIn: !isSessionExpired, isOnline: !isOffline })
     : null;
   const advice = hasCode(error, "aerodrome_not_found") ? " Choose another alternate or none." : "";
-  const hasNoTimes = preview !== null && preview.totals.ete_min == null;
+  const legs = ended?.legs ?? [];
+  const isAltitudeMissing = legs.some((leg) => leg.altitude_ft === null);
+  const isAltitudeAsked = isAltitudeMissing || legs.some((leg) => leg.altitude_typed);
+  const isAltitudeInvalid =
+    isAltitudeAsked && entries.altitude.trim() !== "" && parseAltitudeFt(entries.altitude) === null;
+  const hasNoTimes = ended !== null && ended.totals.ete_min == null && !isAltitudeMissing;
   // the chosen aircraft keeps the flight from being created, which its field says too
   const aircraftError =
     hasNoTimes && registrationId && !isUpdating && !error
@@ -670,8 +974,10 @@ export function NewRoutePage() {
     isOffline,
     isSessionExpired,
     isReading,
-    isUpdating,
+    isUpdating: isUpdating || isAltitudeDue,
     failure: previewProblem && `${previewProblem.title}. ${previewProblem.text}${advice}`,
+    isAsking: preview !== null && !ended,
+    altitude: isAltitudeInvalid ? "invalid" : isAltitudeMissing ? "missing" : null,
     missing,
     passedFileEtd,
     hasNoTimes,
@@ -682,12 +988,12 @@ export function NewRoutePage() {
   const isFailure = error !== null && !isOffline && !isSessionExpired && !isReading && !isUpdating;
 
   const create = () => {
-    if (!files || !etd || !registrationId || blockedReason || isPending) {
+    if (!hasGpx(files) || !etd || !registrationId || blockedReason || isPending) {
       return;
     }
     closeErrorToast(ROUTE_TOAST_ID);
     setFileProblem(null);
-    const { alternate_icao } = buildPreviewBody(files, entries);
+    const { alternate_icao, last_point, missing_altitude_ft } = buildPreviewBody(files, entries);
     // what was shown, so that the flight does not take another setting than the one read
     const perf_options =
       pruneOptions(entries.cruise, chosenCruise.type ? chosenCruise.options : undefined) ??
@@ -700,8 +1006,11 @@ export function NewRoutePage() {
       etdUtc: etd.toISOString(),
       noun: "flight",
       body: {
-        flightplan_xml: files.flightplanXml,
-        ...(files.gpxXml === undefined ? {} : { gpx_xml: files.gpxXml }),
+        gpx_xml: files.gpx.xml,
+        ...(files.plan ? { flightplan_xml: files.plan.xml } : {}),
+        // a .flightplan file decides where the route ends
+        ...(last_point && !files.plan ? { last_point } : {}),
+        ...(isAltitudeAsked && missing_altitude_ft !== undefined ? { missing_altitude_ft } : {}),
         registration_id: registrationId,
         etd_utc: etd.toISOString(),
         ...(alternate_icao === undefined ? {} : { alternate_icao }),
@@ -728,13 +1037,14 @@ export function NewRoutePage() {
   };
 
   const canRetry =
-    Boolean(files) &&
+    hasGpx(files) &&
     !isOffline &&
     !isSessionExpired &&
     (canRetryHelp(error) || droppedPickBy === error);
   const retry = () => {
     setFileProblem(null);
-    if (files) {
+    if (hasGpx(files)) {
+      dropAltitudeTimer();
       void request(buildPreviewBody(files, entries), { isRetry: true });
     }
   };
@@ -747,7 +1057,89 @@ export function NewRoutePage() {
     }
     return name.trim() ? nameLimit.hint : "Left empty, the name of the route is used.";
   };
-  const openPicker = () => inputRef.current?.click();
+  const closeQuestion = () => {
+    setIsAnswerFocusDue(isQuestionOpen);
+    setIsQuestionOpen(false);
+  };
+  const chooseAnswer = (lastPoint: RouteLastPoint) => {
+    closeQuestion();
+    const last = asked?.points.at(-1);
+    if (lastPoint !== entries.lastPoint) {
+      const isOtherPick = entries.alternate !== null && entries.alternate !== last?.icao;
+      setIsPickKept(lastPoint === "alternate" && isOtherPick);
+      // no longer an alternate
+      if (lastPoint === "destination") {
+        setFileAlternate(null);
+      }
+      // the last point stays selectable beside a picked alternate
+      if (lastPoint === "alternate" && last) {
+        const { name: pointName, icao, lat, lon, reference_data } = last;
+        setFileAlternate({ name: pointName, icao, lat, lon, reference_data });
+      }
+    }
+    change({ lastPoint });
+  };
+  const filesCard = (
+    <SkyDemonFiles
+      files={files}
+      isLoaded={preview !== null}
+      isDisabled={isPickerDisabled}
+      onChoose={(event) => void chooseFiles(event)}
+      onRemovePlan={removePlan}
+      isReading={isReading}
+    />
+  );
+  const question = asked ? (
+    <LastPointQuestion
+      points={asked.points}
+      hint={asked.last_point_hint}
+      value={entries.lastPoint}
+      isDisabled={isPickerDisabled || isReading}
+      onConfirm={chooseAnswer}
+      onCancel={isQuestionOpen ? closeQuestion : undefined}
+    />
+  ) : null;
+  const actions = (
+    <>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void navigate({ to: "/" })}
+          className="min-h-11"
+        >
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          disabled={Boolean(blockedReason) || isPending}
+          aria-describedby={blockedReason && !isPending ? "route-blocked" : undefined}
+          className="min-h-11 px-4 font-semibold"
+        >
+          {isUpdating ? "Updating times" : "Create briefing"}
+        </Button>
+      </div>
+      {blockedReason && !isPending ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <p
+            // a new element for a failure, so that screen readers say it
+            key={isFailure ? "failed" : "blocked"}
+            id="route-blocked"
+            role={isFailure ? "alert" : undefined}
+            className={cn(
+              "text-right text-xs",
+              isFailure ? "font-semibold text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {blockedReason}
+          </p>
+          {error && canRetry ? (
+            <RetryButton label="Try again" isRetrying={isUpdating} onClick={retry} />
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -768,18 +1160,8 @@ export function NewRoutePage() {
         <p className="text-sm text-foreground">Sign in again to import a route.</p>
       ) : null}
 
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        aria-label="SkyDemon files"
-        tabIndex={-1}
-        disabled={isPickerDisabled}
-        onChange={(event) => void chooseFiles(event)}
-        className="sr-only"
-      />
-
       {fileProblem ? <ProblemCard problem={fileProblem} /> : null}
+      {planProblem ? <ProblemCard problem={planProblem} /> : null}
       {preview && dropped.length > 0 ? (
         <p
           role="status"
@@ -803,77 +1185,93 @@ export function NewRoutePage() {
         </p>
       ) : null}
 
-      {!preview ? (
-        <section
-          aria-label="Choose files"
-          className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border-strong bg-surface-subtle px-4 py-8 text-center"
-        >
-          <FileUp className="size-6 text-muted-foreground" aria-hidden="true" />
-          <div className="space-y-1">
-            <p className="text-sm font-bold text-foreground">Choose the SkyDemon files</p>
-            <p className="text-xs text-muted-foreground">
-              One .flightplan file. Add the .gpx file of the same route for the names of the points.
-            </p>
+      {files.plan && !files.gpx && !previewProblem ? (
+        <p role="alert" className="text-sm font-semibold text-destructive">
+          {GPX_REQUIRED_TEXT}
+        </p>
+      ) : null}
+      {preview ? null : filesCard}
+
+      {preview && !ended ? (
+        // on a phone the question stands between the files and the points
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
+          <div className="contents lg:col-start-2 lg:row-start-1 lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+            <div className="order-1 min-w-0">{filesCard}</div>
+            <div className="order-3 min-w-0">
+              <RoutePoints preview={preview} />
+            </div>
           </div>
-          <Button
-            type="button"
-            disabled={isPickerDisabled}
-            onClick={openPicker}
-            className="min-h-11"
-          >
-            Choose files
-          </Button>
-        </section>
+          <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+            <div className="order-2 min-w-0">{question}</div>
+            <div className="order-4 flex min-w-0 flex-col gap-4">{actions}</div>
+          </div>
+        </div>
       ) : null}
 
-      <div
-        className={cn("flex flex-col gap-4", preview && "lg:grid lg:grid-cols-2 lg:items-start")}
-      >
-        {preview && files ? (
+      <div className={cn("flex flex-col gap-4", ended && "lg:grid lg:grid-cols-2 lg:items-start")}>
+        {ended ? (
           <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-start-1">
-            <section
-              aria-label="Chosen files"
-              className="flex items-center justify-between gap-3 rounded-xl border border-border-soft bg-card p-4 shadow-card"
-            >
-              <ul className="min-w-0 font-mono text-xs break-all">
-                {files.names.map((fileName) => (
-                  <li key={fileName} dir="auto">
-                    {fileName}
-                  </li>
-                ))}
-              </ul>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={isPickerDisabled}
-                onClick={openPicker}
-                className="min-h-11 shrink-0"
-              >
-                Replace
-              </Button>
-            </section>
+            {filesCard}
+            <div role="status" className="empty:-mt-4">
+              {added?.answer ? (
+                <RouteNote
+                  title={`The .flightplan file was ${added.isReplacement ? "replaced" : "added"}`}
+                  // only an aircraft which the pilot chose is said to stay
+                  text={describeAdded(
+                    added,
+                    added.answer,
+                    added.entries.registrationId || added.entries.cruise ? chosenName : undefined,
+                  )}
+                />
+              ) : null}
+              {isPickKept && !isPlanAnswered ? (
+                <RouteNote
+                  title="Your alternate stays"
+                  text={
+                    entries.alternate === "none"
+                      ? "You chose no alternate before, so the flight keeps none."
+                      : `You chose ${pickedLabel ?? entries.alternate} before, which stays the alternate.`
+                  }
+                />
+              ) : null}
+            </div>
+            {entries.lastPoint && !isPlanAnswered ? (
+              isQuestionOpen ? (
+                question
+              ) : (
+                <LastPointAnswer
+                  value={entries.lastPoint}
+                  isDisabled={isPickerDisabled || isReading}
+                  takesFocus={isAnswerFocusDue}
+                  onEdit={() => {
+                    setIsAnswerFocusDue(false);
+                    setIsQuestionOpen(true);
+                  }}
+                />
+              )
+            ) : null}
             {/* old times stay readable while new ones are asked for, or after that failed */}
             <RouteLegs
-              route={entries.isEtdEntered && !etd ? withoutArrivals(preview) : preview}
+              route={entries.isEtdEntered && !etd ? withoutArrivals(ended) : ended}
               timeDisplay={timeDisplay}
-              etdUtc={preview.etd_utc}
+              etdUtc={ended.etd_utc}
               noArrival={hasNoTimes || (entries.isEtdEntered && etd) ? "–" : "set the ETD"}
-              noTimes={
-                previewed
-                  ? undefined
-                  : registrationsQuery.data && activeRegistrations.length === 0
-                    ? "No times: you have no active aircraft."
-                    : "No times: no aircraft is chosen."
-              }
+              noTimes={describeNoTimes({
+                isPreviewed: Boolean(previewed),
+                isAltitudeMissing,
+                hasNoAircraft: Boolean(registrationsQuery.data) && activeRegistrations.length === 0,
+              })}
               cruiseOptions={cruise.of(previewed?.registration_id).options}
               isDimmed={isUpdating || error !== null}
               isBusy={isUpdating}
             />
-            <RoutePreviewNotes preview={shownPreview ?? preview} />
+            <RoutePreviewNotes
+              preview={shownPreview && isEndedPreview(shownPreview) ? shownPreview : ended}
+            />
           </div>
         ) : null}
 
-        {preview && files ? (
+        {ended ? (
           <form
             noValidate
             onSubmit={(event) => {
@@ -921,6 +1319,14 @@ export function NewRoutePage() {
                     <FieldError id="route-description-error">{descriptionLimit.hint}</FieldError>
                   ) : null}
                 </Field>
+
+                {isAltitudeAsked ? (
+                  <AltitudeField
+                    legs={legs}
+                    value={entries.altitude}
+                    onChange={(value) => change({ altitude: value })}
+                  />
+                ) : null}
 
                 <DepartureFields
                   date={{
@@ -1021,49 +1427,19 @@ export function NewRoutePage() {
                   label="Alternate (optional)"
                   value={alternateValue}
                   options={alternateOptions}
-                  hint={entries.alternate === null && fileAlternate ? "From the file." : undefined}
+                  hint={
+                    entries.alternate !== null || !fileAlternate
+                      ? undefined
+                      : isPlanAnswered
+                        ? "From the .flightplan file."
+                        : "The last point of the .gpx file, as you answered."
+                  }
                   onChange={(value) => change({ alternate: value === "file" ? null : value })}
                 />
               </section>
             </LockedFields>
 
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void navigate({ to: "/" })}
-                className="min-h-11"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={Boolean(blockedReason) || isPending}
-                aria-describedby={blockedReason && !isPending ? "route-blocked" : undefined}
-                className="min-h-11 px-4 font-semibold"
-              >
-                {isUpdating ? "Updating times" : "Create briefing"}
-              </Button>
-            </div>
-            {blockedReason && !isPending ? (
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <p
-                  // a new element for a failure, so that screen readers say it
-                  key={isFailure ? "failed" : "blocked"}
-                  id="route-blocked"
-                  role={isFailure ? "alert" : undefined}
-                  className={cn(
-                    "text-right text-xs",
-                    isFailure ? "font-semibold text-destructive" : "text-muted-foreground",
-                  )}
-                >
-                  {blockedReason}
-                </p>
-                {error && canRetry ? (
-                  <RetryButton label="Try again" isRetrying={isUpdating} onClick={retry} />
-                ) : null}
-              </div>
-            ) : null}
+            {actions}
           </form>
         ) : null}
       </div>

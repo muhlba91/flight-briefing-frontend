@@ -12,11 +12,14 @@ import { formatDurationMinutes, type TimeDisplay, tryFormatFlightTime } from "@/
 const NO_CRUISE_SPEED =
   "No times: the aircraft has no usable cruise speed. Set one in Aircraft & Profiles.";
 
-function pointName(point: RoutePoint | undefined): string {
+export function pointName(point: RoutePoint | undefined): string {
   return (point && (point.name || point.code || placeLabel(point))) || "–";
 }
 
 function formatLevel({ altitude_ft: feet, altitude_ref: ref }: RouteLeg): string {
+  if (feet === null) {
+    return "none";
+  }
   return ref === "fl" ? `FL${String(Math.round(feet / 100)).padStart(3, "0")}` : `${feet} ft`;
 }
 
@@ -179,7 +182,17 @@ export function RouteLegs({
                       <td dir="auto" className="py-1 pr-2 font-sans wrap-anywhere">
                         {pointName(point)}
                       </td>
-                      <td className="py-1 pr-2">{leg ? formatLevel(leg) : "–"}</td>
+                      <td
+                        className={cn(
+                          "py-1 pr-2",
+                          leg?.altitude_ft === null && "font-bold text-destructive",
+                        )}
+                      >
+                        {leg ? formatLevel(leg) : "–"}
+                        {leg?.altitude_typed ? (
+                          <small className="block text-[11px] text-muted-foreground">typed</small>
+                        ) : null}
+                      </td>
                       <td className="py-1 pl-2 text-right">
                         {leg ? `${leg.distance_nm.toFixed(1)} NM` : "–"}
                       </td>

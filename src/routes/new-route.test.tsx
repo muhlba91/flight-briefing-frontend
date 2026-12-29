@@ -4,17 +4,18 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { MeResponse, RoutePreview } from "@/api";
+import type { AircraftTypeDetail, MeResponse, RouteLeg, RoutePreview } from "@/api";
 import { client } from "@/api/client.gen";
 import { Toaster, toast } from "@/components/ui/toast";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
 import * as flightPage from "@/lib/flight-page";
 import { routeSubmit, startQuickCheckSubmit } from "@/lib/flight-submit";
-import { MAX_ROUTE_FILE_BYTES } from "@/lib/route-import";
+import { MAX_ALTITUDE_FT, MAX_ROUTE_FILE_BYTES } from "@/lib/route-import";
 import { ThemeProvider } from "@/lib/theme";
 import { NotFoundPage, router } from "@/router";
 import { serveServerTime } from "@/test/clock";
+import { makeCruiseType, makeRegistration, OTHER_TYPE_ID } from "@/test/cruise";
 import { setOnline } from "@/test/online";
 import { ME, makePreview, makeRouteFlight, ROUTE_FLIGHT_ID } from "@/test/route";
 import { accepted, jsonResponse } from "@/test/runs";
@@ -22,7 +23,7 @@ import { accepted, jsonResponse } from "@/test/runs";
 const NOW = new Date("2026-12-26T09:15:00Z");
 const PREFERRED = "00000000-0000-4000-8000-000000000010";
 const OTHER_AIRCRAFT = "00000000-0000-4000-8000-000000000011";
-const SECRET = "content-of-the-flightplan";
+const SECRET = "content-of-the-gpx-file";
 
 const registration = (id: string, name: string) => ({
   id,
@@ -41,7 +42,7 @@ function withoutEtd(overrides?: Partial<RoutePreview>): RoutePreview {
   };
 }
 
-const refused = (code: string, field = "flightplan_xml") =>
+const refused = (code: string, field = "gpx_xml") =>
   jsonResponse(
     { message: "no", messages: [{ severity: "error", code, field, message: "of the backend" }] },
     422,
@@ -59,6 +60,7 @@ interface Server {
   // answers a broken list instead of the server error
   brokenList?: () => Response | Promise<Response>;
   aircraft: ReturnType<typeof registration>[];
+  types?: AircraftTypeDetail[];
 }
 
 beforeEach(() => {
@@ -121,7 +123,7 @@ async function open(overrides?: Partial<Server>, path = "/new-route") {
           preferred_inactive: false,
         });
       }
-      if (pathname === "/api/aircraft/types") return jsonResponse({ items: [] });
+      if (pathname === "/api/aircraft/types") return jsonResponse({ items: server.types ?? [] });
       if (pathname === "/api/aerodromes") {
         return jsonResponse({
           items: [
@@ -156,11 +158,12 @@ async function open(overrides?: Partial<Server>, path = "/new-route") {
 
 type View = Awaited<ReturnType<typeof open>>;
 
-const picker = () => screen.findByLabelText<HTMLInputElement>("SkyDemon files");
+const picker = () => screen.findByLabelText<HTMLInputElement>("Route file (.gpx)");
 
-const plan = (content = SECRET) => new File([content], "route.flightplan");
+const gpx = (content = SECRET) => new File([content], "route.gpx");
+const plan = (content = "<plan/>") => new File([content], "route.flightplan");
 
-async function choose(view: View, files: File[] = [plan()]) {
+async function choose(view: View, files: File[] = [gpx()]) {
   await view.user.upload(await picker(), files);
 }
 
@@ -208,10 +211,10 @@ describe("the entries to the import", () => {
 describe("the preview", () => {
   test("sends the files only and shows the route, its times and the entries of the file", async () => {
     const view = await open();
-    await choose(view, [plan(), new File(["track"], "route.gpx")]);
+    await choose(view, [gpx(), plan()]);
     await screen.findByRole("region", { name: "Route" });
 
-    expect(view.previews).toEqual([{ flightplan_xml: SECRET, gpx_xml: "track" }]);
+    expect(view.previews).toEqual([{ gpx_xml: SECRET, flightplan_xml: "<plan/>" }]);
     expect(route()).toHaveTextContent("LZA1 to LZB2 · 2 legs");
     expect(route()).toHaveTextContent("Arrival1054Z");
     expect(route()).toHaveTextContent("Alternate LZC3 · 6.8 NM · +4 min · 1058Z");
@@ -226,7 +229,7 @@ describe("the preview", () => {
     expect(screen.getByRole("combobox", { name: "Alternate (optional)" })).toHaveTextContent(
       "LZC3 Charlie",
     );
-    expect(screen.getAllByText("From the file.")).toHaveLength(2);
+    expect(screen.getAllByText("From the .flightplan file.")).toHaveLength(2);
     expect(createButton()).toBeEnabled();
   });
 
@@ -252,21 +255,21 @@ describe("the preview", () => {
   test("sends nothing of a file over 2 MiB or of two routes", async () => {
     const view = await open();
 
-    await choose(view, [plan("x".repeat(MAX_ROUTE_FILE_BYTES + 1))]);
+    await choose(view, [gpx("x".repeat(MAX_ROUTE_FILE_BYTES + 1))]);
     expect(await screen.findByRole("alert")).toHaveTextContent("The limit is 2 MiB per file.");
 
-    await choose(view, [plan(), new File(["x"], "other.flightplan")]);
-    expect(await screen.findByRole("alert")).toHaveTextContent("More than one .flightplan file");
+    await choose(view, [gpx(), new File(["x"], "other.gpx")]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("More than one .gpx file");
     expect(view.previews).toEqual([]);
-    expect(screen.getByRole("button", { name: "Choose files" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Choose the .gpx file" })).toBeEnabled();
   });
 
   test("shows the text of a refused file without a retry, and takes another one", async () => {
-    let answer = refused("gpx_flightplan_mismatch", "gpx_xml");
+    let answer = refused("missing_route");
     const view = await open({ preview: () => answer });
     await choose(view);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("The files do not match");
+    expect(await screen.findByRole("alert")).toHaveTextContent("No route in the file");
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
 
     answer = jsonResponse(makePreview());
@@ -322,7 +325,9 @@ describe("the preview", () => {
     });
 
     expect(
-      screen.getByText("The ETD in the file, 25 Dec 0800Z, has passed. Enter a new one."),
+      screen.getByText(
+        "The ETD in the .flightplan file, 25 Dec 0800Z, has passed. Enter a new one.",
+      ),
     ).toBeInTheDocument();
     expect(departureDate()).toHaveValue("");
     expect(etd()).toHaveValue("");
@@ -332,11 +337,13 @@ describe("the preview", () => {
   });
 
   test("says that the file has no ETD and sends the entered one once it is complete", async () => {
-    const view = await imported({
+    const view = await open({
       preview: (body) =>
         jsonResponse(body.etd_utc ? makePreview() : withoutEtd({ file_etd_utc: null })),
     });
-    expect(screen.getByText("The file has no ETD.")).toBeInTheDocument();
+    await choose(view, [gpx(), plan()]);
+    await screen.findByRole("region", { name: "Route" });
+    expect(screen.getByText("The .flightplan file has no ETD.")).toBeInTheDocument();
 
     await view.user.click(screen.getByRole("button", { name: "Tomorrow" }));
     expect(view.previews).toHaveLength(1);
@@ -351,7 +358,7 @@ describe("the preview", () => {
 
     await pick(view, "Aircraft", "ZZ-TST2 · TST1");
     expect(view.previews.at(-1)).toEqual({
-      flightplan_xml: SECRET,
+      gpx_xml: SECRET,
       registration_id: OTHER_AIRCRAFT,
     });
 
@@ -488,7 +495,7 @@ describe("the preview", () => {
 
     for (const text of [
       "LZB2 is set for both. Choose another alternate or none.",
-      "ZZ-UNK from the file is not one of your active aircraft. ZZ-TST1, your preferred one, is selected.",
+      "ZZ-UNK from the .flightplan file is not one of your active aircraft. ZZ-TST1, your preferred one, is selected.",
       "No table.",
       "The aerodrome data is not current.",
       "Your preferred aircraft.",
@@ -507,7 +514,7 @@ describe("the preview", () => {
     expect(
       screen.getByText("Offline. A route can be imported once you are online again."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Choose files" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose the .gpx file" })).toBeDisabled();
     expect(view.previews).toEqual([]);
   });
 });
@@ -535,7 +542,7 @@ describe("the creation", () => {
     await screen.findByRole("heading", { level: 1, name: "Alpha - Bravo" });
     expect(view.creations).toEqual([
       {
-        flightplan_xml: SECRET,
+        gpx_xml: SECRET,
         registration_id: PREFERRED,
         etd_utc: "2026-12-26T10:00:00.000Z",
         description: "Lunch",
@@ -682,7 +689,7 @@ describe("the creation", () => {
     await act(async () => release?.());
 
     expect(screen.queryByRole("region", { name: "Route" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/route\.flightplan/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/route\.gpx/)).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/may have been created/)).not.toBeInTheDocument();
   });
@@ -780,7 +787,7 @@ describe("the way to the started flight", () => {
     await act(() => view.appRouter.navigate({ to: "/new-route" }));
 
     expect(await screen.findByText("Creating the briefing...")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Choose files" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose the .gpx file" })).toBeDisabled();
   });
 
   test("keeps the notice of a failed quick check next to the one of a started route", async () => {
@@ -830,7 +837,7 @@ describe("the entries which the route depends on", () => {
     expect(etd()).toHaveAttribute("aria-invalid", "true");
     expect(departureDate()).toHaveAttribute("aria-invalid", "true");
     expect(
-      screen.getByText(/^The ETD in the file, .+, has passed\. Enter a new one\.$/),
+      screen.getByText(/^The ETD in the .flightplan file, .+, has passed\. Enter a new one\.$/),
     ).toBeInTheDocument();
     expect(createButton()).toBeDisabled();
     expect(screen.getByText("Still missing: the departure date, the ETD.")).toBeInTheDocument();
@@ -877,11 +884,11 @@ describe("the entries which the route depends on", () => {
     await waitFor(() => expect(view.previews).toHaveLength(2));
     isRefusing = true;
 
-    await choose(view, [plan("other")]);
+    await choose(view, [gpx("other")]);
 
     await screen.findByRole("region", { name: "Route" });
     expect(view.previews.at(-2)).toHaveProperty(field);
-    expect(view.previews.at(-1)).toEqual({ flightplan_xml: "other" });
+    expect(view.previews.at(-1)).toEqual({ gpx_xml: "other" });
     expect(screen.getByText(new RegExp(`without your earlier ${entry} \\(`))).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(createButton()).toBeEnabled();
@@ -952,7 +959,7 @@ describe("leaving and failing", () => {
     ],
   ])("sends nothing of files still being read after %s", async (_case, leave) => {
     const read = gate();
-    const file = plan();
+    const file = gpx();
     const text = vi.fn(async () => {
       await read.closed;
       return SECRET;
@@ -989,7 +996,7 @@ describe("leaving and failing", () => {
     await choose(view);
 
     expect(await screen.findByText("Sign in again to import a route.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Choose files" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Replace the .gpx file" })).toBeDisabled();
   });
 });
 
@@ -1032,7 +1039,7 @@ describe("an ETD which passes while the page is open", () => {
     await act(() => vi.advanceTimersByTimeAsync(46 * 60_000));
 
     expect(
-      screen.getAllByText(/^The ETD in the file, .+, has passed\. Enter a new one\.$/),
+      screen.getAllByText(/^The ETD in the .flightplan file, .+, has passed\. Enter a new one\.$/),
     ).toHaveLength(2);
     expect(etd()).toHaveValue("10:00");
     expect(etd()).toHaveAttribute("aria-invalid", "true");
@@ -1132,7 +1139,7 @@ describe("a refused update", () => {
       await pick(view, "Aircraft", /ZZ-TST2/);
       await waitFor(() => expect(view.previews).toHaveLength(2));
       isRefusing = true;
-      await choose(view, [plan("other")]);
+      await choose(view, [gpx("other")]);
       await screen.findByRole("region", { name: "Route" });
       expect(screen.getByText(new RegExp(`\\(${title}\\)`))).toBeInTheDocument();
     } else {
@@ -1157,7 +1164,7 @@ describe("a refused update", () => {
     await waitFor(() => expect(view.previews).toHaveLength(2));
     isRefusing = true;
 
-    await choose(view, [plan("other")]);
+    await choose(view, [gpx("other")]);
     await screen.findByRole("alert");
 
     expect(screen.queryByText(/without your earlier/)).not.toBeInTheDocument();
@@ -1273,7 +1280,9 @@ describe("what the controls say", () => {
     expect(describedBy(etd())).toContain("has passed. Enter a new one.");
     expect(describedBy(createButton())).toContain("Still missing: the departure date, the ETD.");
     expect(describedBy(screen.getByLabelText("Name"))).toContain("From the .gpx file.");
-    expect(describedBy(screen.getByRole("combobox", { name: "Aircraft" }))).toBe("From the file.");
+    expect(describedBy(screen.getByRole("combobox", { name: "Aircraft" }))).toBe(
+      "From the .flightplan file.",
+    );
   });
 
   test("names a name and a description over their limits as errors", async () => {
@@ -1320,10 +1329,10 @@ describe("other files", () => {
 
   test("leave the focus on the page after the first read", async () => {
     await open();
-    const button = await screen.findByRole("button", { name: "Choose files" });
+    const button = await screen.findByRole("button", { name: "Choose the .gpx file" });
     button.focus();
     // as the file dialog does, which leaves the focus on the button
-    fireEvent.change(await picker(), { target: { files: [plan()] } });
+    fireEvent.change(await picker(), { target: { files: [gpx()] } });
     await screen.findByRole("region", { name: "Route" });
 
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
@@ -1372,10 +1381,10 @@ describe("what a failure says", () => {
         jsonResponse(
           {
             message: "no",
-            messages: ["missing_level", "missing_coordinates"].map((code) => ({
+            messages: ["unknown_altitude_type", "missing_coordinates"].map((code) => ({
               severity: "error",
               code,
-              field: "flightplan_xml",
+              field: "gpx_xml",
               message: "of the backend",
             })),
           },
@@ -1384,7 +1393,7 @@ describe("what a failure says", () => {
     }).then(choose);
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Set a level for every leg");
+    expect(alert).toHaveTextContent("Change it to an altitude in SkyDemon");
     expect(alert).toHaveTextContent("Set the point without a position");
   });
 
@@ -1906,4 +1915,847 @@ describe("a list which a new session reads again", () => {
       await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
     },
   );
+});
+
+const alternatePoint = { seq: 2, name: "Charlie", icao: "LZC3", lat: 48.3, lon: 17.1 };
+
+function unresolvedLastPointPreview(overrides?: Partial<RoutePreview>): RoutePreview {
+  const preview = makePreview();
+  const last = { ...preview.points[2], ...alternatePoint } as RoutePreview["departure"];
+  return {
+    ...preview,
+    points: [preview.departure, preview.points[1] as RoutePreview["departure"], last],
+    legs: [],
+    totals: null,
+    destination: null,
+    alternate: null,
+    etd_utc: null,
+    file_etd_utc: null,
+    last_point_required: true,
+    last_point_hint: "alternate",
+    ...overrides,
+  };
+}
+
+const askingServer: Answer = (body) =>
+  jsonResponse(
+    body.last_point || body.flightplan_xml
+      ? makePreview(body.flightplan_xml ? {} : { file_etd_utc: null, etd_utc: null })
+      : unresolvedLastPointPreview(),
+  );
+
+const radio = (name: RegExp) => screen.getByRole("radio", { name });
+
+async function answer(view: View, name: RegExp) {
+  await view.user.click(radio(name));
+  await view.user.click(screen.getByRole("button", { name: "Continue" }));
+}
+
+const changeAnswer = (view: View) =>
+  view.user.click(screen.getByRole("button", { name: "Change the last point" }));
+const planInput = () => screen.getByLabelText<HTMLInputElement>("Pre-fill file (.flightplan)");
+
+describe("the two files", () => {
+  test("hold a .flightplan file until the .gpx file is there", async () => {
+    const view = await open();
+
+    await view.user.upload(
+      await screen.findByLabelText<HTMLInputElement>("Pre-fill file (.flightplan)"),
+      plan(),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose the .gpx file of this route. The .flightplan file alone is not enough.",
+    );
+    expect(screen.getByText("route.flightplan")).toBeInTheDocument();
+    expect(view.previews).toEqual([]);
+
+    await choose(view);
+    await screen.findByRole("region", { name: "Route" });
+    expect(view.previews).toEqual([{ gpx_xml: SECRET, flightplan_xml: "<plan/>" }]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("keep the typed entries when the .flightplan file is added, and say so", async () => {
+    const view = await imported({
+      preview: (body) =>
+        jsonResponse(
+          body.flightplan_xml
+            ? makePreview({ file_registration: "ZZ-TST1" })
+            : makePreview({ file_etd_utc: null, etd_utc: null, alternate: null }),
+        ),
+    });
+    await view.user.type(screen.getByLabelText("Name"), " two");
+    await view.user.click(screen.getByRole("button", { name: "Tomorrow" }));
+    fireEvent.change(etd(), { target: { value: "11:30" } });
+    await pick(view, "Aircraft", "ZZ-TST2 · TST1");
+
+    await view.user.upload(planInput(), plan());
+
+    expect(await screen.findByText("The .flightplan file was added")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Your entries are kept: name, ETD, aircraft. Filled from the .flightplan file: alternate LZC3 Charlie. The .flightplan file names ZZ-TST1, you chose ZZ-TST2, which stays.",
+      ),
+    ).toBeInTheDocument();
+    expect(view.previews.at(-1)).toEqual({
+      gpx_xml: SECRET,
+      flightplan_xml: "<plan/>",
+      registration_id: OTHER_AIRCRAFT,
+      etd_utc: "2026-12-27T11:30:00.000Z",
+    });
+    expect(screen.getByLabelText("Name")).toHaveValue("Alpha - Bravo two");
+    expect(etd()).toHaveValue("11:30");
+  });
+
+  test.each<[string, string, string]>([
+    [
+      "gpx_flightplan_mismatch",
+      "gpx_xml",
+      "The .flightplan file belongs to another route. Choose the one of this .gpx file, or go on without it.",
+    ],
+    [
+      "unsupported_flight_rules",
+      "flightplan_xml",
+      "The route in the .flightplan file is planned under IFR. Plan it as VFR, or go on without this file.",
+    ],
+    [
+      "invalid_etd_filetime",
+      "flightplan_xml",
+      "Set the departure time in SkyDemon and export the route again, or go on without this file.",
+    ],
+  ])("leave out a .flightplan file refused with %s", async (code, field, text) => {
+    const view = await imported({
+      preview: (body) => (body.flightplan_xml ? refused(code, field) : jsonResponse(makePreview())),
+    });
+    await view.user.type(screen.getByLabelText("Name"), " two");
+
+    await view.user.upload(planInput(), plan());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(text);
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    expect(view.previews.at(-1)).toEqual({ gpx_xml: SECRET });
+    expect(screen.queryByText("route.flightplan")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Alpha - Bravo two");
+  });
+
+  test("leave the field of a refused .gpx file empty", async () => {
+    const view = await open({ preview: () => refused("unknown_altitude_type") });
+
+    await choose(view);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("An altitude type is not known");
+    expect(screen.getByRole("button", { name: "Choose the .gpx file" })).toBeEnabled();
+    expect(screen.queryByText("route.gpx")).not.toBeInTheDocument();
+  });
+});
+
+describe("the last point", () => {
+  test("is asked for before there are entries or times", async () => {
+    const view = await open({ preview: askingServer });
+
+    await choose(view);
+
+    expect(
+      await screen.findByRole("group", { name: "What is the last point, Charlie LZC3?" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Points" })).toHaveTextContent("3 points");
+    expect(screen.getByText(/the route name ends with “Midtown”/)).toBeInTheDocument();
+    expect(radio(/The alternate/)).not.toBeChecked();
+    expect(radio(/The destination/)).not.toBeChecked();
+    expect(screen.queryByRole("region", { name: "Route" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    expect(createButton()).toBeDisabled();
+    expect(createButton()).toHaveAccessibleDescription("Still missing: what the last point is.");
+  });
+
+  test("is sent once answered and can be changed", async () => {
+    const view = await open({ preview: askingServer });
+    await choose(view);
+    await screen.findByRole("region", { name: "Points" });
+
+    await answer(view, /The alternate/);
+
+    await screen.findByRole("region", { name: "Route" });
+    expect(view.previews.at(-1)).toEqual({ gpx_xml: SECRET, last_point: "alternate" });
+    expect(screen.getByText("the alternate", { selector: "strong" })).toBeInTheDocument();
+    expect(
+      screen.getByText("The last point of the .gpx file, as you answered."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/has no ETD/)).not.toBeInTheDocument();
+
+    await changeAnswer(view);
+    await answer(view, /The destination/);
+
+    await waitFor(() => expect(view.previews.at(-1)).toMatchObject({ last_point: "destination" }));
+  });
+
+  test("goes with the creation", async () => {
+    const view = await open({ preview: askingServer });
+    await choose(view);
+    await screen.findByRole("region", { name: "Points" });
+    await answer(view, /The destination/);
+    await screen.findByRole("region", { name: "Route" });
+    await view.user.click(screen.getByRole("button", { name: "Tomorrow" }));
+    fireEvent.change(etd(), { target: { value: "11:00" } });
+    await waitFor(() => expect(createButton()).toBeEnabled());
+
+    await view.user.click(createButton());
+
+    await waitFor(() => expect(view.creations).toHaveLength(1));
+    expect(view.creations[0]).toMatchObject({ gpx_xml: SECRET, last_point: "destination" });
+    expect(view.creations[0]).not.toHaveProperty("flightplan_xml");
+  });
+
+  test("is decided by a .flightplan file, and a contradiction is said", async () => {
+    const view = await open({
+      preview: (body) =>
+        body.flightplan_xml
+          ? jsonResponse(
+              makePreview({
+                warnings: [
+                  { code: "last_point_replaced", message: "the .flightplan file is used" },
+                ],
+              }),
+            )
+          : askingServer(body),
+    });
+    await choose(view);
+    await screen.findByRole("region", { name: "Points" });
+    await answer(view, /The destination/);
+    await screen.findByRole("region", { name: "Route" });
+
+    await view.user.upload(planInput(), plan());
+
+    expect(await screen.findByText("Your answer was not used")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change the last point" })).not.toBeInTheDocument();
+  });
+});
+
+function missingAltitudePreview(body: Record<string, unknown>): Response {
+  const preview = makePreview();
+  const typed = body.missing_altitude_ft as number | undefined;
+  const [first, second] = preview.legs as [RouteLeg, RouteLeg];
+  return jsonResponse(
+    typed === undefined
+      ? {
+          ...preview,
+          legs: [first, { ...second, altitude_ft: null, altitude_ref: "amsl", ete_min: null }],
+          totals: { ...preview.totals, ete_min: null, eta_utc: null, alternate_eta_utc: null },
+          warnings: [{ code: "missing_altitude", message: "no altitude for every leg" }],
+        }
+      : {
+          ...preview,
+          legs: [
+            first,
+            { ...second, altitude_ft: typed, altitude_ref: "amsl", altitude_typed: true },
+          ],
+        },
+  );
+}
+
+const altitude = () => screen.getByLabelText("Altitude for legs without one (ft)");
+
+describe("a missing altitude", () => {
+  test("is asked for, sent once typed and marked", async () => {
+    const view = await imported({ preview: missingAltitudePreview });
+
+    expect(altitude()).toHaveAccessibleDescription(
+      "1 of 2 legs has no altitude. 0 to 60000 ft, above mean sea level.",
+    );
+    expect(route()).toHaveTextContent("No times: enter the altitude for the legs without one.");
+    expect(createButton()).toHaveAccessibleDescription("Still missing: the altitude.");
+    expect(screen.queryByText("Note")).not.toBeInTheDocument();
+
+    await view.user.type(altitude(), "4500");
+
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    expect(view.previews).toHaveLength(2);
+    expect(view.previews[1]).toEqual({ gpx_xml: SECRET, missing_altitude_ft: 4500 });
+    expect(altitude()).toHaveAccessibleDescription(
+      "Used for 1 of 2 legs. 0 to 60000 ft, above mean sea level.",
+    );
+    await view.user.click(screen.getByRole("button", { name: "Legs" }));
+    expect(screen.getAllByRole("row").at(-1)).toHaveTextContent("4500 fttyped");
+
+    await view.user.click(createButton());
+    await waitFor(() => expect(view.creations[0]).toMatchObject({ missing_altitude_ft: 4500 }));
+  });
+
+  test("is not sent out of range", async () => {
+    const view = await imported({ preview: missingAltitudePreview });
+
+    await view.user.type(altitude(), "75000");
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    expect(altitude()).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Enter an altitude from 0 to 60000 ft.")).toBeInTheDocument();
+    expect(createButton()).toHaveAccessibleDescription("Correct the altitude.");
+    expect(
+      view.previews.every((body) => Number(body.missing_altitude_ft ?? 0) <= MAX_ALTITUDE_FT),
+    ).toBe(true);
+  });
+});
+
+describe("the answer on the last point", () => {
+  test("is not sent by the arrow keys, only by Continue", async () => {
+    const view = await open({ preview: askingServer });
+    await choose(view);
+    await screen.findByRole("region", { name: "Points" });
+    const proceed = screen.getByRole("button", { name: "Continue" });
+    expect(proceed).toBeDisabled();
+    expect(proceed).toHaveAccessibleDescription("Choose one of the two.");
+
+    radio(/The alternate/).focus();
+    await view.user.keyboard(" ");
+    await view.user.keyboard("{ArrowDown}");
+
+    expect(radio(/The destination/)).toBeChecked();
+    expect(view.previews).toHaveLength(1);
+    await view.user.click(proceed);
+    await waitFor(() => expect(view.previews.at(-1)).toMatchObject({ last_point: "destination" }));
+    await screen.findByRole("region", { name: "Route" });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
+  });
+
+  test("takes the focus while it is changed and gives it back", async () => {
+    const view = await open({ preview: askingServer });
+    await choose(view);
+    await screen.findByRole("region", { name: "Points" });
+    await answer(view, /The alternate/);
+    await screen.findByRole("region", { name: "Route" });
+    const change = () => screen.getByRole("button", { name: "Change the last point" });
+
+    await changeAnswer(view);
+    expect(radio(/The alternate/)).toHaveFocus();
+    await view.user.click(radio(/The destination/));
+    await view.user.click(screen.getByRole("button", { name: "Cancel the change" }));
+
+    expect(change()).toHaveFocus();
+    expect(view.previews).toHaveLength(2);
+    await changeAnswer(view);
+    expect(radio(/The alternate/)).toBeChecked();
+    await answer(view, /The destination/);
+    expect(change()).toHaveFocus();
+  });
+
+  test.each<[string, string]>([
+    ["None", "You chose no alternate before, so the flight keeps none."],
+    ["LZD4 Delta", "You chose LZD4 Delta before, which stays the alternate."],
+  ])("keeps the picked alternate %s and says so", async (option, text) => {
+    const view = await open({ preview: askingServer });
+    await choose(view);
+    await screen.findByRole("region", { name: "Points" });
+    await answer(view, /The destination/);
+    await screen.findByRole("region", { name: "Route" });
+    await pick(view, "Alternate (optional)", option);
+
+    await changeAnswer(view);
+    await answer(view, /The alternate/);
+
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(view.previews.at(-1)).toHaveProperty("alternate_icao");
+    // the last point can still be picked
+    await pick(view, "Alternate (optional)", "LZC3 Charlie");
+    expect(view.previews.at(-1)).not.toHaveProperty("alternate_icao");
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+  });
+
+  test("is not sent with a creation from both files", async () => {
+    const view = await open({ preview: askingServer });
+    await choose(view);
+    await screen.findByRole("region", { name: "Points" });
+    await answer(view, /The destination/);
+    await screen.findByRole("region", { name: "Route" });
+    await view.user.upload(planInput(), plan());
+    await waitFor(() => expect(createButton()).toBeEnabled());
+
+    await view.user.click(createButton());
+
+    await waitFor(() => expect(view.creations).toHaveLength(1));
+    expect(view.creations[0]).toMatchObject({ gpx_xml: SECRET, flightplan_xml: "<plan/>" });
+    expect(view.creations[0]).not.toHaveProperty("last_point");
+  });
+});
+
+const refusingPlan =
+  (content: string, server: Answer): Answer =>
+  (body) =>
+    body.flightplan_xml === content
+      ? refused("gpx_flightplan_mismatch")
+      : (server(body) as Response);
+
+describe("a .flightplan file which does not come through", () => {
+  test("leaves the accepted one in place when it replaces that", async () => {
+    const view = await open({
+      preview: refusingPlan("<other/>", () => jsonResponse(makePreview())),
+    });
+    await choose(view, [gpx(), plan()]);
+    await screen.findByRole("region", { name: "Route" });
+
+    await view.user.upload(planInput(), new File(["<other/>"], "other.flightplan"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The new .flightplan file was refused, the earlier one stays.",
+    );
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    expect(view.previews.at(-1)).toEqual({ gpx_xml: SECRET, flightplan_xml: "<plan/>" });
+    expect(screen.getByText("route.flightplan")).toBeInTheDocument();
+    expect(screen.queryByText("other.flightplan")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("From the .flightplan file.", { selector: "#route-alternate-hint" }),
+    ).toBeInTheDocument();
+  });
+
+  test("is said until files are chosen again, also while the last point is asked", async () => {
+    const view = await open({ preview: refusingPlan("<plan/>", askingServer) });
+
+    await choose(view, [gpx(), plan()]);
+
+    await screen.findByRole("region", { name: "Points" });
+    expect(screen.getByRole("alert")).toHaveTextContent("The files do not match");
+    await answer(view, /The destination/);
+    await screen.findByRole("region", { name: "Route" });
+    await view.user.type(screen.getByLabelText("Name"), " two");
+    fireEvent.change(etd(), { target: { value: "11:00" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("The files do not match");
+    await choose(view);
+    expect(screen.queryByText("The files do not match")).not.toBeInTheDocument();
+  });
+
+  test("keeps the values and says no file hint while it failed", async () => {
+    const view = await imported({
+      preview: (body) =>
+        body.flightplan_xml
+          ? jsonResponse({ message: "boom" }, 502)
+          : jsonResponse(makePreview({ file_etd_utc: null })),
+    });
+
+    await view.user.upload(planInput(), plan());
+
+    expect(
+      await screen.findByText("The route could not be read. Please try again."),
+    ).toBeInTheDocument();
+    expect(route()).toHaveTextContent("Arrival1054Z");
+    expect(screen.queryByText("The .flightplan file has no ETD.")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("The last point of the .gpx file, as you answered."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("The .flightplan file was added")).not.toBeInTheDocument();
+  });
+
+  test("is still noted once its answer comes after an edit", async () => {
+    let isHeld = true;
+    const view = await imported({
+      preview: (body) =>
+        body.flightplan_xml && isHeld
+          ? new Promise<Response>(() => {})
+          : jsonResponse(makePreview()),
+    });
+    await view.user.upload(planInput(), plan());
+    await waitFor(() => expect(view.previews).toHaveLength(2));
+    isHeld = false;
+
+    await pick(view, "Alternate (optional)", "None");
+
+    expect(await screen.findByText("The .flightplan file was added")).toBeInTheDocument();
+    expect(screen.getByText(/Your entries are kept: alternate\./)).toBeInTheDocument();
+  });
+
+  test("does not count an alternate which was there as filled, nor half an ETD as kept", async () => {
+    const view = await imported({
+      preview: () => jsonResponse(makePreview({ etd_utc: null, file_etd_utc: null })),
+    });
+    fireEvent.change(departureDate(), { target: { value: "2026-12-27" } });
+
+    await view.user.upload(planInput(), plan());
+
+    const title = await screen.findByText("The .flightplan file was added");
+    expect(title.nextElementSibling).toHaveTextContent(
+      /^Filled from the \.flightplan file: aircraft ZZ-TST1\.$/,
+    );
+  });
+
+  test("leaves the .gpx file whose preview is still pending", async () => {
+    let release: (() => void) | undefined;
+    const view = await open({
+      preview: () =>
+        new Promise<Response>((resolve) => {
+          release = () => resolve(jsonResponse(makePreview()));
+        }),
+    });
+    await choose(view);
+    await waitFor(() => expect(release).toBeDefined());
+
+    await view.user.upload(planInput(), new File([""], "empty.flightplan"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A file is empty");
+    await act(async () => release?.());
+
+    await screen.findByRole("region", { name: "Route" });
+    expect(screen.getByText("route.gpx")).toBeInTheDocument();
+  });
+});
+
+describe("a typed altitude which is not sent yet", () => {
+  test("blocks the creation and goes with an edit in one request", async () => {
+    const view = await imported({ preview: missingAltitudePreview });
+    fireEvent.change(altitude(), { target: { value: "4500" } });
+
+    expect(createButton()).toBeDisabled();
+    expect(createButton()).toHaveAccessibleDescription("The times are being updated.");
+    expect(view.previews).toHaveLength(1);
+    fireEvent.change(etd(), { target: { value: "11:00" } });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    expect(view.previews).toHaveLength(2);
+    expect(view.previews[1]).toMatchObject({
+      missing_altitude_ft: 4500,
+      etd_utc: "2026-12-26T11:00:00.000Z",
+    });
+  });
+
+  test.each<[string, (view: View) => Promise<unknown>]>([
+    ["leaving the page", (view) => act(() => view.appRouter.navigate({ to: "/" }))],
+    [
+      "a user switch",
+      async (view) => {
+        view.server.me = { ...ME, user_id: "00000000-0000-4000-8000-000000000002" };
+        await act(() => view.queryClient.refetchQueries({ queryKey: ["me"] }));
+        await screen.findByText(/You are now signed in as/);
+      },
+    ],
+  ])("is not sent after %s", async (_case, leave) => {
+    const view = await imported({ preview: missingAltitudePreview });
+    fireEvent.change(altitude(), { target: { value: "4500" } });
+
+    await leave(view);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    expect(view.previews).toHaveLength(1);
+  });
+});
+
+const removePlan = (view: View) =>
+  view.user.click(screen.getByRole("button", { name: "Remove the .flightplan file" }));
+
+const prefillingServer: Answer = (body) =>
+  jsonResponse(
+    body.flightplan_xml
+      ? makePreview({ warnings: [{ code: "invalid_name", message: "only of the plan" }] })
+      : body.last_point
+        ? makePreview({
+            etd_utc: (body.etd_utc as string) ?? null,
+            file_etd_utc: null,
+            alternate: null,
+            aircraft: { ...makePreview().aircraft, source: "preferred" } as never,
+          })
+        : unresolvedLastPointPreview(),
+  );
+
+describe("removing the .flightplan file", () => {
+  test("reads the route from the .gpx file alone and asks for the last point anew", async () => {
+    const view = await open({ preview: prefillingServer });
+    await choose(view, [gpx(), plan()]);
+    await screen.findByRole("region", { name: "Route" });
+    expect(etd()).toHaveValue("10:00");
+
+    await removePlan(view);
+
+    await screen.findByRole("region", { name: "Points" });
+    expect(view.previews.at(-1)).toEqual({ gpx_xml: SECRET });
+    expect(radio(/The alternate/)).not.toBeChecked();
+    expect(radio(/The destination/)).not.toBeChecked();
+    expect(screen.queryByText("route.flightplan")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+
+    await answer(view, /The destination/);
+    await screen.findByRole("region", { name: "Route" });
+    expect(etd()).toHaveValue("");
+    expect(departureDate()).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Alternate (optional)" })).toHaveTextContent(
+      "None",
+    );
+    expect(screen.getByText("Your preferred aircraft.")).toBeInTheDocument();
+    expect(screen.queryByText("Only of the plan.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/From the \.flightplan file/)).not.toBeInTheDocument();
+  });
+
+  test("keeps what was picked and typed, and the note of the added file goes", async () => {
+    const view = await imported({
+      preview: (body) =>
+        jsonResponse(body.flightplan_xml ? makePreview() : makePreview({ file_etd_utc: null })),
+    });
+    await view.user.type(screen.getByLabelText("Name"), " two");
+    fireEvent.change(etd(), { target: { value: "11:00" } });
+    await pick(view, "Aircraft", "ZZ-TST2 · TST1");
+    await pick(view, "Alternate (optional)", "LZD4 Delta");
+    await view.user.upload(planInput(), plan());
+    await screen.findByText("The .flightplan file was added");
+
+    await removePlan(view);
+
+    await screen.findByRole("region", { name: "Route" });
+    expect(view.previews.at(-1)).toEqual({
+      gpx_xml: SECRET,
+      registration_id: OTHER_AIRCRAFT,
+      etd_utc: "2026-12-26T11:00:00.000Z",
+      alternate_icao: "LZD4",
+    });
+    expect(screen.queryByText("The .flightplan file was added")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toHaveValue("Alpha - Bravo two");
+    expect(etd()).toHaveValue("11:00");
+  });
+
+  test("also removes the notice of a refused one", async () => {
+    const view = await open({
+      preview: refusingPlan("<other/>", () => jsonResponse(makePreview())),
+    });
+    await choose(view, [gpx(), plan()]);
+    await screen.findByRole("region", { name: "Route" });
+    await view.user.upload(planInput(), new File(["<other/>"], "other.flightplan"));
+    await screen.findByRole("alert");
+
+    await removePlan(view);
+
+    await screen.findByRole("region", { name: "Route" });
+    expect(screen.queryByText("The files do not match")).not.toBeInTheDocument();
+    expect(view.previews.at(-1)).toEqual({ gpx_xml: SECRET });
+  });
+
+  test("takes a lone one away without a request", async () => {
+    const view = await open();
+    await view.user.upload(
+      await screen.findByLabelText<HTMLInputElement>("Pre-fill file (.flightplan)"),
+      plan(),
+    );
+
+    await removePlan(view);
+
+    expect(screen.queryByText("route.flightplan")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    expect(view.previews).toEqual([]);
+  });
+
+  test("leaves the entries when another is added while the route is still read", async () => {
+    let isHeld = false;
+    const view = await imported({
+      preview: () => (isHeld ? new Promise<Response>(() => {}) : jsonResponse(makePreview())),
+    });
+    await view.user.upload(planInput(), plan());
+    await screen.findByText("The .flightplan file was added");
+    await pick(view, "Alternate (optional)", "LZD4 Delta");
+    isHeld = true;
+    await removePlan(view);
+
+    await view.user.upload(planInput(), plan());
+
+    await waitFor(() => expect(view.previews).toHaveLength(5));
+    expect(view.previews.at(-1)).toMatchObject({
+      flightplan_xml: "<plan/>",
+      alternate_icao: "LZD4",
+    });
+  });
+});
+
+describe("another .gpx file", () => {
+  test("drops the .flightplan file of the route before", async () => {
+    const view = await open();
+    await choose(view, [gpx(), plan()]);
+    await screen.findByRole("region", { name: "Route" });
+
+    await view.user.upload(await picker(), gpx("<other-track/>"));
+
+    await waitFor(() => expect(view.previews).toHaveLength(2));
+    expect(view.previews[1]).toEqual({ gpx_xml: "<other-track/>" });
+    expect(screen.queryByText("route.flightplan")).not.toBeInTheDocument();
+  });
+});
+
+describe("the alternate of the files", () => {
+  async function answered(name: RegExp, preview: Answer = askingServer) {
+    const view = await open({ preview });
+    await choose(view);
+    await screen.findByRole("region", { name: "Points" });
+    await answer(view, name);
+    await screen.findByRole("region", { name: "Route" });
+    return view;
+  }
+
+  const alternate = () => screen.getByRole("combobox", { name: "Alternate (optional)" });
+
+  test("is gone once the last point is the destination", async () => {
+    const view = await answered(/The alternate/);
+    await pick(view, "Alternate (optional)", "None");
+
+    await changeAnswer(view);
+    await answer(view, /The destination/);
+    await pick(view, "Alternate (optional)", "LZC3 Charlie");
+
+    await waitFor(() => expect(view.previews.at(-1)).toMatchObject({ alternate_icao: "LZC3" }));
+  });
+
+  test("is shown as chosen when it was picked before", async () => {
+    // a route which ends at its destination has no alternate of its own
+    const view = await answered(/The destination/, (body) =>
+      body.last_point === "destination" && body.alternate_icao === undefined
+        ? jsonResponse(makePreview({ file_etd_utc: null, etd_utc: null, alternate: null }))
+        : (askingServer(body) as Response),
+    );
+    await pick(view, "Alternate (optional)", "LZC3 Charlie");
+
+    await changeAnswer(view);
+    await answer(view, /The alternate/);
+
+    await waitFor(() => expect(view.previews.at(-1)).toMatchObject({ last_point: "alternate" }));
+    await view.user.click(alternate());
+    expect(await screen.findByRole("option", { name: "LZC3 Charlie" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  test("of the answer is gone once a .flightplan file is added to a pick", async () => {
+    const view = await answered(/The alternate/);
+    await pick(view, "Alternate (optional)", "None");
+
+    await view.user.upload(planInput(), plan());
+    await screen.findByText("The .flightplan file was added");
+    await pick(view, "Alternate (optional)", "LZC3 Charlie");
+
+    // the aerodrome of the list, not the alternate of the files
+    await waitFor(() => expect(view.previews.at(-1)).toMatchObject({ alternate_icao: "LZC3" }));
+  });
+});
+
+describe("the note of an added .flightplan file", () => {
+  const nothingNew = () => jsonResponse(makePreview({ file_etd_utc: null }));
+  const noteText = async (title: string) =>
+    (await screen.findByText(title)).nextElementSibling as HTMLElement;
+
+  test("says that it filled in nothing, and when it replaced one", async () => {
+    const view = await imported({
+      preview: (body) =>
+        body.flightplan_xml
+          ? jsonResponse(
+              makePreview({
+                file_etd_utc: null,
+                aircraft: { ...makePreview().aircraft, source: "preferred" } as never,
+              }),
+            )
+          : nothingNew(),
+    });
+
+    await view.user.upload(planInput(), plan());
+    expect(await noteText("The .flightplan file was added")).toHaveTextContent(
+      "It filled in no new values.",
+    );
+
+    await view.user.upload(planInput(), plan("<second/>"));
+    expect(await noteText("The .flightplan file was replaced")).toHaveTextContent(
+      "It filled in no new values.",
+    );
+    expect(screen.queryByText("The .flightplan file was added")).not.toBeInTheDocument();
+  });
+
+  test("does not say that an altitude is kept which no leg uses", async () => {
+    const view = await imported({
+      preview: (body) => (body.flightplan_xml ? nothingNew() : missingAltitudePreview(body)),
+    });
+    await view.user.type(altitude(), "4500");
+    await waitFor(() => expect(view.previews).toHaveLength(2));
+
+    await view.user.upload(planInput(), plan());
+
+    expect(await noteText("The .flightplan file was added")).not.toHaveTextContent("altitude");
+  });
+});
+
+describe("cruise settings picked for the aircraft of a removed .flightplan file", () => {
+  const eco = { options: ["eco"], default: "eco" };
+
+  // the .flightplan file names the other aircraft; without it the preferred one is taken
+  async function removed(fallbackProfiles: Record<string, { label: string }>) {
+    const isRefused = (body: Record<string, unknown>) =>
+      !body.flightplan_xml &&
+      body.registration_id !== OTHER_AIRCRAFT &&
+      body.perf_options !== undefined &&
+      !("eco" in fallbackProfiles);
+    const view = await open({
+      aircraft: [
+        makeRegistration({ id: PREFERRED, registration: "ZZ-TST1" }),
+        makeRegistration({
+          id: OTHER_AIRCRAFT,
+          registration: "ZZ-TST2",
+          type_id: OTHER_TYPE_ID,
+          type_code: "TST2",
+        }),
+      ],
+      types: [
+        makeCruiseType({ profiles: fallbackProfiles }),
+        makeCruiseType({
+          id: OTHER_TYPE_ID,
+          code: "TST2",
+          profiles: { eco: { label: "Economy 55 %" } },
+        }),
+      ],
+      preview: (body) => {
+        if (isRefused(body)) {
+          return refused("unknown_cruise_setting", "perf_options");
+        }
+        const id = body.registration_id ?? (body.flightplan_xml ? OTHER_AIRCRAFT : PREFERRED);
+        const aircraft = {
+          ...makePreview().aircraft,
+          registration_id: id,
+          registration: id === PREFERRED ? "ZZ-TST1" : "ZZ-TST2",
+          source: body.flightplan_xml ? "flightplan" : "preferred",
+        } as never;
+        return jsonResponse(
+          body.flightplan_xml || body.last_point
+            ? makePreview({ aircraft })
+            : unresolvedLastPointPreview({ aircraft }),
+        );
+      },
+    });
+    await choose(view, [gpx(), plan()]);
+    await view.user.click(await screen.findByRole("button", { name: "Change" }));
+    await view.user.click(await screen.findByRole("checkbox", { name: /Economy/ }));
+    await waitFor(() => expect(view.previews.at(-1)).toHaveProperty("perf_options"));
+
+    await removePlan(view);
+    await screen.findByRole("region", { name: "Points" });
+    await answer(view, /The destination/);
+    await screen.findByRole("region", { name: "Route" });
+    return view;
+  }
+
+  const aircraft = () => screen.getByRole("combobox", { name: "Aircraft" });
+
+  test("stay with the fallback aircraft, whose type has them", async () => {
+    const view = await removed({ eco: { label: "Economy 55 %" } });
+
+    expect(view.previews.at(-1)).toEqual({
+      gpx_xml: SECRET,
+      last_point: "destination",
+      registration_id: PREFERRED,
+      perf_options: eco,
+    });
+    expect(aircraft()).toHaveTextContent("ZZ-TST1");
+    expect(screen.getByText("Your preferred aircraft.")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Cruise settings" })).toHaveTextContent(
+      "Economy 55 %",
+    );
+  });
+
+  test("are dropped with a notice where its type lacks them", async () => {
+    const view = await removed({ normal: { label: "Normal 65 %" } });
+
+    expect(view.previews.at(-1)).toEqual({ gpx_xml: SECRET, last_point: "destination" });
+    expect(aircraft()).toHaveTextContent("ZZ-TST1");
+    expect(
+      screen.getByText(
+        "The route was read without your earlier cruise settings (A cruise setting is not in the type).",
+      ),
+    ).toBeInTheDocument();
+  });
 });

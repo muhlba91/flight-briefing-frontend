@@ -53,23 +53,31 @@ export type RegistrationPerfOptions = {
 
 export type RoutePreviewRequest = {
     /**
-     * content of the SkyDemon `.flightplan` file
+     * content of the SkyDemon `.gpx` file, which gives the route: positions, route name, point names and codes and leg altitudes
      */
-    flightplan_xml: string;
+    gpx_xml: string;
     /**
-     * content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
+     * content of the `.flightplan` file of the same route, which pre-fills aircraft, departure time and alternate and says where the route ends; `null` means no file
      */
-    gpx_xml?: string | null;
+    flightplan_xml?: string | null;
     /**
-     * the aircraft of the times, instead of the one of the file. `null` keeps the active aircraft of the file, else the preferred or the last used one is chosen
+     * what the last point of the `.gpx` file is, on 3 or more points. Ignored with a `.flightplan` file, which decides it, and on 2 points, which are departure and destination; an answer which contradicts either gives the warning `last_point_replaced`
+     */
+    last_point?: RouteLastPoint | null;
+    /**
+     * altitude above mean sea level of every leg for which the `.gpx` file has none; ignored when all legs have one
+     */
+    missing_altitude_ft?: number | null;
+    /**
+     * the aircraft of the times, instead of the one of the `.flightplan` file. `null` takes the active aircraft of that file, else the preferred or the last used one
      */
     registration_id?: string | null;
     /**
-     * the departure time, instead of the one of the file; `null` keeps the one of the file
+     * the departure time, instead of the one of the `.flightplan` file; `null` takes that one
      */
     etd_utc?: string | null;
     /**
-     * the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate
+     * the alternate, instead of the one of the files. A missing field keeps the one of the `.flightplan` file, else the last point when `last_point` is `alternate`; `null` or an empty text means no alternate
      */
     alternate_icao?: string | null;
     /**
@@ -78,10 +86,15 @@ export type RoutePreviewRequest = {
     perf_options?: PerfOptions | null;
 };
 
+/**
+ * `reporting_point` and `town` come only from routes which were stored from a `.flightplan` file before the `.gpx` file carried the route
+ */
 export type RoutePointKind = 'aerodrome' | 'reporting_point' | 'town' | 'unknown';
 
+export type RouteLastPoint = 'alternate' | 'destination';
+
 /**
- * `fl` is a flight level, with `altitude_ft` as its number times 100
+ * `fl` is a flight level, with `altitude_ft` as its number times 100; only routes which were stored from a `.flightplan` file have it
  */
 export type RouteAltitudeRef = 'amsl' | 'fl';
 
@@ -89,7 +102,7 @@ export type RouteTasSource = 'cruise_profile' | 'cruise_profile_clamped' | 'airc
 
 export type RouteAircraftSource = 'requested' | 'flightplan' | 'preferred' | 'last_used';
 
-export type RouteWarningCode = 'missing_etd' | 'etd_in_past' | 'unmatched_registration' | 'no_aircraft' | 'aircraft_unverified' | 'cruise_profile_fallback' | 'altitude_outside_cruise_table' | 'no_cruise_speed' | 'unknown_aerodrome' | 'aerodrome_code_mismatch' | 'alternate_equals_destination' | 'invalid_name' | 'reference_data_not_current' | 'ambiguous_aerodrome' | 'cruise_setting_unavailable' | 'cruise_settings_replaced';
+export type RouteWarningCode = 'missing_etd' | 'etd_in_past' | 'unmatched_registration' | 'no_aircraft' | 'aircraft_unverified' | 'cruise_profile_fallback' | 'altitude_outside_cruise_table' | 'no_cruise_speed' | 'unknown_aerodrome' | 'aerodrome_code_mismatch' | 'alternate_equals_destination' | 'invalid_name' | 'reference_data_not_current' | 'ambiguous_aerodrome' | 'cruise_setting_unavailable' | 'cruise_settings_replaced' | 'missing_altitude' | 'last_point_replaced';
 
 export type RoutePoint = {
     /**
@@ -102,7 +115,7 @@ export type RoutePoint = {
      */
     code?: string | null;
     /**
-     * aerodrome code of the reference data; a departure or destination without data keeps the code which the `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+     * aerodrome code of the reference data within 0.5 NM; a departure or destination without data keeps a code of the `.gpx` file which is written as an ICAO code, unless the reference data has that code at another place
      */
     icao?: string | null;
     lat: number;
@@ -117,7 +130,7 @@ export type RoutePoint = {
 export type RouteAlternate = {
     name?: string | null;
     /**
-     * the chosen code, else the aerodrome code of the reference data; without data the code which the `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+     * the chosen code, else the aerodrome code of the reference data; without data a code of the `.gpx` file which is written as an ICAO code, unless the reference data has that code at another place
      */
     icao?: string | null;
     /**
@@ -136,7 +149,14 @@ export type RouteLeg = {
      * 1 for the first leg; the leg runs from point `seq - 1` to point `seq`
      */
     seq: number;
-    altitude_ft: number;
+    /**
+     * `null` only in a preview, for a leg without one; then no leg has a speed or a time, until `missing_altitude_ft` is sent
+     */
+    altitude_ft: number | null;
+    /**
+     * the altitude is `missing_altitude_ft` of the request, not one of the `.gpx` file
+     */
+    altitude_typed: boolean;
     altitude_ref: RouteAltitudeRef;
     /**
      * great circle distance, not rounded
@@ -220,33 +240,41 @@ export type FlightRoute = {
 
 export type RoutePreview = {
     /**
+     * `last_point` has to be sent first: `points` holds all points of the file, `legs` is empty and there is no destination, alternate or totals
+     */
+    last_point_required: boolean;
+    /**
+     * what the route name suggests the last point is, only with `last_point_required`; never to be preselected
+     */
+    last_point_hint?: RouteLastPoint | null;
+    /**
      * the cruise settings of the times, `null` without any
      */
     perf_options: PerfOptions | null;
     name: string;
     /**
-     * the name is the one of the `.gpx` file, not built from departure and destination
+     * the name is the one of the `.gpx` file. Else it is built from departure and destination, with `last_point_required` from the departure alone
      */
     name_from_file: boolean;
     /**
-     * departure, points along the route and destination
+     * departure, points along the route and destination; with `last_point_required` all points of the `.gpx` file, of which the last may be the alternate
      */
     points: Array<RoutePoint>;
     legs: Array<RouteLeg>;
-    totals: RouteTotals;
+    totals: RouteTotals | null;
     departure: RoutePoint;
-    destination: RoutePoint;
+    destination: RoutePoint | null;
     alternate?: RouteAlternate | null;
     /**
      * the departure time of the arrival times
      */
     etd_utc?: string | null;
     /**
-     * departure time of the file
+     * departure time of the `.flightplan` file
      */
     file_etd_utc?: string | null;
     /**
-     * aircraft of the file
+     * aircraft of the `.flightplan` file
      */
     file_registration?: string | null;
     aircraft?: RouteAircraft | null;
@@ -1336,15 +1364,23 @@ export type CreateFlightRequest = {
      */
     target_aerodrome?: string;
     /**
-     * content of the SkyDemon `.flightplan` file of a route flight; with it `registration_id` is required and `target_aerodrome` is refused
-     */
-    flightplan_xml?: string | null;
-    /**
-     * content of the `.gpx` file of the same route, which adds names and codes
+     * content of the SkyDemon `.gpx` file of a route flight; with it `registration_id` is required and `target_aerodrome` is refused
      */
     gpx_xml?: string | null;
     /**
-     * the alternate of a route flight, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate. A quick check takes no code
+     * content of the `.flightplan` file of the same route, which says where the route ends and pre-fills the alternate; needs `gpx_xml`
+     */
+    flightplan_xml?: string | null;
+    /**
+     * what the last point of the `.gpx` file is, needed without a `.flightplan` file on 3 or more points. A quick check takes none
+     */
+    last_point?: RouteLastPoint | null;
+    /**
+     * altitude above mean sea level of every leg for which the `.gpx` file has none. It cannot be changed later. A quick check takes none
+     */
+    missing_altitude_ft?: number | null;
+    /**
+     * the alternate of a route flight, instead of the one of the files. A missing field keeps the one of the `.flightplan` file, else the last point when `last_point` is `alternate`; `null` or an empty text means no alternate. A quick check takes no code
      */
     alternate_icao?: string | null;
     /**

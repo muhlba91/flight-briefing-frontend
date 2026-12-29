@@ -254,7 +254,7 @@ export const listFlights = <ThrowOnError extends boolean = false>(options?: Opti
 /**
  * Create a flight and queue its first briefing run
  *
- * Either `target_aerodrome` creates a quick check of one aerodrome, or the route files of SkyDemon create a route flight, which needs an aircraft with a cruise speed. The route is read like by `/api/routes/preview`, with the same error codes. The request body is at most 5 MiB and each file at most 2 MiB.
+ * Either `target_aerodrome` creates a quick check of one aerodrome, or the route files of SkyDemon create a route flight, which needs an aircraft with a cruise speed. The route is read like by `/api/routes/preview`, with the same error codes. A route flight additionally needs an altitude for every leg (`altitude_required`) and, without a `.flightplan` file and with 3 or more points, `last_point` (`last_point_required`); without them nothing is stored. Aircraft and departure time are those of the request. The request body is at most 5 MiB and each file at most 2 MiB.
  */
 export const createFlight = <ThrowOnError extends boolean = false>(options: Options<CreateFlightData, ThrowOnError>): RequestResult<CreateFlightResponses, CreateFlightErrors, ThrowOnError> => (options.client ?? client).post<CreateFlightResponses, CreateFlightErrors, ThrowOnError>({
     url: '/api/flights',
@@ -268,7 +268,7 @@ export const createFlight = <ThrowOnError extends boolean = false>(options: Opti
 /**
  * Read a SkyDemon route and return its distances and still air times without storing anything
  *
- * The request body is at most 5 MiB and each file at most 2 MiB. `registration_id`, `etd_utc` and `alternate_icao` replace the values of the `.flightplan` file; when one is missing, the file counts. When neither `registration_id` nor the file names an active aircraft of the user, the preferred one is chosen, else the one used last.
+ * The `.gpx` file gives the route; the `.flightplan` file is optional and only pre-fills. `registration_id`, `etd_utc` and `alternate_icao` replace its values; when one is missing, the file counts. Without a `.flightplan` file a missing `alternate_icao` takes the last point when `last_point` is `alternate`. When neither `registration_id` nor the file names an active aircraft of the user, the preferred one is chosen, else the one used last. Without a `.flightplan` file a route of 3 or more points needs `last_point`: until then the answer has `last_point_required`, all points of the file and no destination, alternate, legs or totals. The request body is at most 5 MiB and each file at most 2 MiB.
  */
 export const previewRoute = <ThrowOnError extends boolean = false>(options: Options<PreviewRouteData, ThrowOnError>): RequestResult<PreviewRouteResponses, PreviewRouteErrors, ThrowOnError> => (options.client ?? client).post<PreviewRouteResponses, PreviewRouteErrors, ThrowOnError>({
     url: '/api/routes/preview',

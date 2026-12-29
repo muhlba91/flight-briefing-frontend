@@ -323,6 +323,7 @@ describe("the About page", () => {
       "It is used only for sign-in, your theme, offline use and reloading after an update.",
       "Your profile and minima, with their earlier versions, and the import records cannot be deleted in the app.",
       "With detailed logging turned on by the operator, the address of every request and completed weather checks are logged.",
+      "cruise settings, altitudes you typed, briefings with their earlier versions",
     ]) {
       expect(container).toHaveTextContent(text);
     }

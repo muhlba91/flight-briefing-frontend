@@ -193,8 +193,8 @@ async function pick(view: View, label: string, option: RegExp) {
 async function imported(overrides?: Partial<Server>) {
   const view = await open("/new-route", overrides);
   await view.user.upload(
-    await screen.findByLabelText<HTMLInputElement>("SkyDemon files"),
-    new File(["<invented/>"], "route.flightplan"),
+    await screen.findByLabelText<HTMLInputElement>("Route file (.gpx)"),
+    new File(["<invented/>"], "route.gpx"),
   );
   await screen.findByRole("region", { name: "Route" });
   await waitFor(() => expect(cruise()).toHaveTextContent("Economy 55 %"));
@@ -284,13 +284,13 @@ describe("New Route", () => {
 
   test("keeps what it says of the aircraft of the file with a choice", async () => {
     const view = await imported();
-    expect(screen.getAllByText("From the file.")).toHaveLength(2);
+    expect(screen.getByText("From the .flightplan file.")).toBeInTheDocument();
     await change(view);
 
     await view.user.click(box(/fast/));
 
     await waitFor(() => expect(view.sent.previews).toHaveLength(2));
-    expect(screen.getAllByText("From the file.")).toHaveLength(2);
+    expect(screen.getByText("From the .flightplan file.")).toBeInTheDocument();
   });
 
   test("does not show the settings of another aircraft while it reads", async () => {
@@ -370,7 +370,7 @@ describe("New Route", () => {
     await pick(view, "Aircraft", /ZZ-OTH1/);
     await waitFor(() =>
       expect(view.sent.previews.at(-1)).toEqual({
-        flightplan_xml: "<invented/>",
+        gpx_xml: "<invented/>",
         registration_id: OTHER_TYPE,
       }),
     );
@@ -388,7 +388,7 @@ describe("New Route", () => {
 
     await waitFor(() =>
       expect(view.sent.previews.at(-1)).toEqual({
-        flightplan_xml: "<invented/>",
+        gpx_xml: "<invented/>",
         registration_id: OTHER_TYPE,
       }),
     );
@@ -421,8 +421,8 @@ describe("New Route", () => {
         warnings: [warning("cruise_profile_fallback", "no cruise setting is chosen")],
       });
       await view.user.upload(
-        await screen.findByLabelText<HTMLInputElement>("SkyDemon files"),
-        new File(["<invented/>"], "route.flightplan"),
+        await screen.findByLabelText<HTMLInputElement>("Route file (.gpx)"),
+        new File(["<invented/>"], "route.gpx"),
       );
     });
     await screen.findByRole("region", { name: "Route" });

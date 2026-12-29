@@ -10,10 +10,10 @@ import {
 
 const file = (name: string, content = "<x/>") => new File([content], name);
 
-const refusal = (code: string, field = "flightplan_xml") =>
+const refusal = (code: string, field = "flightplan_xml", message = "of the backend") =>
   new ApiRequestError("Unprocessable Entity", 422, {
     message: "Unprocessable Entity",
-    messages: [{ severity: "error", code, field, message: "of the backend" }],
+    messages: [{ severity: "error", code, field, message }],
   });
 
 // every code with which the backend refuses a preview or a creation
@@ -33,14 +33,15 @@ const MESSAGE_CODES = [
   "unsupported_leg",
   "missing_coordinates",
   "invalid_coordinates",
-  "missing_level",
-  "invalid_level",
-  "missing_point_type",
-  "invalid_point_type",
+  "invalid_altitude",
+  "unknown_altitude_type",
   "unsupported_flight_rules",
   "invalid_etd_filetime",
   "gpx_flightplan_mismatch",
-  "flightplan_required",
+  "gpx_required",
+  "last_point_required",
+  "invalid_last_point",
+  "altitude_required",
   "etd_out_of_range",
   "departure_window_ended",
   "invalid_aerodrome_icao",
@@ -65,49 +66,40 @@ const ERROR_CODES = [
 ];
 
 describe("route files", () => {
-  test("takes one .flightplan with or without its .gpx file", async () => {
+  test("takes a .gpx file, a .flightplan file or both", async () => {
+    await expect(readRouteFiles([file("a.GPX", "track")])).resolves.toEqual({
+      gpx: { name: "a.GPX", xml: "track" },
+    });
     await expect(readRouteFiles([file("a.FlightPlan", "plan")])).resolves.toEqual({
-      names: ["a.FlightPlan"],
-      flightplanXml: "plan",
+      plan: { name: "a.FlightPlan", xml: "plan" },
     });
     await expect(
-      readRouteFiles([file("a.gpx", "track"), file("a.flightplan", "plan")]),
+      readRouteFiles([file("a.flightplan", "plan"), file("a.gpx", "track")]),
     ).resolves.toEqual({
-      names: ["a.flightplan", "a.gpx"],
-      flightplanXml: "plan",
-      gpxXml: "track",
+      gpx: { name: "a.gpx", xml: "track" },
+      plan: { name: "a.flightplan", xml: "plan" },
     });
   });
 
-  const tooLarge = file("a.flightplan", "x".repeat(MAX_ROUTE_FILE_BYTES + 1));
+  const tooLarge = file("a.gpx", "x".repeat(MAX_ROUTE_FILE_BYTES + 1));
   test.each<[string, File[], string]>([
-    ["another file", [file("a.flightplan"), file("a.pdf")], "Not a SkyDemon route file"],
-    ["only a .gpx file", [file("a.gpx")], "No .flightplan file"],
+    ["another file", [file("a.gpx"), file("a.pdf")], "Not a SkyDemon route file"],
     [
       "two .flightplan files",
       [file("a.flightplan"), file("b.flightplan")],
       "More than one .flightplan file",
     ],
-    [
-      "two .gpx files",
-      [file("a.flightplan"), file("a.gpx"), file("b.gpx")],
-      "More than one .gpx file",
-    ],
+    ["two .gpx files", [file("a.gpx"), file("b.gpx")], "More than one .gpx file"],
     ["a file over 2 MiB", [tooLarge], "The file is too large"],
-    [
-      "a large .gpx file",
-      [file("a.flightplan"), file("a.gpx", "x".repeat(MAX_ROUTE_FILE_BYTES + 1))],
-      "The file is too large",
-    ],
-    ["an empty file", [file("a.flightplan", "")], "A file is empty"],
+    ["an empty file", [file("a.gpx", "")], "A file is empty"],
   ])("refuses %s with its own text", async (_name, files, title) => {
     await expect(readRouteFiles(files)).resolves.toMatchObject({ title });
   });
 
   test("takes a file of exactly 2 MiB", async () => {
     await expect(
-      readRouteFiles([file("a.flightplan", "x".repeat(MAX_ROUTE_FILE_BYTES))]),
-    ).resolves.toHaveProperty("flightplanXml");
+      readRouteFiles([file("a.gpx", "x".repeat(MAX_ROUTE_FILE_BYTES))]),
+    ).resolves.toHaveProperty("gpx");
   });
 });
 
@@ -134,6 +126,25 @@ describe("a refused route", () => {
       expect(describeRefusedRoute(error)?.title).not.toBe("The route was refused");
     },
   );
+
+  test.each(["unknown_altitude_type", "invalid_altitude"])(
+    "gives the point of %s and nothing else of the backend",
+    (code) => {
+      const problem = describeRefusedRoute(
+        refusal(code, "gpx_xml", "the .gpx file has something at point 3; of the backend"),
+      );
+
+      expect(problem?.text).toContain("at point 3");
+      expect(problem?.text).not.toContain("of the backend");
+    },
+  );
+
+  test("says of a typed altitude nothing about the file", () => {
+    expect(describeRefusedRoute(refusal("invalid_altitude", "missing_altitude_ft"))).toEqual({
+      title: "The altitude is out of range",
+      text: "Enter an altitude from 0 to 60000 ft.",
+    });
+  });
 
   test("names the refused file", () => {
     expect(describeRefusedRoute(refusal("missing_route", "gpx_xml"))?.text).toContain(

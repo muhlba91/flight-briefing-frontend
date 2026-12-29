@@ -14,16 +14,24 @@ import {
 } from "@/lib/api-client";
 
 export const MAX_ROUTE_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_ALTITUDE_FT = 60_000;
+export const GPX_REQUIRED_TEXT =
+  "Choose the .gpx file of this route. The .flightplan file alone is not enough.";
 
 export interface RouteProblem {
   title: string;
   text: string;
 }
 
+export interface RouteFile {
+  name: string;
+  xml: string;
+}
+
+// the .gpx file carries the route, the .flightplan file only pre-fills
 export interface RouteFiles {
-  names: string[];
-  flightplanXml: string;
-  gpxXml?: string;
+  gpx?: RouteFile;
+  plan?: RouteFile;
 }
 
 const TOO_LARGE: RouteProblem = {
@@ -34,31 +42,24 @@ const TOO_LARGE: RouteProblem = {
 export async function readRouteFiles(files: File[]): Promise<RouteFiles | RouteProblem> {
   const ofType = (extension: string) =>
     files.filter((file) => file.name.toLowerCase().endsWith(extension));
+  const gpxFiles = ofType(".gpx");
   const plans = ofType(".flightplan");
-  const tracks = ofType(".gpx");
-  if (plans.length + tracks.length < files.length) {
+  if (plans.length + gpxFiles.length < files.length) {
     return {
       title: "Not a SkyDemon route file",
-      text: "Choose only a .flightplan file and, if you like, the .gpx file of the same route.",
+      text: "Choose the .gpx file of the route and, if you like, its .flightplan file.",
     };
   }
-  const [plan, secondPlan] = plans;
-  if (!plan) {
+  if (gpxFiles.length > 1) {
     return {
-      title: "No .flightplan file",
-      text: "Choose the .flightplan file of the route. A .gpx file alone is not enough.",
-    };
-  }
-  if (secondPlan) {
-    return {
-      title: "More than one .flightplan file",
+      title: "More than one .gpx file",
       text: "Choose only the one of the route you want to brief.",
     };
   }
-  if (tracks.length > 1) {
+  if (plans.length > 1) {
     return {
-      title: "More than one .gpx file",
-      text: "Choose at most one, the one exported with the .flightplan file.",
+      title: "More than one .flightplan file",
+      text: "Choose at most one, the one of the same route as the .gpx file.",
     };
   }
   if (files.some((file) => file.size > MAX_ROUTE_FILE_BYTES)) {
@@ -67,20 +68,40 @@ export async function readRouteFiles(files: File[]): Promise<RouteFiles | RouteP
   if (files.some((file) => file.size === 0)) {
     return { title: "A file is empty", text: "Export the route from SkyDemon again." };
   }
+  const read = async (file: File) => ({ name: file.name, xml: await file.text() });
+  const [gpx] = gpxFiles;
+  const [plan] = plans;
   try {
-    const track = tracks[0];
     return {
-      names: [plan.name, ...tracks.map((file) => file.name)],
-      flightplanXml: await plan.text(),
-      gpxXml: track ? await track.text() : undefined,
+      ...(gpx ? { gpx: await read(gpx) } : {}),
+      ...(plan ? { plan: await read(plan) } : {}),
     };
   } catch {
     return { title: "The files could not be read", text: "Choose them again." };
   }
 }
 
+// a refusal which only the .flightplan file has caused, so that the route can be read without it
+export function isPlanRefusal(error: unknown): boolean {
+  const messages = extractValidationMessages(error);
+  return (
+    messages.length > 0 &&
+    messages.every(
+      ({ code, field }) => field === "flightplan_xml" || code === "gpx_flightplan_mismatch",
+    )
+  );
+}
+
+export function isGpxRefusal(error: unknown): boolean {
+  return extractValidationMessages(error).some(
+    ({ code, field }) => field === "gpx_xml" && code !== "gpx_flightplan_mismatch",
+  );
+}
+
 // the codes of the preview and of the creation; `file` names the refused one
-const CODE_PROBLEMS: Record<string, (file: string) => RouteProblem> = {
+// `at` is the point of the route which the server names, or empty; nothing else of its message is
+// shown
+const CODE_PROBLEMS: Record<string, (file: string, at: string) => RouteProblem> = {
   file_too_large: () => TOO_LARGE,
   invalid_route_xml: (file) => ({
     title: "This file cannot be read",
@@ -118,45 +139,49 @@ const CODE_PROBLEMS: Record<string, (file: string) => RouteProblem> = {
     title: "A leg is not supported",
     text: "Replace the unsupported leg with a straight one in SkyDemon and export the route again.",
   }),
-  missing_coordinates: () => ({
+  missing_coordinates: (_file, at) => ({
     title: "A point has no position",
-    text: "Set the point without a position in SkyDemon and export the route again.",
+    text: `Set the point without a position${at} in SkyDemon and export the route again.`,
   }),
-  invalid_coordinates: () => ({
+  invalid_coordinates: (_file, at) => ({
     title: "A position cannot be read",
-    text: "A point of the route has no valid position. Set it again in SkyDemon.",
+    text: `A point of the route${at} has no valid position. Set it again in SkyDemon.`,
   }),
-  missing_level: () => ({
-    title: "A leg has no level",
-    text: "Set a level for every leg in SkyDemon and export the route again.",
+  unknown_altitude_type: (file, at) => ({
+    title: "An altitude type is not known",
+    text: `The ${file} file has an altitude${at} which is not in feet. Only type “A” can be read. Change it to an altitude in SkyDemon and export the route again.`,
   }),
-  invalid_level: () => ({
-    title: "A level cannot be read",
-    text: "Set the level of each leg in SkyDemon and export the route again.",
+  invalid_altitude: (file, at) => ({
+    title: "An altitude is out of range",
+    text: `The ${file} file has an altitude outside 0 to ${MAX_ALTITUDE_FT} ft${at}. Correct it in SkyDemon and export the route again.`,
   }),
-  missing_point_type: () => ({
-    title: "A point has no type",
-    text: "Set the point without a type in SkyDemon and export the route again.",
+  altitude_required: () => ({
+    title: "An altitude is missing",
+    text: "Enter the altitude for the legs without one.",
   }),
-  invalid_point_type: () => ({
-    title: "A point type is not known",
-    text: "Replace the point of unknown type in SkyDemon and export the route again.",
+  last_point_required: () => ({
+    title: "The last point is open",
+    text: "Say whether it is the alternate or the destination.",
+  }),
+  invalid_last_point: () => ({
+    title: "The answer on the last point is not valid",
+    text: "Reload the page and answer it again.",
   }),
   unsupported_flight_rules: () => ({
     title: "Only VFR routes",
-    text: "The route in this file is planned under IFR. Plan it as VFR in SkyDemon and export it again.",
+    text: "The route in the .flightplan file is planned under IFR. Plan it as VFR, or go on without this file.",
   }),
   invalid_etd_filetime: () => ({
-    title: "The ETD of the file cannot be read",
-    text: "Set the departure time in SkyDemon and export the route again.",
+    title: "The ETD of the .flightplan file cannot be read",
+    text: "Set the departure time in SkyDemon and export the route again, or go on without this file.",
   }),
   gpx_flightplan_mismatch: () => ({
     title: "The files do not match",
-    text: "The .gpx file belongs to another route. Choose the one exported with this .flightplan file.",
+    text: "The .flightplan file belongs to another route. Choose the one of this .gpx file, or go on without it.",
   }),
-  flightplan_required: () => ({
-    title: "The .flightplan file is missing",
-    text: "Choose the .flightplan file of the route. A .gpx file alone is not enough.",
+  gpx_required: () => ({
+    title: "The .gpx file is missing",
+    text: GPX_REQUIRED_TEXT,
   }),
   etd_out_of_range: () => ({
     title: "The departure date is out of range",
@@ -234,7 +259,7 @@ const REFUSED: RouteProblem = {
 };
 
 export function describeRouteCode(code: "etd_out_of_range" | "departure_window_ended"): string {
-  const { title, text } = CODE_PROBLEMS[code]?.(".flightplan") ?? REFUSED;
+  const { title, text } = CODE_PROBLEMS[code]?.(".flightplan", "") ?? REFUSED;
   return `${title}. ${text}`;
 }
 
@@ -275,9 +300,20 @@ export function describeRefusedRoute(error: unknown): RouteProblem | null {
     return null;
   }
   const messages = extractValidationMessages(error);
-  const problems = messages.map(({ code, field }) => {
-    const file = field === "gpx_xml" ? ".gpx" : ".flightplan";
-    return Object.hasOwn(CODE_PROBLEMS, code) ? (CODE_PROBLEMS[code]?.(file) ?? REFUSED) : REFUSED;
+  const problems = messages.map(({ code, field, message }) => {
+    // the same code as of the files, for a value which the pilot typed
+    if (field === "missing_altitude_ft" && code === "invalid_altitude") {
+      return {
+        title: "The altitude is out of range",
+        text: `Enter an altitude from 0 to ${MAX_ALTITUDE_FT} ft.`,
+      };
+    }
+    const file = field === "flightplan_xml" ? ".flightplan" : ".gpx";
+    const point = /\bat point (\d+)/.exec(message ?? "")?.[1];
+    const at = point ? ` at point ${point}` : "";
+    return Object.hasOwn(CODE_PROBLEMS, code)
+      ? (CODE_PROBLEMS[code]?.(file, at) ?? REFUSED)
+      : REFUSED;
   });
   const [first] = problems;
   if (first) {
