@@ -328,6 +328,7 @@ describe("Stale draft base_rev_no protection", () => {
       type_name: "Test Type",
       active: true,
       is_preferred: false,
+      preferred_perf_options: null,
       current_revision: {
         id: `reg-rev-${revNo}`,
         rev_no: revNo,

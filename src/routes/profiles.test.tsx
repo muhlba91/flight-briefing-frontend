@@ -132,6 +132,7 @@ function makeRegistrationsFixture(
         type_name: "PA-28 Test Trainer",
         active: true,
         is_preferred: false,
+        preferred_perf_options: null,
         current_revision: {
           id: "reg-rev-3",
           rev_no: 3,
@@ -183,6 +184,7 @@ function makeRegistrationsFixture(
         type_name: "PA-28 Test Trainer",
         active: false,
         is_preferred: false,
+        preferred_perf_options: null,
         current_revision: {
           id: "reg-rev-20",
           rev_no: 1,

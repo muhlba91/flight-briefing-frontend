@@ -337,6 +337,11 @@ function ConfirmAircraftDialogBody({
           Revision {currentRev.rev_no} is unverified. Compare every value below against the aircraft
           POH or current weighing report before confirming.
         </DialogDescription>
+        {target.kind === "type" ? (
+          <p className="text-sm font-semibold text-foreground">
+            Confirming means these values fit every aircraft you put on this type.
+          </p>
+        ) : null}
       </DialogHeader>
 
       <DialogBody className="flex flex-col gap-4">

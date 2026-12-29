@@ -360,7 +360,11 @@ export function receiveActivity(list: BriefingJobList, readNumber: number): Brie
 // whether a save of these fields starts a new briefing
 export function isBriefingChange(patch: FlightPatch | undefined): boolean {
   return Boolean(
-    patch && ("etd_utc" in patch || "registration_id" in patch || "alternate_icao" in patch),
+    patch &&
+      ("etd_utc" in patch ||
+        "registration_id" in patch ||
+        "alternate_icao" in patch ||
+        "perf_options" in patch),
   );
 }
 
@@ -495,12 +499,13 @@ export async function saveFlight(
   flightId: string,
   patch: FlightPatch,
   queryClient: QueryClient,
-): Promise<void> {
+): Promise<FlightDetail> {
   const readNumber = nextReadNumber();
   const answer = unwrapApiResult(
     await inSession(updateFlight({ path: { id: flightId }, body: patch })),
   );
   await storeSavedFlight(queryClient, answer, readNumber, patch);
+  return answer;
 }
 
 function expiryOnElapsedClock(job: BriefingJob | null): number {

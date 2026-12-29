@@ -47,6 +47,8 @@ export function makeRoute(overrides?: Partial<FlightRoute>): FlightRoute {
   });
   return {
     name: "Alpha - Bravo",
+    perf_options: null,
+    warnings: [],
     points: [point(0, "Alpha", "LZA1"), point(1, "Midtown", null), point(2, "Bravo", "LZB2")],
     legs: [
       {

@@ -2,15 +2,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import type { FlightDetail, FlightPatch, RegistrationDetail } from "@/api";
+import type { FlightDetail, FlightPatch, PerfOptions, RegistrationDetail } from "@/api";
 import { useDeviceClock } from "@/components/aviation/staleness";
 import { DepartureFields } from "@/components/departure-fields";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
+import { CruiseField } from "@/components/route/cruise-field";
 import { NoAircraftNote } from "@/components/route/no-aircraft-note";
+import { flatCruiseKt } from "@/components/route/route-legs";
+import { RouteNote } from "@/components/route/route-note";
 import { RouteSelect } from "@/components/route/route-select";
 import { serverNowMs } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
 import { isolate } from "@/lib/bidi";
+import { isSamePerfOptions, pruneOptions, resolvePerfOptions } from "@/lib/cruise-settings";
 import {
   DEFAULT_AFTER_MIN,
   describeAerodromeOption,
@@ -21,6 +25,7 @@ import {
 } from "@/lib/flight-fields";
 import { aerodromesQueryOptions, registrationsQueryOptions } from "@/lib/queries";
 import { combineUtcDateAndTime, splitIsoToUtcDateAndTime } from "@/lib/time";
+import { useAircraftCruise } from "@/lib/use-aircraft-cruise";
 import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const NONE = "none";
@@ -48,6 +53,17 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
     registration: flight.registration,
     alternate: flight.route?.alternate ?? null,
     isRoute: Boolean(flight.route),
+    // from before cruise settings were stored, so that a change takes them
+    isCruiseUnstored:
+      Boolean(flight.route) &&
+      !flight.route?.perf_options &&
+      flight.changed_profiles.includes("cruise_settings"),
+    perfOptions: flight.route?.perf_options ?? null,
+    // the route holds what is flown instead, which the flight has not stored
+    isCruiseLost: Boolean(
+      flight.route?.warnings.some(({ code }) => code === "cruise_setting_unavailable"),
+    ),
+    flatKt: flight.route ? flatCruiseKt(flight.route) : null,
     afterMin: flight.etd_after_min,
   }));
   const [date, setDate] = useState(initial.date);
@@ -57,6 +73,10 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
   const [chosen, setChosen] = useState<RegistrationDetail>();
   const initialAlternate = initial.alternate ? CURRENT : NONE;
   const [alternate, setAlternate] = useState(initialAlternate);
+  // undefined while the pilot has chosen none, null for those of the aircraft
+  const [cruiseChoice, setCruiseChoice] = useState<PerfOptions | null>();
+  const cruise = useAircraftCruise(initial.isRoute);
+  const typesError = useShownLoadError(cruise.typesQuery);
 
   const registrationsQuery = useQuery(registrationsQueryOptions);
   const aerodromesQuery = useQuery({ ...aerodromesQueryOptions(), enabled: initial.isRoute });
@@ -104,6 +124,34 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
   ) {
     const code = alternate === CURRENT ? (initial.alternate?.icao ?? null) : alternate;
     patch.alternate_icao = code === NONE ? null : code;
+  }
+  const chosenCruise = cruise.of(registrationId);
+  const isSameAircraft = registrationId === initial.registrationId;
+  const typeOf = (id: string | null) => cruise.of(id).registration?.type_id;
+  const initialType = typeOf(initial.registrationId);
+  const chosenType = typeOf(registrationId);
+  // unknown while the list is not there, or once the aircraft of the flight is deleted
+  const isTypeUnknown = !isSameAircraft && !(initialType && chosenType);
+  // unless it is known to be the same, the backend may take those of the aircraft
+  const isOtherType = !isSameAircraft && (isTypeUnknown || initialType !== chosenType);
+  const resolved = resolvePerfOptions(chosenCruise.registration, chosenCruise.type);
+  const keptCruise = isOtherType || initial.isCruiseUnstored ? resolved : initial.perfOptions;
+  const shownCruise = cruiseChoice === undefined ? keptCruise : (cruiseChoice ?? resolved);
+  const choice =
+    cruiseChoice &&
+    pruneOptions(cruiseChoice, chosenCruise.type ? chosenCruise.options : undefined);
+  const isChoiceNew =
+    choice !== undefined &&
+    (isOtherType ||
+      initial.isCruiseLost ||
+      !isSamePerfOptions(choice ?? resolved, initial.perfOptions));
+  // the unanswered save may have replaced them, so they go with a re-sent aircraft too
+  const isResent =
+    initial.isRoute && !isAircraftLost && ("registration_id" in resent || "perf_options" in resent);
+  if (isChoiceNew) {
+    patch.perf_options = choice;
+  } else if (isResent) {
+    patch.perf_options = choice !== undefined ? choice : isOtherType ? null : initial.perfOptions;
   }
   const startsBriefing = Object.keys(patch).length > 0;
 
@@ -224,12 +272,59 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
         hint={aircraftHint}
         error={aircraftError}
         onChange={(value) => {
+          // a choice holds for the type it was made for
+          if (typeOf(value) !== chosenType) {
+            setCruiseChoice(undefined);
+          }
           setAircraft(value);
           setChosen(listed?.find(({ id }) => id === value));
         }}
       />
       {initial.isRoute && listed && !listed.some(({ active }) => active) ? (
         <NoAircraftNote />
+      ) : null}
+      {initial.isRoute && registrationId ? (
+        <>
+          {typesError !== null ? (
+            <ReadFailedNotice
+              isOfflineSaid
+              subject="aircraft types"
+              hasData={Boolean(cruise.typesQuery.data)}
+              error={typesError}
+              isRetrying={cruise.typesQuery.isFetching}
+              onRetry={() => void cruise.typesQuery.refetch()}
+            />
+          ) : null}
+          <div role="status" className="empty:-mt-5">
+            {isOtherType && cruiseChoice === undefined && chosenCruise.registration ? (
+              <RouteNote
+                title={isTypeUnknown ? "Cruise settings" : "Cruise settings replaced"}
+                text={
+                  isTypeUnknown
+                    ? `Whether ${isolate(chosenCruise.registration.registration)} is of the same type as the aircraft before is not known. Another type takes its preferred or default settings.`
+                    : `${isolate(chosenCruise.registration.registration)} is another type, so its preferred or default settings are used. Change them here if needed.`
+                }
+              />
+            ) : null}
+          </div>
+          {initial.isCruiseUnstored ? (
+            <RouteNote
+              title="No stored cruise settings"
+              text="This flight has no stored cruise settings. A change which starts a new briefing takes the preferred settings of its aircraft, else the default of its type."
+            />
+          ) : null}
+          <CruiseField
+            options={chosenCruise.options}
+            value={shownCruise}
+            flatKt={isSameAircraft ? initial.flatKt : null}
+            hint={
+              !isSameAircraft && !isOtherType && cruiseChoice === undefined
+                ? "Kept, as the aircraft is of the same type."
+                : "The default sets the times."
+            }
+            onChange={setCruiseChoice}
+          />
+        </>
       ) : null}
       {initial.isRoute ? (
         <>

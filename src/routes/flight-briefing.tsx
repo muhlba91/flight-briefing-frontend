@@ -12,6 +12,8 @@ import {
   type FlightRoute,
   getFlight,
   markFlightBriefed,
+  type PerfOptions,
+  type RouteWarning,
   type SnapshotChangeItem,
   unmarkFlightBriefed,
 } from "@/api";
@@ -44,6 +46,8 @@ import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { RetryButton } from "@/components/retry-button";
 import { RouteAerodromeLines } from "@/components/route/route-aerodrome-lines";
 import { RouteLegs } from "@/components/route/route-legs";
+import { RouteNote } from "@/components/route/route-note";
+import { describeWarning } from "@/components/route/route-preview-notes";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
@@ -108,6 +112,7 @@ import {
   stopFlightRetrying,
   useFlightFailureState,
 } from "@/lib/briefing-trust";
+import { cruiseLabel } from "@/lib/cruise-settings";
 import {
   cancelToastId,
   closeErrorToast,
@@ -148,6 +153,7 @@ import {
   tryFormatAviationTime,
   tryFormatSinceToday,
 } from "@/lib/time";
+import { useAircraftCruise } from "@/lib/use-aircraft-cruise";
 import { useCooldown } from "@/lib/use-cooldown";
 import { useLateFailure, useWasLeft } from "@/lib/use-dialog-request";
 import { useLoadError } from "@/lib/use-load-error";
@@ -158,6 +164,24 @@ interface FlightBriefingPageProps {
 }
 
 const DEFAULT_BEFORE_MIN = 15;
+
+function describeCruiseNotes(route: FlightRoute) {
+  const notes = route.warnings
+    // said by its own region, as only the answer to the change or refresh holds it
+    .filter(({ code }) => code !== "cruise_settings_replaced")
+    .map((warning) => {
+      const note = describeWarning(warning);
+      return warning.code === "cruise_setting_unavailable"
+        ? { ...note, text: `${note.text} A refresh or a change in Edit flight replaces it.` }
+        : note;
+    });
+  // by what they say, so that the same note twice is shown once
+  return [...new Map(notes.map((note) => [`${note.title}:${note.text}`, note])).values()];
+}
+
+function findReplaced(route: FlightRoute | null | undefined): RouteWarning | null {
+  return route?.warnings.find(({ code }) => code === "cruise_settings_replaced") ?? null;
+}
 
 function routeNotCheckedBefore(route: FlightRoute, isRunActive: boolean): AppNotCheckedItem[] {
   const { alternate, points } = route;
@@ -363,10 +387,18 @@ const CHANGED_SUBJECTS = {
   personal_minima: "your personal minima",
   aircraft: "the aircraft data",
   reference_data: "the reference data",
+  cruise_settings: "the cruise settings",
 } as const satisfies Record<ChangedProfile, string>;
 
 // the server lists them in the order of the sentence
-function describeChangedProfiles(changed: readonly ChangedProfile[]): string {
+function describeChangedProfiles(
+  changed: readonly ChangedProfile[],
+  // a briefing of an earlier version, which has nothing to compare the settings with
+  isCruiseUnrecorded: boolean,
+): string {
+  if (isCruiseUnrecorded && changed.join() === "cruise_settings") {
+    return "This briefing was made before cruise settings were recorded.";
+  }
   // a newer server may list an entry which this app does not know
   const subjects = [...new Set(changed.map((entry) => CHANGED_SUBJECTS[entry] ?? "the data used"))];
   const last = subjects.pop() ?? "";
@@ -676,6 +708,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     },
   });
   const loadError = useLoadError(flightQuery);
+  const cruise = useAircraftCruise(Boolean(flightQuery.data?.route));
+  // until the page is left, as no later read says it again
+  const [replacedCruise, setReplacedCruise] = useState<RouteWarning | null>(null);
 
   const refreshMutation = useMutation({
     // the name is for a late failure, when the page may hold no flight
@@ -690,6 +725,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     },
     onSuccess: ({ flight: accepted, already_running: alreadyRunning }) => {
       setFollowedJobId(alreadyRunning ? (accepted.briefing_job?.id ?? null) : null);
+      setReplacedCruise((current) => findReplaced(accepted.route) ?? current);
     },
     onError: (error, name, context) => {
       const describe = () => lateRefreshFailureMessage(error, name);
@@ -1284,7 +1320,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           isSessionExpired ? "Sign in again to save." : isOffline ? "Reconnect to save." : null
         }
         focusAfterBriefing={() => runNoticeRef.current}
-        onBriefingChange={() => {
+        onBriefingChange={(answer) => {
+          setReplacedCruise((current) => findReplaced(answer.route) ?? current);
           // what was said about the replaced briefing and its refresh is over
           clearCooldown();
           setMarkError(null);
@@ -1294,6 +1331,23 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       />
     </Fragment>
   );
+  const cruiseOptions = cruise.of(flight.registration_id).options;
+  const replacedNote = replacedCruise && describeWarning(replacedCruise);
+  const cruiseNotes = flight.route ? (
+    <>
+      <div role="status" className="empty:-mt-4">
+        {replacedNote ? (
+          <RouteNote
+            title={replacedNote.title}
+            text={`${replacedNote.text} You can change them in Edit flight.`}
+          />
+        ) : null}
+      </div>
+      {describeCruiseNotes(flight.route).map((note) => (
+        <RouteNote key={`${note.title}:${note.text}`} {...note} />
+      ))}
+    </>
+  ) : null;
   const descriptionCard = flight.description ? (
     <section
       aria-labelledby={descriptionHeadingId}
@@ -1498,10 +1552,13 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           </p>
         </RunNotice>
 
+        {cruiseNotes}
+
         {descriptionCard}
 
         {flight.route ? (
           <RouteLegs
+            cruiseOptions={cruiseOptions}
             route={isUnread ? withoutRouteTimes(flight.route) : flight.route}
             timeDisplay={timeDisplay}
             etdUtc={flight.etd_utc}
@@ -1662,6 +1719,9 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     onSelectFinding: (finding: Finding) => setSelectedFindingId(finding.id),
     selectedFindingId,
   };
+  // undefined for a briefing which recorded none
+  const recorded = snapshot.flight_params?.perf_options as PerfOptions | null | undefined;
+  const recordedCruise = recorded === undefined ? undefined : (recorded?.default ?? null);
   const summary = (
     <section
       aria-label="Briefing summary"
@@ -1720,6 +1780,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             </span>
           ) : null}
         </span>
+        {recordedCruise === undefined ? null : (
+          <span className="wrap-anywhere">
+            {recordedCruise ? cruiseLabel(recordedCruise, cruiseOptions) : "default cruise speed"}
+          </span>
+        )}
         {seedEdition ? (
           <span className="inline-flex items-center gap-1.5">
             <span>{seedEdition}</span>
@@ -1772,7 +1837,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       {baseTrust.changedProfiles.length > 0 && !baseTrust.isOutdated ? (
         <RunNotice
           tone="info"
-          title={describeChangedProfiles(baseTrust.changedProfiles)}
+          title={describeChangedProfiles(
+            baseTrust.changedProfiles,
+            !(snapshot.flight_params && "perf_options" in snapshot.flight_params),
+          )}
           // a run which is under way rates it again already
           detail={
             refreshMutation.isPending || isRunActive
@@ -2000,13 +2068,15 @@ function FlightBriefing({ flightId }: { flightId: string }) {
                   key={`${change.subject}-${change.subject_role}-${change.check_code ?? change.label}-${change.from}-${change.to}`}
                   className="font-mono text-foreground"
                 >
-                  {`${formatChangeLabel(change)}: ${change.from} → ${effectiveTo}`}
+                  {`${formatChangeLabel(change)}: ${isolate(change.from)} → ${isolate(effectiveTo)}`}
                 </li>
               );
             })}
           </ul>
         </section>
       ) : null}
+
+      {cruiseNotes}
 
       {descriptionCard}
 
@@ -2046,6 +2116,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           <div className="flex min-w-0 flex-col gap-4">
             {flight.route ? (
               <RouteLegs
+                cruiseOptions={cruiseOptions}
                 route={flight.route}
                 timeDisplay={timeDisplay}
                 etdUtc={flight.etd_utc}

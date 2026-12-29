@@ -9,6 +9,7 @@ import {
   isRevisionUnverified,
   isTypeUnverified,
 } from "@/components/profiles/aircraft-status";
+import { CruiseDialog } from "@/components/profiles/cruise-dialog";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +19,7 @@ import {
   saveFailureMessage,
 } from "@/lib/api-client";
 import { isolate } from "@/lib/bidi";
+import { cruiseLabel, cruiseOptions, defaultCruiseSetting } from "@/lib/cruise-settings";
 import { closeErrorToast, showSessionToast } from "@/lib/error-toast";
 import { saveSettings } from "@/lib/queries";
 import { useLateFailure } from "@/lib/use-dialog-request";
@@ -36,6 +38,39 @@ interface RegistrationsPanelProps {
 }
 
 const TOAST_ID = "save:preferred";
+
+function CruiseLine({
+  registration,
+  type,
+}: {
+  registration: RegistrationDetail;
+  type: AircraftTypeDetail;
+}) {
+  const options = cruiseOptions(type);
+  const preferred = registration.preferred_perf_options;
+  const speed = type.current_revision.data.cruise_default.tas_kt;
+  if (options.length === 0) {
+    return <>{`Cruise: the type has no cruise tables, default speed ${speed} kt.`}</>;
+  }
+  if (!preferred) {
+    return (
+      <>
+        {defaultCruiseSetting(type)
+          ? "Cruise: none chosen, flights use the type's default."
+          : `Cruise: none chosen, flights use the default cruise speed, ${speed} kt.`}
+      </>
+    );
+  }
+  return (
+    <>
+      {`Cruise: ${preferred.options
+        .map(
+          (key) => `${cruiseLabel(key, options)}${key === preferred.default ? " (default)" : ""}`,
+        )
+        .join(", ")}`}
+    </>
+  );
+}
 
 function latePreferredMessage(error: unknown, registration: string): string {
   if (isUnanswered(error)) {
@@ -58,6 +93,7 @@ export function RegistrationsPanel({
   isHidden = false,
 }: RegistrationsPanelProps) {
   const [actionError, setActionError] = useState<string | null>(null);
+  const [cruiseTarget, setCruiseTarget] = useState<RegistrationDetail | null>(null);
 
   const queryClient = useQueryClient();
   const reportLateFailure = useLateFailure(isHidden);
@@ -203,6 +239,11 @@ export function RegistrationsPanel({
                         ? ` · fuel factor ${fuelFactor > 0 ? "+" : ""}${fuelFactor}%`
                         : ""}
                     </p>
+                    {matchedType ? (
+                      <p className="text-xs wrap-anywhere">
+                        <CruiseLine registration={reg} type={matchedType} />
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -234,6 +275,18 @@ export function RegistrationsPanel({
                       />
                       <span>{isSaving ? "Saving..." : reg.is_preferred ? "Starred" : "Star"}</span>
                     </Button>
+
+                    {cruiseOptions(matchedType).length > 0 ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        aria-label={`Cruise settings of ${reg.registration}`}
+                        onClick={() => setCruiseTarget(reg)}
+                        className="min-h-11 px-3"
+                      >
+                        Cruise
+                      </Button>
+                    ) : null}
 
                     <Button
                       type="button"
@@ -284,6 +337,13 @@ export function RegistrationsPanel({
           })}
         </ul>
       )}
+
+      <CruiseDialog
+        registration={cruiseTarget}
+        types={types}
+        onClose={() => setCruiseTarget(null)}
+        onReload={onDataChanged}
+      />
     </section>
   );
 }

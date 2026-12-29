@@ -38,6 +38,7 @@ function makeRegistration(overrides?: Partial<RegistrationDetail>): Registration
     type_name: "Test Type Bravo",
     active: false,
     is_preferred: false,
+    preferred_perf_options: null,
     current_revision: {
       id: "reg-rev-2",
       rev_no: 2,
@@ -214,6 +215,20 @@ describe("ConfirmAircraftDialog", () => {
       expect(within(nameRow).getByText("Test 100 Original")).toBeInTheDocument();
       expect(within(nameRow).getByText("Test 200 Updated")).toBeInTheDocument();
     }
+  });
+
+  const EVERY_AIRCRAFT = "Confirming means these values fit every aircraft you put on this type.";
+
+  test("says for a type that its values hold for every aircraft on it", () => {
+    renderConfirmDialog({ kind: "type", item: makeAircraftType() });
+
+    expect(screen.getByText(EVERY_AIRCRAFT)).toBeInTheDocument();
+  });
+
+  test("says nothing of other aircraft for a registration", () => {
+    renderConfirmDialog({ kind: "registration", item: makeRegistration() });
+
+    expect(screen.queryByText(EVERY_AIRCRAFT)).not.toBeInTheDocument();
   });
 
   test("renders null values and omitted safety-relevant optional fields as 'not set' for aircraft types", () => {

@@ -178,6 +178,14 @@ const CODE_PROBLEMS: Record<string, (file: string) => RouteProblem> = {
     title: "No aircraft",
     text: "Choose an aircraft. A route needs one for its arrival times.",
   }),
+  invalid_perf_options: () => ({
+    title: "The cruise settings are not valid",
+    text: "Choose 1 to 3 cruise settings, one of them the default.",
+  }),
+  unknown_cruise_setting: () => ({
+    title: "A cruise setting is not in the type",
+    text: "Choose the cruise settings again.",
+  }),
   no_cruise_speed: () => ({
     title: "No cruise speed",
     text: "The route has no arrival time. Set a cruise speed in Aircraft & Profiles or choose another aircraft.",

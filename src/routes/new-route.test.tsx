@@ -121,6 +121,7 @@ async function open(overrides?: Partial<Server>, path = "/new-route") {
           preferred_inactive: false,
         });
       }
+      if (pathname === "/api/aircraft/types") return jsonResponse({ items: [] });
       if (pathname === "/api/aerodromes") {
         return jsonResponse({
           items: [
@@ -475,7 +476,6 @@ describe("the preview", () => {
           legs: preview.legs.map((leg) => ({ ...leg, tas_kt: 111 })),
           alternate: { icao: "LZB2", reference_data: true },
           file_registration: "ZZ-UNK",
-          file_cruise_setting: "Custom 60 %",
           aircraft: { ...preview.aircraft, source: "preferred" },
           warnings: [
             { code: "alternate_equals_destination", message: "same" },
@@ -489,7 +489,7 @@ describe("the preview", () => {
     for (const text of [
       "LZB2 is set for both. Choose another alternate or none.",
       "ZZ-UNK from the file is not one of your active aircraft. ZZ-TST1, your preferred one, is selected.",
-      "The file says Custom 60 %. The times use the default cruise speed of the aircraft, 111 kt.",
+      "No table.",
       "The aerodrome data is not current.",
       "Your preferred aircraft.",
     ]) {

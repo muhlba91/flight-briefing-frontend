@@ -30,6 +30,27 @@ export type PlausibilityMessage = {
     message: string;
 };
 
+/**
+ * cruise settings, each a key of `cruise_profiles.profiles` of the aircraft type, exactly as written there. A request with empty `options` and an empty `default` counts like `null`
+ */
+export type PerfOptions = {
+    /**
+     * the chosen settings, answered in byte order
+     */
+    options: Array<string>;
+    /**
+     * the one of `options` which sets the speeds and times
+     */
+    default: string;
+};
+
+export type RegistrationPerfOptions = {
+    /**
+     * `null` removes the preferred settings; a missing field is an error
+     */
+    perf_options: PerfOptions | null;
+};
+
 export type RoutePreviewRequest = {
     /**
      * content of the SkyDemon `.flightplan` file
@@ -51,6 +72,10 @@ export type RoutePreviewRequest = {
      * the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate
      */
     alternate_icao?: string | null;
+    /**
+     * the cruise settings of the times; `null` takes the preferred ones of the aircraft, else the default of its type. Ignored without an aircraft
+     */
+    perf_options?: PerfOptions | null;
 };
 
 export type RoutePointKind = 'aerodrome' | 'reporting_point' | 'town' | 'unknown';
@@ -64,7 +89,7 @@ export type RouteTasSource = 'cruise_profile' | 'cruise_profile_clamped' | 'airc
 
 export type RouteAircraftSource = 'requested' | 'flightplan' | 'preferred' | 'last_used';
 
-export type RouteWarningCode = 'missing_etd' | 'etd_in_past' | 'unmatched_registration' | 'no_aircraft' | 'aircraft_unverified' | 'cruise_profile_fallback' | 'altitude_outside_cruise_table' | 'no_cruise_speed' | 'unknown_aerodrome' | 'aerodrome_code_mismatch' | 'alternate_equals_destination' | 'invalid_name' | 'reference_data_not_current' | 'ambiguous_aerodrome';
+export type RouteWarningCode = 'missing_etd' | 'etd_in_past' | 'unmatched_registration' | 'no_aircraft' | 'aircraft_unverified' | 'cruise_profile_fallback' | 'altitude_outside_cruise_table' | 'no_cruise_speed' | 'unknown_aerodrome' | 'aerodrome_code_mismatch' | 'alternate_equals_destination' | 'invalid_name' | 'reference_data_not_current' | 'ambiguous_aerodrome' | 'cruise_setting_unavailable' | 'cruise_settings_replaced';
 
 export type RoutePoint = {
     /**
@@ -175,6 +200,14 @@ export type RouteEnd = {
  * The stored route with still air times of the current aircraft data. A briefing keeps the times it used in its `aerodromes`.
  */
 export type FlightRoute = {
+    /**
+     * the cruise settings of the flight, `null` without any
+     */
+    perf_options: PerfOptions | null;
+    /**
+     * what to check about the cruise settings and speeds; `cruise_settings_replaced` is only in the answer to the change or refresh which replaced them
+     */
+    warnings: Array<RouteWarning>;
     name: string;
     /**
      * departure, points along the route and destination
@@ -186,6 +219,10 @@ export type FlightRoute = {
 };
 
 export type RoutePreview = {
+    /**
+     * the cruise settings of the times, `null` without any
+     */
+    perf_options: PerfOptions | null;
     name: string;
     /**
      * the name is the one of the `.gpx` file, not built from departure and destination
@@ -212,10 +249,6 @@ export type RoutePreview = {
      * aircraft of the file
      */
     file_registration?: string | null;
-    /**
-     * cruise setting of the file
-     */
-    file_cruise_setting?: string | null;
     aircraft?: RouteAircraft | null;
     warnings: Array<RouteWarning>;
 };
@@ -748,6 +781,10 @@ export type RegistrationDetail = {
     diff_from_previous: Array<RevisionDiffItem>;
     diff_from_last_confirmed: Array<RevisionDiffItem>;
     messages: Array<PlausibilityMessage>;
+    /**
+     * the preferred cruise settings, `null` without any
+     */
+    preferred_perf_options: PerfOptions | null;
 };
 
 export type RegistrationList = {
@@ -1083,7 +1120,7 @@ export type BriefingStatus = {
     latest_snapshot_id: string | null;
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
      */
     refresh_failed: boolean;
     /**
@@ -1144,19 +1181,19 @@ export type BriefingRunAccepted = {
 };
 
 /**
- * Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+ * Highest version number of the briefings which a change of departure time, aircraft, alternate or cruise settings has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
  */
 export type VersionFloor = number;
 
 /**
- * Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+ * Profiles, cruise settings and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`, `cruise_settings`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
  */
 export type ChangedProfiles = Array<ChangedProfile>;
 
 /**
- * `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts too. An extended end date is not reported.
+ * `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts too. An extended end date is not reported. `cruise_settings`: only for a route flight, the snapshot records no cruise settings or other ones than the flight has, the flight of an earlier version has none stored yet, or the flight has one which its aircraft type no longer has.
  */
-export type ChangedProfile = 'personal_minima' | 'aircraft' | 'reference_data';
+export type ChangedProfile = 'personal_minima' | 'aircraft' | 'reference_data' | 'cruise_settings';
 
 export type FlightSummary = {
     changed_profiles: ChangedProfiles;
@@ -1203,7 +1240,7 @@ export type FlightSummary = {
      */
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
      */
     refresh_failed: boolean;
     /**
@@ -1267,7 +1304,7 @@ export type FlightDetail = {
      */
     refreshing: boolean;
     /**
-     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+     * true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
      */
     refresh_failed: boolean;
     /**
@@ -1310,6 +1347,10 @@ export type CreateFlightRequest = {
      * the alternate of a route flight, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate. A quick check takes no code
      */
     alternate_icao?: string | null;
+    /**
+     * the cruise settings of a route flight; `null` takes the preferred ones of the aircraft, else the default of its type. The flight keeps its own copy. A quick check takes none
+     */
+    perf_options?: PerfOptions | null;
     etd_utc: string;
     etd_before_min?: number | null;
     etd_after_min?: number | null;
@@ -1348,6 +1389,10 @@ export type FlightPatch = {
      * the alternate of a route flight; `null` or an empty text means no alternate. A quick check takes no code
      */
     alternate_icao?: string | null;
+    /**
+     * the cruise settings of a route flight; `null` takes those of the aircraft again. Sent with another aircraft they win, else an aircraft of another type replaces them with its own. A quick check takes none
+     */
+    perf_options?: PerfOptions | null;
 };
 
 export type MarkFlightRequest = {
@@ -2312,6 +2357,45 @@ export type UpdateRegistrationResponses = {
 };
 
 export type UpdateRegistrationResponse = UpdateRegistrationResponses[keyof UpdateRegistrationResponses];
+
+export type SetRegistrationPerfOptionsData = {
+    body: RegistrationPerfOptions;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/aircraft/registrations/{id}/perf-options';
+};
+
+export type SetRegistrationPerfOptionsErrors = {
+    /**
+     * the request failed
+     */
+    401: Error;
+    /**
+     * the request failed
+     */
+    404: Error;
+    /**
+     * validation or plausibility rules failed
+     */
+    422: ValidationError;
+    /**
+     * the request failed
+     */
+    default: Error;
+};
+
+export type SetRegistrationPerfOptionsError = SetRegistrationPerfOptionsErrors[keyof SetRegistrationPerfOptionsErrors];
+
+export type SetRegistrationPerfOptionsResponses = {
+    /**
+     * aircraft registration with its settings
+     */
+    200: RegistrationDetail;
+};
+
+export type SetRegistrationPerfOptionsResponse = SetRegistrationPerfOptionsResponses[keyof SetRegistrationPerfOptionsResponses];
 
 export type ConfirmRegistrationRevisionData = {
     body?: never;

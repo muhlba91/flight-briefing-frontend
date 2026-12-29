@@ -171,7 +171,8 @@ export function withoutRouteTimes(route: FlightRoute): FlightRoute {
   const { totals, legs } = route;
   return {
     ...route,
-    legs: legs.map((leg) => ({ ...leg, ete_min: null })),
+    perf_options: null,
+    legs: legs.map((leg) => ({ ...leg, ete_min: null, tas_kt: null })),
     totals: {
       ...totals,
       ete_min: null,

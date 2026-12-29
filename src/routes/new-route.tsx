@@ -4,14 +4,24 @@ import { cn } from "cn";
 import { AlertCircle, FileUp, RefreshCw, WifiOff } from "lucide-react";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 
-import type { ErrorCode, RouteAlternate, RoutePreview, RoutePreviewRequest } from "@/api";
+import type {
+  AircraftTypeDetail,
+  ErrorCode,
+  PerfOptions,
+  RegistrationDetail,
+  RouteAlternate,
+  RoutePreview,
+  RoutePreviewRequest,
+} from "@/api";
 import { useDeviceClock } from "@/components/aviation/staleness";
 import { DepartureFields } from "@/components/departure-fields";
 import { LockedFields } from "@/components/locked-fields";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { RetryButton } from "@/components/retry-button";
+import { CruiseField } from "@/components/route/cruise-field";
 import { NoAircraftNote } from "@/components/route/no-aircraft-note";
-import { RouteLegs } from "@/components/route/route-legs";
+import { flatCruiseKt, RouteLegs } from "@/components/route/route-legs";
+import { RouteNote } from "@/components/route/route-note";
 import { RoutePreviewNotes } from "@/components/route/route-preview-notes";
 import { RouteSelect } from "@/components/route/route-select";
 import { Button } from "@/components/ui/button";
@@ -25,6 +35,13 @@ import {
   serverNowMs,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth";
+import { isolate } from "@/lib/bidi";
+import {
+  cruiseOptions,
+  isSamePerfOptions,
+  pruneOptions,
+  resolvePerfOptions,
+} from "@/lib/cruise-settings";
 import { closeErrorToast, showErrorToast } from "@/lib/error-toast";
 import {
   describeAerodromeOption,
@@ -38,7 +55,11 @@ import { routeSubmit, SESSION_ENDED_REFUSAL, useRouteSubmitState } from "@/lib/f
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
 import { aerodromesQueryOptions, registrationsQueryOptions } from "@/lib/queries";
-import { AERODROMES_QUERY_KEY, REGISTRATIONS_QUERY_KEY } from "@/lib/query-keys";
+import {
+  AERODROMES_QUERY_KEY,
+  AIRCRAFT_TYPES_QUERY_KEY,
+  REGISTRATIONS_QUERY_KEY,
+} from "@/lib/query-keys";
 import {
   canRetryHelp,
   describePreviewFailure,
@@ -54,6 +75,7 @@ import {
   type TimeDisplay,
   tryFormatAviationDateTime,
 } from "@/lib/time";
+import { useAircraftCruise } from "@/lib/use-aircraft-cruise";
 import { useRoutePreview } from "@/lib/use-route-preview";
 import { useShownLoadError } from "@/lib/use-shown-load-error";
 
@@ -70,6 +92,10 @@ interface Entries {
   registrationId: string | null;
   // null for the alternate of the file, "none" for no alternate
   alternate: string | null;
+  // null for those of the aircraft
+  cruise: PerfOptions | null;
+  // the aircraft which the choice was made with, which the pilot need not have picked
+  cruiseAircraft: string | null;
 }
 
 const NO_ENTRIES: Entries = {
@@ -80,6 +106,8 @@ const NO_ENTRIES: Entries = {
   isEtdEntered: false,
   registrationId: null,
   alternate: null,
+  cruise: null,
+  cruiseAircraft: null,
 };
 
 function buildPreviewBody(files: RouteFiles, entries: Entries): RoutePreviewRequest {
@@ -87,8 +115,13 @@ function buildPreviewBody(files: RouteFiles, entries: Entries): RoutePreviewRequ
   return {
     flightplan_xml: files.flightplanXml,
     ...(files.gpxXml === undefined ? {} : { gpx_xml: files.gpxXml }),
-    ...(entries.registrationId ? { registration_id: entries.registrationId } : {}),
+    ...(entries.registrationId
+      ? { registration_id: entries.registrationId }
+      : entries.cruise && entries.cruiseAircraft
+        ? { registration_id: entries.cruiseAircraft }
+        : {}),
     ...(etd ? { etd_utc: etd.toISOString() } : {}),
+    ...(entries.cruise ? { perf_options: entries.cruise } : {}),
     // left out while unchanged, as then the one of the file counts
     ...(entries.alternate === null
       ? {}
@@ -97,16 +130,18 @@ function buildPreviewBody(files: RouteFiles, entries: Entries): RoutePreviewRequ
 }
 
 // what other files are read with again; the alternate is the one of the new files
-type KeptEntry = "registration_id" | "etd_utc";
+type KeptEntry = "registration_id" | "etd_utc" | "perf_options";
 
 const ENTRY_NAMES: Record<KeptEntry, string> = {
   registration_id: "aircraft",
   etd_utc: "ETD",
+  perf_options: "cruise settings",
 };
 
 const ENTRY_DEFAULTS: Record<KeptEntry, Partial<Entries>> = {
-  registration_id: { registrationId: null },
+  registration_id: { registrationId: null, cruise: null },
   etd_utc: { isEtdEntered: false, date: "", time: "" },
+  perf_options: { cruise: null },
 };
 
 function findRefusedEntry(error: unknown, body: RoutePreviewRequest): KeptEntry | undefined {
@@ -150,6 +185,60 @@ function describeEtdNote({
     return `${ETD_PAST}, so the preview has no arrival times. ${ETD_PAST_WINDOW}`;
   }
   return isEtdOver ? ETD_PAST_NOTE : null;
+}
+
+// what the preview says of the aircraft of the file, which a request for one aircraft does not repeat
+interface FileAnswer {
+  source: NonNullable<RoutePreview["aircraft"]>["source"] | undefined;
+  unmatched: RoutePreview["warnings"];
+}
+
+function withFileAnswer(preview: RoutePreview, file: FileAnswer | null): RoutePreview {
+  const { aircraft, warnings } = preview;
+  if (!file?.source || !aircraft) {
+    return preview;
+  }
+  const isSaid = warnings.some(({ code }) => code === "unmatched_registration");
+  return {
+    ...preview,
+    aircraft: { ...aircraft, source: file.source },
+    warnings: isSaid ? warnings : [...file.unmatched, ...warnings],
+  };
+}
+
+function describeCruiseHint({
+  choice,
+  settings,
+  registration,
+  type,
+  kept,
+}: {
+  choice: PerfOptions | null;
+  // those which are shown
+  settings: PerfOptions | null;
+  registration: RegistrationDetail | undefined;
+  type: AircraftTypeDetail | undefined;
+  // the aircraft was changed to one of the same type, with a choice of the pilot
+  kept: boolean;
+}): string | undefined {
+  if (!registration || !type) {
+    return undefined;
+  }
+  const name = isolate(registration.registration);
+  if (cruiseOptions(type).length === 0) {
+    return "This type has no cruise tables.";
+  }
+  if (choice) {
+    return kept
+      ? `Kept, as ${name} is the same type as before.`
+      : "The default sets the times. The others are kept for fuel planning, which comes later.";
+  }
+  if (!settings) {
+    return "The type has no default cruise setting. Choose one, or the default cruise speed is used.";
+  }
+  return isSamePerfOptions(settings, registration.preferred_perf_options)
+    ? `Preferred settings of ${name}.`
+    : `Default of the type ${isolate(type.code)}, as ${name} has no preferred settings.`;
 }
 
 function describeBlocked({
@@ -262,6 +351,11 @@ export function NewRoutePage() {
 
   const submit = useRouteSubmitState();
   const isPending = submit.status === "pending";
+  // what a change of the aircraft did to the choice of cruise settings
+  const [cruiseChange, setCruiseChange] = useState<"kept" | "replaced" | "dropped" | null>(null);
+  const [fileAnswer, setFileAnswer] = useState<FileAnswer | null>(null);
+  // what the last preview was asked with, to tell whose settings it holds
+  const [answered, setAnswered] = useState<RoutePreviewRequest | null>(null);
   // the entries which were left out because the route could not be read with them
   const [dropped, setDropped] = useState<string[]>([]);
 
@@ -277,7 +371,8 @@ export function NewRoutePage() {
     if (isRefused) {
       // the refusal has the list read already
       isListReadDueRef.current = false;
-      setEntries((current) => ({ ...current, registrationId: null }));
+      setCruiseChange(entries.cruise ? "dropped" : null);
+      setEntries((current) => ({ ...current, registrationId: null, cruise: null }));
       if (id) {
         setRefusedAircraft((current) => [...current, { id, listedAt: readListedAt() }]);
       }
@@ -295,8 +390,13 @@ export function NewRoutePage() {
     if (hasCode(failure, "aerodrome_not_found")) {
       void queryClient.invalidateQueries({ queryKey: AERODROMES_QUERY_KEY });
     }
-    // without a preview there is no form which could change the entry
-    const entry = hadPreview ? undefined : findRefusedEntry(failure, body);
+    const isCruiseGone = hasCode(failure, "unknown_cruise_setting");
+    if (isCruiseGone) {
+      void queryClient.invalidateQueries({ queryKey: AIRCRAFT_TYPES_QUERY_KEY });
+    }
+    // without a preview there is no form which could change the entry, nor with one a box to untick
+    // a setting which the type lost
+    const entry = hadPreview && !isCruiseGone ? undefined : findRefusedEntry(failure, body);
     if (!entry) {
       return undefined;
     }
@@ -304,11 +404,25 @@ export function NewRoutePage() {
     delete next[entry];
     const problem = describePreviewFailure(failure);
     setEntries((current) => ({ ...current, ...ENTRY_DEFAULTS[entry] }));
-    setDropped((current) => [...current, `${ENTRY_NAMES[entry]} (${problem.title})`]);
+    const names = [`${ENTRY_NAMES[entry]} (${problem.title})`];
+    // settings which were chosen with a refused aircraft go with it
+    if (entry === "registration_id" && next.perf_options) {
+      delete next.perf_options;
+      names.push(ENTRY_NAMES.perf_options);
+      setCruiseChange(null);
+    }
+    setDropped((current) => [...current, ...names]);
     return next;
   };
   const onPreview = (answer: RoutePreview, body: RoutePreviewRequest) => {
     isListReadDueRef.current = true;
+    setAnswered(body);
+    if (body.registration_id === undefined) {
+      setFileAnswer({
+        source: answer.aircraft?.source,
+        unmatched: answer.warnings.filter(({ code }) => code === "unmatched_registration"),
+      });
+    }
     if (body.alternate_icao === undefined) {
       setFileAlternate(answer.alternate ?? null);
     }
@@ -326,6 +440,8 @@ export function NewRoutePage() {
 
   const registrationsQuery = useQuery(registrationsQueryOptions);
   const aerodromesQuery = useQuery(aerodromesQueryOptions());
+  const cruise = useAircraftCruise();
+  const typesError = useShownLoadError(cruise.typesQuery);
   const registrationsError = useShownLoadError(registrationsQuery);
   const aerodromesError = useShownLoadError(aerodromesQuery);
 
@@ -425,10 +541,15 @@ export function NewRoutePage() {
     closeErrorToast(ROUTE_TOAST_ID);
     reset();
     setFileAlternate(null);
+    setFileAnswer(null);
+    setAnswered(null);
+    setCruiseChange(null);
     setDropped([]);
     const next: Entries = {
       ...entries,
       alternate: null,
+      // the new files may name another aircraft, unless one was picked
+      ...(entries.registrationId ? {} : { cruise: null }),
       ...(entries.isEtdEntered ? {} : { date: "", time: "" }),
     };
     setEntries(next);
@@ -461,15 +582,43 @@ export function NewRoutePage() {
   const registrationId = offeredAircraft.some(({ value }) => value === wantedRegistrationId)
     ? wantedRegistrationId
     : null;
+  const shownPreview =
+    preview && !entries.registrationId && entries.cruise
+      ? withFileAnswer(preview, fileAnswer)
+      : preview;
+  const aircraftSource = shownPreview?.aircraft?.source;
   const aircraftHint =
-    entries.registrationId || !previewed || registrationId !== previewed.registration_id
+    entries.registrationId || !aircraftSource || registrationId !== previewed?.registration_id
       ? undefined
       : {
           flightplan: "From the file.",
           preferred: "Your preferred aircraft.",
           last_used: "Your last used aircraft.",
           requested: undefined,
-        }[previewed.source];
+        }[aircraftSource];
+
+  const chosenCruise = cruise.of(registrationId);
+  // the preview holds the settings of the entries only when it was asked for this aircraft without a
+  // choice, else those of the aircraft stand
+  const isPreviewOfAircraft =
+    previewed?.registration_id === registrationId && answered?.perf_options === undefined;
+  const cruiseValue =
+    entries.cruise ??
+    (isPreviewOfAircraft
+      ? (preview?.perf_options ?? null)
+      : resolvePerfOptions(chosenCruise.registration, chosenCruise.type));
+  const flatKt = preview && isPreviewOfAircraft ? flatCruiseKt(preview) : null;
+  const changeAircraft = (value: string) => {
+    // by the registrations, as the list of types may not be there
+    const nextType = cruise.of(value).registration?.type_id;
+    const isSameType =
+      value === registrationId ||
+      (nextType !== undefined && nextType === chosenCruise.registration?.type_id);
+    if (value !== registrationId) {
+      setCruiseChange(entries.cruise ? (isSameType ? "kept" : "replaced") : null);
+    }
+    change({ registrationId: value, ...(isSameType ? {} : { cruise: null }) });
+  };
 
   const alternateOptions = [
     { value: "none", label: "None" },
@@ -539,6 +688,11 @@ export function NewRoutePage() {
     closeErrorToast(ROUTE_TOAST_ID);
     setFileProblem(null);
     const { alternate_icao } = buildPreviewBody(files, entries);
+    // what was shown, so that the flight does not take another setting than the one read
+    const perf_options =
+      pruneOptions(entries.cruise, chosenCruise.type ? chosenCruise.options : undefined) ??
+      preview?.perf_options;
+    const selection = selectionRef.current;
     const title = entries.name?.trim();
     const description = entries.description.trim();
     routeSubmit.start({
@@ -551,12 +705,22 @@ export function NewRoutePage() {
         registration_id: registrationId,
         etd_utc: etd.toISOString(),
         ...(alternate_icao === undefined ? {} : { alternate_icao }),
+        ...(perf_options ? { perf_options } : {}),
         ...(title ? { title } : {}),
         ...(description ? { description } : {}),
       },
       queryClient,
       describeRefusal: (refusal) => {
         dropRefusedAircraft(refusal, registrationId);
+        if (hasCode(refusal, "unknown_cruise_setting")) {
+          const next = { ...entries, cruise: null };
+          setEntries(next);
+          void queryClient.invalidateQueries({ queryKey: AIRCRAFT_TYPES_QUERY_KEY });
+          // nothing is created before a preview without the choice; none once the page was left
+          if (selectionRef.current === selection) {
+            void request(buildPreviewBody(files, next));
+          }
+        }
         return describeCreateRefusal(refusal);
       },
       onLateFailure: (message) => showErrorToast(ROUTE_TOAST_ID, message),
@@ -701,10 +865,11 @@ export function NewRoutePage() {
                     ? "No times: you have no active aircraft."
                     : "No times: no aircraft is chosen."
               }
+              cruiseOptions={cruise.of(previewed?.registration_id).options}
               isDimmed={isUpdating || error !== null}
               isBusy={isUpdating}
             />
-            <RoutePreviewNotes preview={preview} />
+            <RoutePreviewNotes preview={shownPreview ?? preview} />
           </div>
         ) : null}
 
@@ -792,10 +957,53 @@ export function NewRoutePage() {
                   placeholder="Choose an aircraft"
                   hint={aircraftHint}
                   error={aircraftError}
-                  onChange={(value) => change({ registrationId: value })}
+                  onChange={changeAircraft}
                 />
                 {registrationsQuery.data && activeRegistrations.length === 0 ? (
                   <NoAircraftNote />
+                ) : null}
+
+                {typesError !== null ? (
+                  <ReadFailedNotice
+                    isOfflineSaid
+                    subject="aircraft types"
+                    hasData={Boolean(cruise.typesQuery.data)}
+                    error={typesError}
+                    isRetrying={cruise.typesQuery.isFetching}
+                    onRetry={() => void cruise.typesQuery.refetch()}
+                  />
+                ) : null}
+                <div role="status" className="empty:-mt-4">
+                  {cruiseChange === "replaced" ? (
+                    <RouteNote
+                      title="Cruise settings replaced"
+                      text="The aircraft is of another type, so its preferred or default settings are used instead of your choice."
+                    />
+                  ) : cruiseChange === "dropped" ? (
+                    <RouteNote
+                      title="Cruise settings replaced"
+                      text="Your cruise settings were dropped with the aircraft."
+                    />
+                  ) : null}
+                </div>
+                {registrationId ? (
+                  <CruiseField
+                    options={chosenCruise.options}
+                    value={cruiseValue}
+                    flatKt={flatKt}
+                    hint={describeCruiseHint({
+                      choice: entries.cruise,
+                      settings: cruiseValue,
+                      registration: chosenCruise.registration,
+                      type: chosenCruise.type,
+                      kept: cruiseChange === "kept",
+                    })}
+                    onChange={(value) => {
+                      setCruiseChange(null);
+                      // a choice holds for the aircraft it was made with
+                      change({ cruise: value, cruiseAircraft: registrationId });
+                    }}
+                  />
                 ) : null}
 
                 {aerodromesError !== null ? (
