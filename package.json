@@ -25,7 +25,7 @@
     "@base-ui/react": "1.10.0",
     "@fontsource-variable/inter": "6.0.1",
     "@fontsource/maple-mono": "6.0.0",
-    "@hookform/resolvers": "7.0.31",
+    "@hookform/resolvers": "7.0.34",
     "@tanstack/react-query": "5.108.11",
     "@tanstack/react-router": "1.172.1",
     "class-variance-authority": "0.7.1",
