@@ -4,6 +4,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-banner";
+import { resetServerTime } from "@/lib/api-client";
 import { FindingDetailDrawer } from "./finding-detail-drawer";
 import { FindingDetailSources } from "./finding-detail-sources";
 import type { Finding, InputsStatusMissingItem, SnapshotInput } from "./types";
@@ -656,5 +657,83 @@ describe("copying a source text", () => {
     await view.click();
 
     expect(screen.getByRole("status")).toHaveTextContent(FAILED);
+  });
+});
+
+describe("two TAFs of one station", () => {
+  const taf = (id: string, from: string, to: string): SnapshotInput => ({
+    id,
+    source: "taf",
+    subject: "LZA1",
+    station_icao: "LZA1",
+    station_category: "own",
+    status: "ok",
+    issued_at: from,
+    valid_from: from,
+    valid_to: to,
+    payload: `TAF LZA1 ${id}`,
+  });
+  const old = taf("old", "2026-12-26T06:00:00Z", "2026-12-26T15:00:00Z");
+  const next = taf("new", "2026-12-26T12:00:00Z", "2026-12-26T21:00:00Z");
+
+  const renderSources = (inputs: SnapshotInput[]) =>
+    render(
+      <FindingDetailSources
+        stationGaps={[]}
+        contributingInputs={inputs}
+        deviceNow={new Date("2026-12-26T12:30:00Z")}
+        timeDisplay="utc"
+      />,
+    );
+
+  test("are labeled by their validity, the earlier one first", () => {
+    const { container } = renderSources([next, old]);
+
+    const rows = [...container.querySelectorAll("tbody tr")];
+    expect(rows[0]).toHaveTextContent("Valid 0600Z to 1500Z");
+    expect(rows[1]).toHaveTextContent("Valid 1200Z to 2100Z");
+    expect([...container.querySelectorAll("pre")].map((pre) => pre.textContent)).toEqual([
+      "TAF LZA1 old",
+      "TAF LZA1 new",
+    ]);
+    expect(screen.getByText("LZA1 TAF · Valid 0600Z to 1500Z")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy LZA1 TAF valid 1200Z to 2100Z source text" }),
+    ).toBeInTheDocument();
+  });
+
+  test("leave a single TAF as it is", () => {
+    renderSources([old]);
+
+    expect(screen.queryByText(/Valid/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy LZA1 TAF source text" })).toBeInTheDocument();
+  });
+});
+
+describe("a report which is expected", () => {
+  const gap = {
+    key: "g",
+    station: "LZA1",
+    source: "TAF",
+    status: "not_yet_available" as const,
+    reason: "Report is not yet issued for this time window",
+    expectedAt: "2026-12-26T11:00:00Z",
+  };
+
+  test.each([
+    ["2026-12-26T10:00:00Z", "Expected around 1100Z"],
+    ["2026-12-26T11:30:00Z", "Expected since 1100Z"],
+  ])("is worded by the time %s: %s", (now, text) => {
+    resetServerTime();
+    render(
+      <FindingDetailSources
+        stationGaps={[gap]}
+        contributingInputs={[]}
+        deviceNow={new Date(now)}
+        timeDisplay="utc"
+      />,
+    );
+
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 });

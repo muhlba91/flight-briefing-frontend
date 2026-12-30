@@ -2,12 +2,15 @@ import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { serverNow } from "@/lib/api-client";
 import type { TimeDisplay } from "@/lib/time";
 
 import {
   formatDistanceElev,
   formatInputStatus,
   formatStationCategory,
+  formatValidity,
+  orderTafsByValidity,
   type StationGapItem,
   tryFormatAge,
   tryFormatTime,
@@ -16,7 +19,13 @@ import type { SnapshotInput } from "./types";
 
 const COPIED_SHOWN_MS = 1_800;
 
-function VerbatimPayloadBlock({ input }: { input: SnapshotInput }) {
+function VerbatimPayloadBlock({
+  input,
+  validity,
+}: {
+  input: SnapshotInput;
+  validity: string | null;
+}) {
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   const resetTimerRef = useRef<number | undefined>(undefined);
   // counted on every click and on unmount, so that only the last one is heard
@@ -61,13 +70,15 @@ function VerbatimPayloadBlock({ input }: { input: SnapshotInput }) {
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <span className="font-mono text-xs font-semibold text-muted-foreground">
-          {`${station} ${input.source.toUpperCase()}`}
+          {`${station} ${input.source.toUpperCase()}${validity ? ` · Valid ${validity}` : ""}`}
         </span>
         <Button
           type="button"
           variant="ghost"
           onClick={() => void handleCopy()}
-          aria-label={`Copy ${station} ${input.source.toUpperCase()} source text`}
+          aria-label={`Copy ${station} ${input.source.toUpperCase()}${
+            validity ? ` valid ${validity}` : ""
+          } source text`}
           className="min-h-11 gap-1.5 px-2.5 text-xs font-semibold text-primary hover:bg-accent hover:text-accent-foreground"
         >
           {copy === "copied" ? (
@@ -111,7 +122,8 @@ export function FindingDetailSources({
   deviceNow,
   timeDisplay,
 }: FindingDetailSourcesProps) {
-  const verbatimInputs = contributingInputs.filter(
+  const orderedInputs = orderTafsByValidity(contributingInputs);
+  const verbatimInputs = orderedInputs.filter(
     (input) => typeof input.payload === "string" && input.payload.trim().length > 0,
   );
 
@@ -144,7 +156,12 @@ export function FindingDetailSources({
                 ) : null}
                 {gap.status === "not_yet_available" && gap.expectedAt ? (
                   <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                    {`Expected around ${tryFormatTime(gap.expectedAt, timeDisplay)}`}
+                    {/* a late report is past its time, which is then no time to wait for */}
+                    {`Expected ${
+                      Date.parse(gap.expectedAt) <= serverNow(deviceNow).getTime()
+                        ? "since"
+                        : "around"
+                    } ${tryFormatTime(gap.expectedAt, timeDisplay)}`}
                   </p>
                 ) : null}
               </li>
@@ -169,7 +186,7 @@ export function FindingDetailSources({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-soft">
-                {contributingInputs.map((input) => {
+                {orderedInputs.map((input) => {
                   const station = input.station_icao ?? input.subject;
                   const hasReportData = input.status === "ok" || input.status === "stale";
                   const reportTime = hasReportData
@@ -182,6 +199,8 @@ export function FindingDetailSources({
                   const showSecondaryFetch = Boolean(
                     issuedAge && fetchedAge && fetchedAge !== issuedAge,
                   );
+
+                  const validity = formatValidity(input, orderedInputs, timeDisplay);
 
                   return (
                     <tr key={input.id}>
@@ -201,6 +220,11 @@ export function FindingDetailSources({
                           </div>
                         ) : null}
                         <div className="text-[11px] text-muted-foreground">{reportTime}</div>
+                        {validity ? (
+                          <div className="text-[11px] font-semibold text-muted-foreground">
+                            {`Valid ${validity}`}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-2.5 py-2 align-top font-mono text-muted-foreground">
                         {formatDistanceElev(input)}
@@ -243,7 +267,11 @@ export function FindingDetailSources({
           </h3>
           <div className="space-y-3">
             {verbatimInputs.map((input) => (
-              <VerbatimPayloadBlock key={input.id} input={input} />
+              <VerbatimPayloadBlock
+                key={input.id}
+                input={input}
+                validity={formatValidity(input, orderedInputs, timeDisplay)}
+              />
             ))}
           </div>
         </section>

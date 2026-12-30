@@ -353,6 +353,7 @@ interface ParsedDaylightValues {
   marginBeforeSunsetRawMin?: number;
   marginBeforeEcetMin?: number;
   marginBeforeEcetRawMin?: number;
+  latestTakeoffUtc?: string;
 }
 
 export function parseDaylightValues(
@@ -367,5 +368,6 @@ export function parseDaylightValues(
     marginBeforeSunsetRawMin: readNumber(values, "margin_before_sunset_min_raw"),
     marginBeforeEcetMin: readNumber(values, "margin_before_ecet_min"),
     marginBeforeEcetRawMin: readNumber(values, "margin_before_ecet_min_raw"),
+    latestTakeoffUtc: readString(values, "latest_takeoff_utc"),
   };
 }
