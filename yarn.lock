@@ -1477,10 +1477,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@fontsource/maple-mono@npm:6.0.0":
-  version: 6.0.0
-  resolution: "@fontsource/maple-mono@npm:6.0.0"
-  checksum: 10c0/ba5060b411d69cd84f584a0cc46931ecc6375a29e1209fa1081c757f41ece6337716cc7d7572609b30702595fce7b70afee5f4d0754f750fc7943ec0e77089f6
+"@fontsource/maple-mono@npm:6.0.1":
+  version: 6.0.1
+  resolution: "@fontsource/maple-mono@npm:6.0.1"
+  checksum: 10c0/25a6d4e7de5048c2d5b23ac80ad75515940cd3d700a34ac88f2df83488507a9fdc778e4c6038a4dcf631a43b1116cb5fc8dc27e69c0d859182457a81b931a847
   languageName: node
   linkType: hard
 
@@ -4031,7 +4031,7 @@ __metadata:
     "@base-ui/react": "npm:1.10.0"
     "@biomejs/biome": "npm:2.6.12"
     "@fontsource-variable/inter": "npm:6.0.1"
-    "@fontsource/maple-mono": "npm:6.0.0"
+    "@fontsource/maple-mono": "npm:6.0.1"
     "@hey-api/openapi-ts": "npm:0.99.0"
     "@hookform/resolvers": "npm:7.0.37"
     "@playwright/test": "npm:1.66.1"
