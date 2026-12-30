@@ -252,6 +252,17 @@ jobs:
           scan-type: fs
           scanners: vuln
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: "true"
+        with:
+          skip-setup-trivy: "true"
+          trivy-config: trivy.yaml
+          scan-type: fs
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "true"
           exit-code: "1"
 
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -351,6 +362,13 @@ jobs:
         with:
           sarif_file: trivy-image.sarif
           category: trivy-container-image
+
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          skip-setup-trivy: "true"
+          scan-type: image
+          image-ref: flight-briefing-frontend:local
+          scanners: vuln
 
       # unmodified upstream Caddy carries non-critical OS/Go findings until upstream rebuilds, so gate on CRITICAL
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
