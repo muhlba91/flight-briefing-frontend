@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -539,4 +539,278 @@ test("shows no GREEN TAF trend for a ceiling without an end", () => {
 
   const pill = container.querySelector('[data-testid="ceiling-taf-trend-pill"] rect');
   expect(pill?.getAttribute("fill")).toContain("purple");
+});
+
+describe("AerodromeBlock notes and checks", () => {
+  const taf = (id: string, from: string, to: string): SnapshotInput => ({
+    id,
+    source: "taf",
+    subject: "LZA1",
+    station_icao: "LZA1",
+    station_category: "own",
+    status: "ok",
+    valid_from: from,
+    valid_to: to,
+  });
+
+  function check(values: Record<string, unknown>, overrides?: Partial<Finding>): Finding {
+    return {
+      id: "f-ts",
+      kind: "check",
+      check_code: "thunderstorm",
+      subject: "LZA1",
+      subject_role: "departure",
+      rating: "red",
+      exceeds_red: false,
+      reason: "Thunderstorm in the forecast.",
+      input_ids: [],
+      values,
+      ...overrides,
+    };
+  }
+
+  const renderBlock = (
+    findings: Finding[],
+    inputs: SnapshotInput[] = [],
+    props?: { forceStale?: boolean; roleLabel?: string },
+  ) =>
+    render(
+      <AerodromeBlock
+        {...props}
+        icao="LZA1"
+        findings={findings}
+        inputs={inputs}
+        deviceNow={new Date("2026-12-26T09:15:00Z")}
+      />,
+    );
+
+  test("keeps the notes visible, collapsed and expanded", async () => {
+    const user = userEvent.setup();
+    renderBlock([
+      ...buildAllGreenFindings(),
+      {
+        id: "n-1",
+        kind: "note",
+        note_id: "after_window_hazard",
+        subject: "LZA1",
+        subject_role: "quick_check",
+        exceeds_red: false,
+        reason: "Forecast shortly after the window: hail.",
+        input_ids: [],
+      },
+    ]);
+
+    const trigger = screen.getByRole("button", { name: "LZA1" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Forecast shortly after the window: hail.")).toBeVisible();
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Forecast shortly after the window: hail.")).toBeVisible();
+  });
+
+  test.each([
+    [{ via_station: "LZE5", distance_nm: 37.2, elev_diff_ft: 1500 }, "via LZE5 (37 NM, +1,500 ft)"],
+    [{ via_station: "LZB2", distance_nm: 9, elev_diff_ft: -30 }, "via LZB2 (9 NM, -30 ft)"],
+    [{ via_station: "LZB2" }, "via LZB2"],
+    // as the server rounds in its sentences: half to even, and never "-0"
+    [{ via_station: "LZB2", distance_nm: 8.5, elev_diff_ft: -0.4 }, "via LZB2 (8 NM, +0 ft)"],
+  ])("writes the station of a check from %o", (values, text) => {
+    renderBlock([check(values)]);
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  test.each([
+    [undefined, "Keep in mind, LZA1"],
+    ["Departure", "Keep in mind, Departure LZA1"],
+  ])("names the notes of an aerodrome with the role %s", (roleLabel, name) => {
+    renderBlock(
+      [
+        {
+          id: "n-1",
+          kind: "note",
+          note_id: "after_window_hazard",
+          subject: "LZA1",
+          subject_role: "departure",
+          exceeds_red: false,
+          reason: "Hail.",
+          input_ids: [],
+        },
+      ],
+      [],
+      { roleLabel },
+    );
+
+    expect(screen.getByRole("region", { name })).toBeInTheDocument();
+  });
+
+  test("shows no station without via_station", () => {
+    renderBlock([check({ station_icao: "LZB2", distance_nm: 9 })]);
+
+    expect(screen.queryByText(/^via /)).not.toBeInTheDocument();
+  });
+
+  const ceiling = (inputIds: string[], sourceLabel = "LZA1 TAF") =>
+    check(
+      { ceiling_state: "measured", ceiling_at_field_ft: 2500, source_label: sourceLabel },
+      { id: "f-ceil", check_code: "ceiling", input_ids: inputIds },
+    );
+  const old = taf("old", "2026-12-26T06:00:00Z", "2026-12-26T15:00:00Z");
+
+  const metar: SnapshotInput = {
+    id: "metar",
+    source: "metar",
+    subject: "LZA1",
+    station_icao: "LZA1",
+    station_category: "own",
+    status: "ok",
+  };
+  const next = taf("new", "2026-12-26T12:00:00Z", "2026-12-26T21:00:00Z");
+  const skyLines = (container: HTMLElement) =>
+    container.querySelector('[data-slot="ceiling-sky-lines"]');
+
+  test("tells two TAFs of a station apart below the sky lines, the earlier one first", () => {
+    const { container } = renderBlock([ceiling(["metar", "new", "old"])], [metar, next, old]);
+
+    const line = screen.getByText("LZA1 TAF 0600Z to 1500Z / LZA1 TAF 1200Z to 2100Z");
+    // text in the drawing does not wrap
+    expect(line.closest("svg")).toBeNull();
+    expect(skyLines(container)).not.toHaveTextContent("LZA1 TAF");
+  });
+
+  test("keeps a source of the server which two TAFs do not make ambiguous", () => {
+    const { container } = renderBlock(
+      [ceiling(["metar", "new", "old"], "LZA1 METAR")],
+      [metar, next, old],
+    );
+
+    expect(skyLines(container)).toHaveTextContent("LZA1 METAR");
+    expect(screen.queryByText(/0600Z to 1500Z/)).not.toBeInTheDocument();
+  });
+
+  test("keeps the source which the server names for a single TAF", () => {
+    const { container } = renderBlock([ceiling(["old"])], [old]);
+
+    expect(container.querySelector('[data-slot="ceiling-sky-lines"]')).toHaveTextContent(
+      "LZA1 TAF",
+    );
+    expect(screen.queryByText(/0600Z to 1500Z/)).not.toBeInTheDocument();
+  });
+
+  test("adds the dates to the validities of two days", () => {
+    renderBlock(
+      [ceiling(["old", "new"])],
+      [old, taf("new", "2026-12-26T18:00:00Z", "2026-12-27T03:00:00Z")],
+    );
+
+    expect(
+      screen.getByText(
+        "LZA1 TAF 26 Dec 0600Z to 26 Dec 1500Z / LZA1 TAF 26 Dec 1800Z to 27 Dec 0300Z",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  const end = (designator: string, heading: number, rating?: string, subType?: string) => ({
+    designator,
+    heading_true_deg: heading,
+    steady_crosswind_kt: 3,
+    ...(rating ? { rating } : {}),
+    ...(subType ? { sub_type: subType } : {}),
+  });
+  const unknownCrosswind = (ends: ReturnType<typeof end>[], overrides?: Partial<Finding>) =>
+    check(
+      { chosen_designator: "31", heading_true_deg: 310, steady_crosswind_kt: 3, runway_ends: ends },
+      { id: "f-xw", check_code: "crosswind", rating: "unknown", ...overrides },
+    );
+  const well = (container: HTMLElement) =>
+    container.querySelector('[data-slot="crosswind-instrument-well"]');
+  const scale = () => screen.getByRole("img", { name: /^Crosswind scale/ });
+  const expectNoBand = () => {
+    expect(screen.getByTestId("zone-safe")).toHaveAttribute("fill", "var(--surface-subtle)");
+    expect(screen.getByTestId("zone-safe")).not.toHaveAttribute("data-stale");
+  };
+
+  test.each([false, true])(
+    "shows the rating of a bad end of an unknown crosswind, stale: %s",
+    async (forceStale) => {
+      const user = userEvent.setup();
+      const values = [end("31", 310, "purple", "incomplete"), end("13", 130, "red")];
+      const { container } = renderBlock(
+        [
+          {
+            ...unknownCrosswind(values),
+            values: {
+              chosen_designator: "31",
+              heading_true_deg: 310,
+              steady_crosswind_kt: 3,
+              personal_limit_kt: 10,
+              runway_ends: values,
+            },
+          },
+        ],
+        [],
+        { forceStale },
+      );
+
+      expect(well(container)).toHaveTextContent("? UNKNOWN");
+      expect(scale()).toHaveAccessibleName(/not rated/);
+      expectNoBand();
+
+      await user.click(screen.getByRole("button", { name: "13" }));
+
+      expect(well(container)).toHaveTextContent("■ RED");
+      expect(well(container)).not.toHaveTextContent("UNKNOWN");
+      expect(scale()).not.toHaveAccessibleName(/not rated|stale data/);
+      expectNoBand();
+      // the data of a rated end can be old, as that of a row
+      expect(within(well(container) as HTMLElement).queryByText("stale") !== null).toBe(forceStale);
+      // the check itself stays without a rating
+      expect(screen.getByRole("button", { name: /^Crosswind/ })).toHaveTextContent("? UNKNOWN");
+    },
+  );
+
+  test.each([
+    ["amber", undefined, "▲ AMBER"],
+    ["purple", "judgement", "◆ PURPLE · judgement"],
+    ["purple", "incomplete", "? UNKNOWN"],
+    ["green", undefined, "? UNKNOWN"],
+    ["unknown", undefined, "? UNKNOWN"],
+    [undefined, undefined, "? UNKNOWN"],
+  ])("shows for an end rated %s %s of an unknown crosswind: %s", (rating, subType, chip) => {
+    const { container } = renderBlock([unknownCrosswind([end("31", 310, rating, subType)])]);
+
+    expect(well(container)).toHaveTextContent(chip);
+  });
+
+  test("shows no chip of an end beside a rated crosswind", () => {
+    const { container } = renderBlock([
+      unknownCrosswind([end("31", 310, "red")], { rating: "amber" }),
+    ]);
+
+    expect(well(container)).not.toHaveTextContent("RED");
+  });
+
+  test.each([false, true])("does not look rated when unknown, stale: %s", (forceStale) => {
+    const values = {
+      chosen_designator: "31",
+      heading_true_deg: 310,
+      steady_crosswind_kt: 3,
+      personal_limit_kt: 10,
+    };
+    const { container } = renderBlock(
+      [check(values, { id: "f-xw", check_code: "crosswind", rating: "unknown" })],
+      [],
+      { forceStale },
+    );
+
+    const well = container.querySelector('[data-slot="crosswind-instrument-well"]');
+    expect(well).toHaveTextContent("UNKNOWN");
+    expect(screen.getByTestId("zone-safe")).toHaveAttribute("fill", "var(--surface-subtle)");
+    expect(screen.getByTestId("zone-safe")).not.toHaveAttribute("data-stale");
+    expect(container.querySelector('[stroke="var(--rating-purple-border)"]')).toBeNull();
+    const scale = screen.getByRole("img", { name: /^Crosswind scale/ });
+    expect(scale).toHaveAccessibleName(/not rated/);
+    expect(scale).not.toHaveAccessibleName(/stale data/);
+  });
 });

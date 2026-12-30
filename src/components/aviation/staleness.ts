@@ -3,7 +3,14 @@ import { useEffect, useState } from "react";
 import { latestNowMs, recheckCorrectedClock, serverNowMs } from "@/lib/api-client";
 import { isDeviceClockBehind } from "@/lib/time";
 
-import type { AppRatingSubType, BriefingSnapshotDetail, Direction, Finding, Rating } from "./types";
+import {
+  type AppRatingSubType,
+  type BriefingSnapshotDetail,
+  type Direction,
+  type Finding,
+  type Rating,
+  readString,
+} from "./types";
 
 export interface EffectiveRating {
   rating: Rating | null;
@@ -152,30 +159,32 @@ export function getEffectiveAutoDirection(
   };
 }
 
-// the backend ends the GREEN of an early briefing 2 h before ETD, so that observations are read before departure
-const OBSERVATIONS_DUE_BEFORE_ETD_MS = 2 * 60 * 60 * 1000;
-
-// whether a GREEN briefing is stale only because departure is within 2 h, and ETD is still ahead
-export function isGreenEndedBeforeDeparture(
+// the departure refresh window of a GREEN briefing, in minutes, when it is stale only because departure is within
+// it and ETD is still ahead; else null
+export function getEndedDepartureWindowMin(
   snapshot: BriefingSnapshotDetail,
   etdUtc: string,
   deviceNow: Date,
-): boolean {
-  const dueMs = Date.parse(etdUtc) - OBSERVATIONS_DUE_BEFORE_ETD_MS;
-  // NaN when one end is unreadable, and below dueMs when a GREEN ends earlier: neither equals dueMs
-  const firstEndMs = Math.min(
-    ...snapshot.findings
-      .filter((finding) => finding.kind === "check" && finding.rating === "green")
-      .map((finding) => Date.parse(finding.stale_at ?? "")),
+): number | null {
+  const green = snapshot.findings.filter(
+    (finding) => finding.kind === "check" && finding.rating === "green",
   );
-  return (
+  // NaN when one end is unreadable or without a GREEN check, which no window equals
+  const firstEndMs = Math.min(...green.map((finding) => Date.parse(finding.stale_at ?? "")));
+  // the backend names the time at which an early briefing ends, so that observations are read before departure
+  const isDepartureEnd = green.some(
+    (finding) =>
+      Date.parse(finding.stale_at ?? "") === firstEndMs &&
+      Date.parse(readString(finding.values, "departure_refresh_utc") ?? "") === firstEndMs,
+  );
+  const isEnded =
     snapshot.auto_direction.rating === "green" &&
     !hasGreenAerodromeWithoutCheck(snapshot) &&
-    firstEndMs === dueMs &&
-    latestNowMs(deviceNow.getTime()) >= dueMs &&
+    isDepartureEnd &&
+    latestNowMs(deviceNow.getTime()) >= firstEndMs &&
     // from ETD on, "Before you go" says that the departure time has passed; it uses the same clock
-    serverNowMs(deviceNow.getTime()) < Date.parse(etdUtc)
-  );
+    serverNowMs(deviceNow.getTime()) < Date.parse(etdUtc);
+  return isEnded ? Math.round((Date.parse(etdUtc) - firstEndMs) / 60_000) : null;
 }
 
 function displaySortRank(finding: Finding, deviceNow?: Date, isClockBehind = false): number {

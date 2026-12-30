@@ -2,8 +2,8 @@ import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { serverNow } from "@/lib/api-client";
-import type { TimeDisplay } from "@/lib/time";
+import { serverNowMs } from "@/lib/api-client";
+import { describeExpected, type TimeDisplay } from "@/lib/time";
 
 import {
   formatDistanceElev,
@@ -12,6 +12,7 @@ import {
   formatValidity,
   orderTafsByValidity,
   type StationGapItem,
+  stationOf,
   tryFormatAge,
   tryFormatTime,
 } from "./finding-detail-values";
@@ -44,7 +45,7 @@ function VerbatimPayloadBlock({
   }
 
   const payload = input.payload;
-  const station = input.station_icao ?? input.subject;
+  const station = stationOf(input);
 
   const handleCopy = async () => {
     clickRef.current += 1;
@@ -156,12 +157,7 @@ export function FindingDetailSources({
                 ) : null}
                 {gap.status === "not_yet_available" && gap.expectedAt ? (
                   <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                    {/* a late report is past its time, which is then no time to wait for */}
-                    {`Expected ${
-                      Date.parse(gap.expectedAt) <= serverNow(deviceNow).getTime()
-                        ? "since"
-                        : "around"
-                    } ${tryFormatTime(gap.expectedAt, timeDisplay)}`}
+                    {`Expected ${describeExpected(gap.expectedAt, serverNowMs(deviceNow.getTime()))} ${tryFormatTime(gap.expectedAt, timeDisplay)}`}
                   </p>
                 ) : null}
               </li>
@@ -187,7 +183,7 @@ export function FindingDetailSources({
               </thead>
               <tbody className="divide-y divide-border-soft">
                 {orderedInputs.map((input) => {
-                  const station = input.station_icao ?? input.subject;
+                  const station = stationOf(input);
                   const hasReportData = input.status === "ok" || input.status === "stale";
                   const reportTime = hasReportData
                     ? tryFormatTime(input.issued_at, timeDisplay)

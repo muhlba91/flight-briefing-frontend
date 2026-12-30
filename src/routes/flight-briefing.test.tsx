@@ -2288,6 +2288,50 @@ describe("a briefing mark without an answer", () => {
   });
 });
 
+describe("notes of a briefing", () => {
+  test("shows a latest report once, above the aerodrome and not inside it", async () => {
+    mockMatchMedia(true);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
+    const base = makeBaseSnapshot();
+    const detail = makeFlightDetail({
+      latest_snapshot: makeBaseSnapshot({
+        flight_params: { target_aerodrome_name: "Alpha" },
+        findings: [
+          ...base.findings,
+          {
+            id: "n-latest",
+            kind: "note",
+            note_id: "latest_report",
+            subject: "LZA1",
+            subject_role: "quick_check",
+            exceeds_red: false,
+            reason: "Latest report from LZA1, 0750Z. Fog. Not part of the rating.",
+            values: { station_icao: "LZA1", issued_at_utc: "2026-12-26T07:50:00Z" },
+            input_ids: [],
+          },
+        ],
+      }),
+    });
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        return jsonResponse(url.pathname === "/api/me" ? makeMe() : detail);
+      }),
+    });
+    const { container } = renderBriefingRoute();
+    await screen.findByRole("heading", { name: "Quick check: LZA1" });
+
+    const card = screen.getByRole("region", { name: "Latest reports" });
+    expect(card).toHaveTextContent("LZA1 Alpha · 0750ZFog. Not part of the rating.");
+    expect(screen.getAllByText("Fog. Not part of the rating.")).toHaveLength(1);
+    const block = container.querySelector('[data-slot="aerodrome-block"]');
+    expect(block).not.toHaveTextContent("Fog.");
+    expect(card.nextElementSibling).toBe(block);
+  });
+});
+
 describe("a GREEN which ends 2 h before departure", () => {
   const TITLE = "Was GREEN at 0700Z (0800 LT), based on the forecast.";
   const DETAIL = "Departure is within 2 h: refresh for current observations.";
@@ -2298,6 +2342,8 @@ describe("a GREEN which ends 2 h before departure", () => {
       createdAt = "2026-12-26T07:00:00Z",
       serverAheadMs = 0,
       changed = [] as FlightDetail["changed_profiles"],
+      refresh = "2026-12-26T08:00:00Z",
+      etd = "2026-12-26T10:00:00Z",
     } = {},
   ) {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -2305,12 +2351,19 @@ describe("a GREEN which ends 2 h before departure", () => {
     mockMatchMedia(true);
     const [visibility] = makeBaseSnapshot().findings;
     const detail = makeFlightDetail({
+      etd_utc: etd,
       changed_profiles: changed,
       latest_snapshot: makeBaseSnapshot({
         created_at: createdAt,
         oldest_input_at: createdAt,
         inputs: [],
-        findings: [{ ...visibility, stale_at: "2026-12-26T08:00:00Z" }],
+        findings: [
+          {
+            ...visibility,
+            stale_at: "2026-12-26T08:00:00Z",
+            values: { departure_refresh_utc: refresh },
+          },
+        ],
       }),
     });
     client.setConfig({
@@ -2343,6 +2396,13 @@ describe("a GREEN which ends 2 h before departure", () => {
 
     act(() => setOnline(false));
     expect(screen.getByText(TITLE)).toBeInTheDocument();
+  });
+
+  test("names the window which the server used", async () => {
+    await renderAt("2026-12-26T08:05:00Z", { etd: "2026-12-26T09:30:00Z" });
+    expect(
+      screen.getByText("Departure is within 1 h 30 min: refresh for current observations."),
+    ).toBeInTheDocument();
   });
 
   test("does not call the weather outdated when profiles changed as well", async () => {

@@ -13,6 +13,8 @@ interface CrosswindScaleProps {
   isStale?: boolean;
   // without a rating no zone is shown as safe
   isUnrated?: boolean;
+  // a runway end of an unrated crosswind can have a rating of its own
+  isEndRated?: boolean;
   className?: string;
 }
 
@@ -47,8 +49,11 @@ export function CrosswindScale({
   noAircraft = false,
   isStale = false,
   isUnrated = false,
+  isEndRated = false,
   className,
 }: CrosswindScaleProps) {
+  // without a rating there is none which could be stale
+  const showStale = isStale && !isUnrated;
   const uid = useId();
   const clipId = `${uid}-clip`;
   const amberPatternId = `${uid}-amber`;
@@ -129,8 +134,8 @@ export function CrosswindScale({
     hasPersonalLimit ? `personal limit ${personalLimitKt} kt` : null,
     hasAircraftLimits ? `RED limit ${redLimitKt} kt` : "no aircraft RED limit",
     hasAircraftLimits && pohLimitKt !== null ? `POH ${pohLimitKt} kt` : null,
-    isStale ? "stale data" : null,
-    isUnrated ? "not rated" : null,
+    showStale ? "stale data" : null,
+    isUnrated && !isEndRated ? "not rated" : null,
   ]
     .filter((part): part is string => part !== null)
     .join(", ");
@@ -174,7 +179,7 @@ export function CrosswindScale({
         {safeWidth > 0 ? (
           <rect
             data-testid="zone-safe"
-            data-stale={isStale ? "true" : undefined}
+            data-stale={showStale ? "true" : undefined}
             x={BAR_LEFT}
             y={BAR_Y}
             width={safeWidth.toFixed(1)}
@@ -182,13 +187,13 @@ export function CrosswindScale({
             fill={
               isUnrated
                 ? "var(--surface-subtle)"
-                : isStale
+                : showStale
                   ? "var(--rating-purple-tint)"
                   : "var(--zone-safe)"
             }
           />
         ) : null}
-        {safeWidth > 0 && isStale ? (
+        {safeWidth > 0 && showStale ? (
           <rect
             x={BAR_LEFT}
             y={BAR_Y}

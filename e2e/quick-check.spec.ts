@@ -1,4 +1,5 @@
 import { expect, makeStubFlightDetail, STUB_FLIGHT_ID, summaryRating, test } from "./fixtures.ts";
+import { cutTexts, overflow } from "./layout.ts";
 
 const clean = { violations: [], styles: [], errors: [] };
 
@@ -69,6 +70,17 @@ test("phone viewport opens bottom Drawer for row detail within the policy", asyn
   await expect(
     page.locator('[data-slot="finding-rows"]').getByRole("button", { name: /Daylight/ }),
   ).toHaveCount(0);
+
+  await expect(page.getByRole("region", { name: "Keep in mind, LZA1" })).toContainText(
+    "LZB2 · 8 NMNot part of the rating",
+  );
+  await expect(page.getByRole("region", { name: "Latest reports" })).toContainText(
+    "From LZD4 (12 NM)",
+  );
+  await expect(page.getByText("via LZE5 (37 NM, +1,500 ft)")).toBeVisible();
+  expect(await overflow(page)).toBe(0);
+  expect(await cutTexts(page, '[data-slot="aerodrome-block"]')).toEqual([]);
+  expect(await cutTexts(page, '[data-slot="latest-reports-card"]')).toEqual([]);
 
   await page.getByRole("button", { name: "Raw & limits ›" }).first().click();
   await expect(page.locator('[data-slot="drawer-popup"]')).toBeVisible();
