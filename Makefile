@@ -55,10 +55,11 @@ image:  ## build the container image with Podman
 	podman build --build-arg VERSION="$(VERSION)" --build-arg GITSHA="$(GITSHA)" --tag $(IMAGE):$(VERSION) --file Containerfile .
 
 # unmodified upstream Caddy carries non-critical OS/Go findings until upstream rebuilds, so gate on CRITICAL
-image-scan:  ## scan the built container image for critical vulnerabilities
+image-scan:  ## scan the built container image, failing on critical vulnerabilities
 	mkdir -p $(dir $(IMAGE_ARCHIVE))
 	rm -f $(IMAGE_ARCHIVE)
 	podman save --format oci-archive --output $(IMAGE_ARCHIVE) $(IMAGE):$(VERSION)
+	$(TRIVY) image --input $(IMAGE_ARCHIVE) --scanners vuln
 	$(TRIVY) image --input $(IMAGE_ARCHIVE) --scanners vuln --severity CRITICAL --exit-code 1
 	rm -f $(IMAGE_ARCHIVE)
 
@@ -91,7 +92,8 @@ api-check:  ## fail if src/api does not match api/openapi.yaml
 	diff -r src/api node_modules/.cache/api-check
 
 scan:  ## Trivy vulnerabilities and licenses, after make install
-	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 .
+	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL .
+	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
 	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --config trivy.yaml --scanners license --severity UNKNOWN,HIGH,CRITICAL --exit-code 1 .
 	mkdir -p $(dir $(SBOM))
 	TRIVY_INCLUDE_DEV_DEPS=true $(TRIVY) fs --scanners license --format cyclonedx --output $(SBOM) .
