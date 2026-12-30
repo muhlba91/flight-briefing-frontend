@@ -1,6 +1,6 @@
 import { cn } from "cn";
 
-import { formatAviationTime, type TimeDisplay } from "@/lib/time";
+import { describeExpected, formatAviationTime, type TimeDisplay } from "@/lib/time";
 
 import type { AppNotCheckedItem, NotCheckedReason } from "./types";
 
@@ -70,12 +70,11 @@ function formatExplanation(
   if (item.reason === "not_yet_available" && item.resolves_at) {
     try {
       const resolves = formatAviationTime(item.resolves_at, timeDisplay);
-      // a late report is past its time, which is then no time to wait for
-      const isDue = nowMs !== undefined && Date.parse(item.resolves_at) <= nowMs;
+      const word = nowMs === undefined ? "around" : describeExpected(item.resolves_at, nowMs);
       if (item.detail) {
-        return `${item.detail} (expected ${isDue ? "since " : ""}${resolves})`;
+        return `${item.detail} (expected ${word === "since" ? "since " : ""}${resolves})`;
       }
-      return `Expected ${isDue ? "since" : "around"} ${resolves}`;
+      return `Expected ${word} ${resolves}`;
     } catch {
       return item.detail ?? "Expected later";
     }

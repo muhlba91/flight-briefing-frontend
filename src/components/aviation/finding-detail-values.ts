@@ -5,6 +5,9 @@ import {
   formatDaylightEventTime,
   formatDaylightMargin,
   type TimeDisplay,
+  tryFormatAviationDateTime,
+  tryFormatAviationTime,
+  tryFormatUtcDate,
 } from "@/lib/time";
 
 import {
@@ -90,6 +93,19 @@ export function tryFormatAge(iso: string | null | undefined, deviceNow: Date): s
   }
 }
 
+// whole miles as the server writes them in its sentences: a half goes to the even number
+export function formatWholeNm(distanceNm: number): string {
+  const floor = Math.floor(distanceNm);
+  const rounded = distanceNm - floor === 0.5 ? floor + (floor % 2) : Math.round(distanceNm);
+  return `${rounded} NM`;
+}
+
+export function formatSignedFt(feet: number): string {
+  // rounds to 0 without a sign of its own
+  const rounded = Math.round(feet) || 0;
+  return `${rounded < 0 ? "" : "+"}${rounded.toLocaleString("en-US")} ft`;
+}
+
 export function formatDistanceElev(input: SnapshotInput): string {
   const parts: string[] = [];
   if (input.distance_nm !== null && input.distance_nm !== undefined) {
@@ -100,8 +116,7 @@ export function formatDistanceElev(input: SnapshotInput): string {
     parts.push(`${input.distance_nm.toFixed(1)} NM${bearing}`);
   }
   if (input.elev_diff_ft !== null && input.elev_diff_ft !== undefined) {
-    const sign = input.elev_diff_ft >= 0 ? "+" : "";
-    parts.push(`${sign}${Math.round(input.elev_diff_ft)} ft`);
+    parts.push(formatSignedFt(input.elev_diff_ft));
   }
   return parts.length > 0 ? parts.join(", ") : "-";
 }
@@ -110,7 +125,9 @@ function compareValidity(a: SnapshotInput, b: SnapshotInput): number {
   return (Date.parse(a.valid_from ?? "") || 0) - (Date.parse(b.valid_from ?? "") || 0);
 }
 
-const stationOf = (input: SnapshotInput) => input.station_icao ?? input.subject;
+export function stationOf(input: SnapshotInput): string {
+  return input.station_icao ?? input.subject;
+}
 
 // the TAFs of a station in the order of their validity, in the places which they take among all inputs
 export function orderTafsByValidity(inputs: readonly SnapshotInput[]): SnapshotInput[] {
@@ -134,16 +151,20 @@ export function formatValidity(
   inputs: readonly SnapshotInput[],
   timeDisplay: TimeDisplay,
 ): string | null {
-  const isOneOfTwo =
-    input.source === "taf" &&
-    inputs.some(
-      (other) =>
-        other.id !== input.id && other.source === "taf" && stationOf(other) === stationOf(input),
-    );
-  if (!isOneOfTwo || !input.valid_from || !input.valid_to) {
+  const tafs = inputs.filter(
+    (other) => other.source === "taf" && stationOf(other) === stationOf(input),
+  );
+  if (input.source !== "taf" || tafs.length < 2 || !input.valid_from || !input.valid_to) {
     return null;
   }
-  return `${tryFormatTime(input.valid_from, timeDisplay)} to ${tryFormatTime(input.valid_to, timeDisplay)}`;
+  const days = new Set(
+    tafs
+      .flatMap((taf) => [taf.valid_from, taf.valid_to])
+      .filter((iso) => typeof iso === "string")
+      .map(tryFormatUtcDate),
+  );
+  const format = days.size > 1 ? tryFormatAviationDateTime : tryFormatAviationTime;
+  return `${format(input.valid_from, timeDisplay)} to ${format(input.valid_to, timeDisplay)}`;
 }
 
 function formatLimitNumber(value: number, unit: string): string {
@@ -434,7 +455,7 @@ export function buildStationGaps(
   }
 
   for (const input of subjectNonOkInputs) {
-    const station = input.station_icao ?? input.subject;
+    const station = stationOf(input);
     if (coveredKeys.has(`${station}:${input.source}:${input.status}`)) {
       continue;
     }

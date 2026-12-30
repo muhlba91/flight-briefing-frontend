@@ -7,9 +7,18 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { resolveEffectiveFindingRating } from "@/lib/briefing-trust";
 import type { TimeDisplay } from "@/lib/time";
 
+import { AerodromeNotes } from "./aerodrome-notes";
 import { CeilingSkyLines } from "./ceiling-sky-lines";
 import { CrosswindScale } from "./crosswind-scale";
 import { DaylightRow } from "./daylight-row";
+import {
+  formatSignedFt,
+  formatValidity,
+  formatWholeNm,
+  orderTafsByValidity,
+  stationOf,
+} from "./finding-detail-values";
+import { LATEST_REPORT_NOTE_ID } from "./latest-reports-card";
 import { RatingChip } from "./rating-chip";
 import { type EffectiveDirection, sortFindingsForDisplay } from "./staleness";
 import {
@@ -18,6 +27,8 @@ import {
   parseCeilingValues,
   parseCrosswindValues,
   readBoolean,
+  readNumber,
+  readString,
   type SnapshotInput,
 } from "./types";
 import { RunwayWindDial } from "./wind-dial";
@@ -54,24 +65,31 @@ interface AerodromeBlockProps {
 }
 
 function formatInputSourceSummary(
-  finding: Finding,
   inputs: readonly SnapshotInput[],
+  timeDisplay: TimeDisplay,
 ): string | null {
-  if (!finding.input_ids || finding.input_ids.length === 0) {
+  const ordered = orderTafsByValidity(inputs);
+  const labels = ordered.map((input) => {
+    const station = stationOf(input);
+    const validity = formatValidity(input, ordered, timeDisplay);
+    return [station, input.source.toUpperCase(), validity].filter(Boolean).join(" ");
+  });
+  return labels.length > 0 ? labels.join(" / ") : null;
+}
+
+// the station pinned for its forecast which decides a check
+function formatViaStation(values: Finding["values"]): string | null {
+  const station = readString(values, "via_station");
+  if (!station) {
     return null;
   }
-  const byId = new Map(inputs.map((input) => [input.id, input]));
-  const labels: string[] = [];
-  for (const id of finding.input_ids) {
-    const input = byId.get(id);
-    if (!input) {
-      continue;
-    }
-    const station = input.station_icao ?? input.subject;
-    const source = input.source.toUpperCase();
-    labels.push(`${station} ${source}`);
-  }
-  return labels.length > 0 ? labels.join(" / ") : null;
+  const distance = readNumber(values, "distance_nm");
+  const elevation = readNumber(values, "elev_diff_ft");
+  const details = [
+    distance === undefined ? null : formatWholeNm(distance),
+    elevation === undefined ? null : formatSignedFt(elevation),
+  ].filter((detail) => detail !== null);
+  return details.length > 0 ? `via ${station} (${details.join(", ")})` : `via ${station}`;
 }
 
 export function AerodromeBlock({
@@ -98,7 +116,10 @@ export function AerodromeBlock({
 }: AerodromeBlockProps) {
   const degradeGreenToStale = isClockBehind || forceStale;
   const checkFindings = findings.filter((finding) => finding.kind === "check");
-  const noteFindings = findings.filter((finding) => finding.kind === "note");
+  // a latest report stands above the blocks
+  const noteFindings = findings.filter(
+    (finding) => finding.kind === "note" && finding.note_id !== LATEST_REPORT_NOTE_ID,
+  );
   const sortedChecks = sortFindingsForDisplay(checkFindings, deviceNow, degradeGreenToStale);
 
   const effectiveById = new Map(
@@ -184,6 +205,47 @@ export function AerodromeBlock({
 
   const crosswindEffective = crosswindFinding ? effectiveById.get(crosswindFinding.id) : undefined;
   const ceilingEffective = ceilingFinding ? effectiveById.get(ceilingFinding.id) : undefined;
+  // runway values of an unknown crosswind must not look rated
+  const isCrosswindUnrated = crosswindEffective?.rating === "unknown";
+  // only a bad rating of the inspected end says something beside an unknown check; stale data counts as elsewhere
+  const endRating = activeRunwayEnd?.rating;
+  const isEndBad =
+    endRating === "red" ||
+    endRating === "amber" ||
+    (endRating === "purple" && activeRunwayEnd?.sub_type === "judgement");
+  const endEffective =
+    isCrosswindUnrated && crosswindFinding && activeRunwayEnd && isEndBad
+      ? resolveEffectiveFindingRating(
+          {
+            ...crosswindFinding,
+            rating: endRating,
+            // only the app says stale, never a runway end of the server
+            sub_type:
+              activeRunwayEnd.sub_type === "stale"
+                ? undefined
+                : (activeRunwayEnd.sub_type ?? undefined),
+          },
+          deviceNow,
+          degradeGreenToStale,
+        )
+      : null;
+  const ceilingInputs = (ceilingFinding?.input_ids ?? [])
+    .map((id) => inputs.find((input) => input.id === id))
+    .filter((input) => input !== undefined);
+  const serverLabel = parsedCeiling?.sourceLabel;
+  // the label of the server cannot say which of two TAFs of a station it means
+  const namedTafs = ceilingInputs.filter(
+    (input) => input.source === "taf" && `${stationOf(input)} TAF` === serverLabel,
+  );
+  const isLabelAmbiguous = namedTafs.length > 1;
+  const ceilingSource = isLabelAmbiguous
+    ? formatInputSourceSummary(namedTafs, timeDisplay)
+    : (serverLabel ?? formatInputSourceSummary(ceilingInputs, timeDisplay));
+  // validities are too long for the drawing, whose texts do not wrap
+  const isSourceBelow =
+    isLabelAmbiguous ||
+    (!serverLabel &&
+      ceilingInputs.some((input) => formatValidity(input, ceilingInputs, timeDisplay) !== null));
   const showCeilingInstrument =
     ceilingFinding !== undefined &&
     ceilingEffective?.rating !== null &&
@@ -262,6 +324,13 @@ export function AerodromeBlock({
         </div>
       </CollapsibleTrigger>
 
+      {/* outside the panel, so that a collapsed block shows them too */}
+      <AerodromeNotes
+        aerodrome={roleLabel ? `${roleLabel} ${icao}` : icao}
+        notes={noteFindings}
+        timeDisplay={timeDisplay}
+      />
+
       <CollapsibleContent
         className="border-t border-border-soft"
         render={({ style: _ignoredStyle, ...panelProps }) => <div {...panelProps} />}
@@ -297,6 +366,18 @@ export function AerodromeBlock({
                     {dialHeadingSource === "estimated" ? (
                       <span className="rounded-full border border-border-strong bg-card px-2 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">
                         estimated ±7°
+                      </span>
+                    ) : null}
+                    {isCrosswindUnrated ? (
+                      <RatingChip
+                        rating={endEffective?.rating ?? "unknown"}
+                        subType={endEffective?.subType}
+                        exceedsRed={Boolean(endEffective && activeRunwayEnd?.exceeds_red)}
+                      />
+                    ) : null}
+                    {endEffective?.isStale && endEffective.subType !== "stale" ? (
+                      <span className="rounded-full border border-border-strong bg-surface-subtle px-1.5 py-0 font-mono text-[11px] font-semibold text-muted-foreground">
+                        stale
                       </span>
                     ) : null}
                   </div>
@@ -351,6 +432,8 @@ export function AerodromeBlock({
                       pohLimitKt={effectivePohCrosswind}
                       noAircraft={noAircraft}
                       isStale={Boolean(crosswindEffective?.isStale)}
+                      isUnrated={isCrosswindUnrated}
+                      isEndRated={endEffective !== null}
                     />
                   </div>
                 </div>
@@ -418,10 +501,13 @@ export function AerodromeBlock({
                       : (parsedCeiling?.tafTrendRating ?? null)
                   }
                   windowLabel={parsedCeiling?.windowLabel ?? etaLabel}
-                  sourceLabel={
-                    parsedCeiling?.sourceLabel ?? formatInputSourceSummary(ceilingFinding, inputs)
-                  }
+                  sourceLabel={isSourceBelow ? null : ceilingSource}
                 />
+                {isSourceBelow ? (
+                  <p className="mt-1 text-right font-mono text-[11px] wrap-anywhere text-muted-foreground">
+                    {ceilingSource}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -439,36 +525,6 @@ export function AerodromeBlock({
           />
         ) : null}
 
-        {noteFindings.length > 0 ? (
-          <section
-            data-slot="keep-in-mind-card"
-            aria-label="Keep in mind"
-            className="mx-3.5 my-3 overflow-hidden rounded-xl border border-l-4 border-border-soft border-l-info-border bg-card"
-          >
-            <div className="flex items-center justify-between bg-info-bg px-3.5 py-2">
-              <span className="text-[11px] font-bold tracking-[0.08em] text-note-heading uppercase">
-                Keep in mind
-              </span>
-              <span className="text-[11px] font-semibold text-muted-foreground">
-                Awareness only
-              </span>
-            </div>
-            <ul className="divide-y divide-border-soft">
-              {noteFindings.map((note) => (
-                <li key={note.id} className="flex items-start gap-2.5 px-3.5 py-2.5">
-                  <span
-                    aria-hidden="true"
-                    className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-note text-xs font-bold text-note-foreground"
-                  >
-                    i
-                  </span>
-                  <p className="text-sm text-foreground">{note.reason}</p>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-
         {listChecks.length > 0 ? (
           <ul
             data-slot="finding-rows"
@@ -484,6 +540,7 @@ export function AerodromeBlock({
                 isAircraftDependent &&
                 (unverifiedAircraft || readBoolean(finding.values, "unverified_aircraft") === true);
               const showStaleTag = Boolean(effective?.isStale && effective.subType !== "stale");
+              const via = formatViaStation(finding.values);
 
               return (
                 <li key={finding.id}>
@@ -511,6 +568,13 @@ export function AerodromeBlock({
                           </span>
                         ) : null}
                       </div>
+                      {via ? (
+                        <p className="mt-0.5">
+                          <span className="inline-block rounded-sm bg-surface-subtle px-1.5 text-[11px] font-semibold text-muted-foreground">
+                            {via}
+                          </span>
+                        </p>
+                      ) : null}
                       <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                         {finding.reason}
                       </p>

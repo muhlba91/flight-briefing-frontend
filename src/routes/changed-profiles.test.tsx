@@ -244,6 +244,7 @@ describe("a briefing with changed profiles", () => {
     const finding = flight.latest_snapshot?.findings[0];
     if (finding) {
       finding.stale_at = "2026-12-26T08:00:00Z";
+      finding.values = { departure_refresh_utc: "2026-12-26T08:00:00Z" };
     }
     serve(flight);
     open();

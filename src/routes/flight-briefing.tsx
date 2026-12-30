@@ -29,7 +29,9 @@ import {
   describeProgress,
   EditFlightDialog,
   FindingDetailDrawer,
-  isGreenEndedBeforeDeparture,
+  getEndedDepartureWindowMin,
+  LATEST_REPORT_NOTE_ID,
+  LatestReportsCard,
   lateDeleteFailureMessage,
   NotCheckedCard,
   RatingCountChips,
@@ -148,6 +150,7 @@ import {
 import { resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import {
   formatDataAge,
+  formatDurationMinutes,
   type TimeDisplay,
   tryFormatAviationDateTime,
   tryFormatAviationTime,
@@ -1367,6 +1370,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       </p>
     </section>
   ) : null;
+  const nowMs = serverNowMs(deviceNow.getTime());
 
   if (!snapshot) {
     const seedStatus = resolveSeedStatus(
@@ -1568,7 +1572,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           />
         ) : null}
 
-        <NotCheckedCard items={notCheckedWithoutSnapshot} timeDisplay={timeDisplay} />
+        <NotCheckedCard items={notCheckedWithoutSnapshot} timeDisplay={timeDisplay} nowMs={nowMs} />
         <BeforeYouGoCard
           officialBriefingUrl={auth.settings?.official_briefing_url}
           deviceNow={deviceNow}
@@ -1631,7 +1635,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   );
   const hasExceedsRed = checkFindings.some((finding) => finding.exceeds_red);
   const sortedChecks = sortFindingsForDisplay(checkFindings, deviceNow, forceStale);
-  const isEndedBeforeDeparture = isGreenEndedBeforeDeparture(snapshot, flight.etd_utc, deviceNow);
+  const endedWindowMin = getEndedDepartureWindowMin(snapshot, flight.etd_utc, deviceNow);
+  const isEndedBeforeDeparture = endedWindowMin !== null;
   // only a passed end makes data old: other causes of a stale GREEN have their own notices
   const isWeatherStale = snapshot.findings.some(
     (finding) =>
@@ -1683,11 +1688,26 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const otherFindings = routeViews
     ? findings.filter(
         (finding) =>
+          finding.note_id !== LATEST_REPORT_NOTE_ID &&
           !routeViews.some(
             (view) => view.direction && view.aerodrome.role === finding.subject_role,
           ),
       )
     : [];
+  const aerodromeNames = new Map(
+    (snapshot.aerodromes ?? [{ subject: targetIcao, name: aerodromeName }]).flatMap(
+      ({ subject, name }) => (name ? [[subject, name] as const] : []),
+    ),
+  );
+  const latestReports = (
+    <LatestReportsCard
+      findings={findings}
+      aerodromeNames={aerodromeNames}
+      aerodromes={snapshot.aerodromes ?? undefined}
+      nowMs={nowMs}
+      timeDisplay={timeDisplay}
+    />
+  );
   const summaryReason = routeViews
     ? describeDeciding(
         snapshot.deciding,
@@ -1825,11 +1845,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       </header>
 
       {/* only when no other cause ends the GREEN. It appears with time and not after an action, so it takes no focus */}
-      {!forceStale && isEndedBeforeDeparture ? (
+      {!forceStale && endedWindowMin !== null ? (
         <RunNotice
           tone="info"
-          title={`Was GREEN at ${tryFormatSinceToday(snapshot.created_at, serverNowMs(deviceNow.getTime()), timeDisplay)}, based on the forecast.`}
-          detail="Departure is within 2 h: refresh for current observations."
+          title={`Was GREEN at ${tryFormatSinceToday(snapshot.created_at, nowMs, timeDisplay)}, based on the forecast.`}
+          detail={`Departure is within ${formatDurationMinutes(endedWindowMin)}: refresh for current observations.`}
         />
       ) : null}
 
@@ -1945,7 +1965,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             failure={baseTrust.refreshFailure}
             reportsAt={snapshot.oldest_input_at}
             briefedAt={snapshot.created_at}
-            nowMs={serverNowMs(deviceNow.getTime())}
+            nowMs={nowMs}
             timeDisplay={timeDisplay}
             canRetry={
               !mutationsBlocked &&
@@ -2085,6 +2105,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="flex min-w-0 flex-col gap-4">
             {summary}
+            {latestReports}
             {routeViews.map((view) =>
               view.direction ? (
                 <AerodromeBlock
@@ -2123,12 +2144,13 @@ function FlightBriefing({ flightId }: { flightId: string }) {
                 noTimes={flight.registration_id ? undefined : NO_AIRCRAFT_TIMES}
               />
             ) : null}
-            <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} />
+            <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} nowMs={nowMs} />
           </div>
         </div>
       ) : (
         <>
           {summary}
+          {latestReports}
           {targetIcao ? (
             <AerodromeBlock
               icao={targetIcao}
@@ -2139,7 +2161,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               {...blockProps}
             />
           ) : null}
-          <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} />
+          <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} nowMs={nowMs} />
         </>
       )}
 
@@ -2174,11 +2196,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         onUnmark={() => unmarkMutation.mutate(flightTitle)}
       />
 
-      <SourcesBlock
-        sources={snapshot.sources}
-        nowMs={serverNowMs(deviceNow.getTime())}
-        timeDisplay={timeDisplay}
-      />
+      <SourcesBlock sources={snapshot.sources} nowMs={nowMs} timeDisplay={timeDisplay} />
 
       <FindingDetailDrawer
         finding={selectedFinding}

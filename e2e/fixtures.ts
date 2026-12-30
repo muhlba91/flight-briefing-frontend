@@ -500,6 +500,9 @@ export function makeStubFlightDetail(options?: {
                   personal_limit_kt: 10,
                   red_limit_kt: 14,
                   poh_limit_kt: 17,
+                  via_station: "LZE5",
+                  distance_nm: 37,
+                  elev_diff_ft: 1500,
                   runway_ends: [
                     {
                       designator: "31L",
@@ -580,6 +583,45 @@ export function makeStubFlightDetail(options?: {
                 subject_role: "quick_check",
                 exceeds_red: false,
                 reason: "Runway heading estimated with ±7 deg band",
+                input_ids: [],
+              },
+              {
+                id: "note-other-station",
+                kind: "note",
+                note_id: "other_station_report",
+                subject: icao,
+                subject_role: "quick_check",
+                exceeds_red: false,
+                reason:
+                  "Report of LZB2 (8 NM), 0850Z: fog, ceiling 600 ft, temp/dewpoint spread 0.0 C, surface wind over your limit. Not part of the rating.",
+                values: {
+                  station_icao: "LZB2",
+                  distance_nm: 8,
+                  issued_at_utc: "2026-12-26T08:50:00Z",
+                  closing: "not_rated",
+                  conditions: [
+                    "Fog",
+                    "Ceiling 600 ft",
+                    "Temp/dewpoint spread 0.0 C",
+                    "Surface wind over your limit",
+                  ],
+                },
+                input_ids: [],
+              },
+              {
+                id: "note-latest-report",
+                kind: "note",
+                note_id: "latest_report",
+                subject: icao,
+                subject_role: "quick_check",
+                exceeds_red: false,
+                reason:
+                  "Latest report from LZD4 (12 NM), 0750Z. Thunderstorm, +TSRA, BKN030CB. Not part of the rating.",
+                values: {
+                  station_icao: "LZD4",
+                  distance_nm: 12,
+                  issued_at_utc: "2026-12-26T07:50:00Z",
+                },
                 input_ids: [],
               },
             ],

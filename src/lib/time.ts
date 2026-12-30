@@ -105,6 +105,11 @@ export function tryFormatSinceToday(iso: string, nowMs: number, display: TimeDis
   }
 }
 
+// a report which is late is past its expected time, which is then no time to wait for
+export function describeExpected(iso: string, nowMs: number): "since" | "around" {
+  return Date.parse(iso) <= nowMs ? "since" : "around";
+}
+
 // short, with the date only for a time of another UTC day than the departure
 export function tryFormatFlightTime(
   iso: string,
@@ -138,7 +143,7 @@ export function formatUtcDate(value: DateInput): string {
   return `${year}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
 }
 
-function tryFormatUtcDate(iso: string): string {
+export function tryFormatUtcDate(iso: string): string {
   try {
     return formatUtcDate(iso);
   } catch {

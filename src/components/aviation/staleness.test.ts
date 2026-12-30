@@ -8,8 +8,8 @@ import { makeAerodrome, makeRouteFinding, makeRouteSnapshot } from "@/test/route
 import {
   getEffectiveAutoDirection,
   getEffectiveFindingRating,
+  getEndedDepartureWindowMin,
   hasGreenAerodromeWithoutCheck,
-  isGreenEndedBeforeDeparture,
   isSnapshotClockBehind,
   sortFindingsForDisplay,
   useDeviceClock,
@@ -331,27 +331,44 @@ describe("isSnapshotClockBehind", () => {
   });
 });
 
-describe("isGreenEndedBeforeDeparture", () => {
+describe("getEndedDepartureWindowMin", () => {
   const ETD = "2026-12-26T12:00:00Z";
   const DUE = "2026-12-26T10:00:00Z";
-  const ends = (
+  const windowOf = (
     staleAt: Array<string | null>,
     overrides?: Partial<BriefingSnapshotDetail>,
     now = DUE,
+    refresh: string | null = DUE,
   ) => {
     // each reading stands for itself: the app remembers the latest time it has seen
     resetServerTime();
-    return isGreenEndedBeforeDeparture(
+    return getEndedDepartureWindowMin(
       {
         created_at: "2026-12-26T09:00:00Z",
         auto_direction: { rating: "green" },
-        findings: staleAt.map((stale_at) => makeFinding({ stale_at })),
+        findings: staleAt.map((stale_at) =>
+          makeFinding({
+            stale_at,
+            values: refresh ? { departure_refresh_utc: refresh } : null,
+          }),
+        ),
         ...overrides,
       } as BriefingSnapshotDetail,
       ETD,
       new Date(now),
     );
   };
+
+  const ends = (...args: Parameters<typeof windowOf>) => windowOf(...args) !== null;
+
+  test("takes the window from the findings", () => {
+    const early = "2026-12-26T11:00:00Z";
+    expect(windowOf([DUE])).toBe(120);
+    expect(windowOf([early], {}, early, early)).toBe(60);
+    // a briefing which names no window has none to speak of
+    expect(windowOf([DUE], {}, DUE, null)).toBeNull();
+    expect(windowOf([DUE], {}, DUE, "unreadable")).toBeNull();
+  });
 
   test("ends at the departure time", () => {
     expect(ends([DUE], {}, "2026-12-26T11:59:59Z")).toBe(true);
@@ -408,12 +425,17 @@ describe("an aerodrome of a route rated GREEN without a check", () => {
     const due = "2026-12-26T08:00:00Z";
     const snapshot = makeRouteSnapshot({
       auto_direction: { rating: "green" },
-      findings: [makeRouteFinding("departure", "LZA1", { stale_at: due })],
+      findings: [
+        makeRouteFinding("departure", "LZA1", {
+          stale_at: due,
+          values: { departure_refresh_utc: due },
+        }),
+      ],
     });
     const at = new Date("2026-12-26T09:00:00Z");
     const only = { ...snapshot, aerodromes: snapshot.aerodromes?.slice(0, 1) };
 
-    expect(isGreenEndedBeforeDeparture(only, "2026-12-26T10:00:00Z", at)).toBe(true);
-    expect(isGreenEndedBeforeDeparture(snapshot, "2026-12-26T10:00:00Z", at)).toBe(false);
+    expect(getEndedDepartureWindowMin(only, "2026-12-26T10:00:00Z", at)).toBe(120);
+    expect(getEndedDepartureWindowMin(snapshot, "2026-12-26T10:00:00Z", at)).toBeNull();
   });
 });
