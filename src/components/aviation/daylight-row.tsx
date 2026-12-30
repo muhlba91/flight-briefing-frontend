@@ -43,8 +43,9 @@ export function DaylightRow({
     ecet ? `ECET ${ecet}` : null,
   ].filter((item): item is string => item !== null);
 
+  // beside a latest takeoff a sunset margin would read as time left until it
   const marginSummary =
-    parsed.marginBeforeSunsetMin !== undefined
+    parsed.marginBeforeSunsetMin !== undefined && !parsed.latestTakeoffUtc
       ? formatDaylightMargin(parsed.marginBeforeSunsetMin)
       : null;
   const trimmedReason = finding.reason.trim();

@@ -7,6 +7,8 @@ import type { AppNotCheckedItem, NotCheckedReason } from "./types";
 interface NotCheckedCardProps {
   items: readonly AppNotCheckedItem[];
   timeDisplay?: TimeDisplay;
+  // on the clock of the server
+  nowMs?: number;
   id?: string;
   className?: string;
 }
@@ -60,11 +62,20 @@ const REASON_TAGS: Readonly<Record<NotCheckedReason, string>> = {
   not_rated: "Not rated",
 };
 
-function formatExplanation(item: AppNotCheckedItem, timeDisplay: TimeDisplay): string {
+function formatExplanation(
+  item: AppNotCheckedItem,
+  timeDisplay: TimeDisplay,
+  nowMs: number | undefined,
+): string {
   if (item.reason === "not_yet_available" && item.resolves_at) {
     try {
       const resolves = formatAviationTime(item.resolves_at, timeDisplay);
-      return item.detail ? `${item.detail} (expected ${resolves})` : `Expected around ${resolves}`;
+      // a late report is past its time, which is then no time to wait for
+      const isDue = nowMs !== undefined && Date.parse(item.resolves_at) <= nowMs;
+      if (item.detail) {
+        return `${item.detail} (expected ${isDue ? "since " : ""}${resolves})`;
+      }
+      return `Expected ${isDue ? "since" : "around"} ${resolves}`;
     } catch {
       return item.detail ?? "Expected later";
     }
@@ -100,6 +111,7 @@ function resolveScope(item: AppNotCheckedItem): string {
 export function NotCheckedCard({
   items,
   timeDisplay = "utc",
+  nowMs,
   id = "not-checked",
   className,
 }: NotCheckedCardProps) {
@@ -123,7 +135,7 @@ export function NotCheckedCard({
       <ul className="divide-y divide-border-soft">
         {items.map((item) => {
           const scope = resolveScope(item);
-          const explanation = formatExplanation(item, timeDisplay);
+          const explanation = formatExplanation(item, timeDisplay, nowMs);
           const tag = REASON_TAGS[item.reason];
           const key = `${scope}-${item.item}-${item.reason}-${item.resolves_at ?? ""}`;
 

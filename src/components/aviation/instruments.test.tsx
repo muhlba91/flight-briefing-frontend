@@ -363,6 +363,29 @@ describe("CeilingSkyLines", () => {
 });
 
 describe("DaylightRow", () => {
+  test("shows the latest takeoff in its reason and no sunset margin beside it", () => {
+    render(
+      <DaylightRow
+        finding={{
+          id: "f-day",
+          kind: "check",
+          check_code: "daylight",
+          subject: "LZA1",
+          subject_role: "departure",
+          rating: "green",
+          exceeds_red: false,
+          reason: "Takeoff 1000Z is in daylight at LZA1; latest takeoff 1511Z",
+          input_ids: [],
+          values: { latest_takeoff_utc: "2026-12-21T15:11:00Z", margin_before_sunset_min: 300 },
+        }}
+        deviceNow={new Date("2026-12-21T09:00:00Z")}
+      />,
+    );
+
+    expect(screen.getByText(/latest takeoff 1511Z/)).toBeInTheDocument();
+    expect(screen.queryByText(/before sunset/)).not.toBeInTheDocument();
+  });
+
   test("rounds morning BCMT/SR up and evening SS/ECET down conservatively in UTC and local time", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

@@ -39,6 +39,7 @@ const STATION_CATEGORY_LABELS: Readonly<Record<StationCategory, string>> = {
   own: "Own",
   reference: "Reference",
   distant_proxy: "Distant proxy",
+  distant_pin: "Distant pin",
 };
 
 const INPUT_STATUS_LABELS: Readonly<Record<InputStatus, string>> = {
@@ -103,6 +104,46 @@ export function formatDistanceElev(input: SnapshotInput): string {
     parts.push(`${sign}${Math.round(input.elev_diff_ft)} ft`);
   }
   return parts.length > 0 ? parts.join(", ") : "-";
+}
+
+function compareValidity(a: SnapshotInput, b: SnapshotInput): number {
+  return (Date.parse(a.valid_from ?? "") || 0) - (Date.parse(b.valid_from ?? "") || 0);
+}
+
+const stationOf = (input: SnapshotInput) => input.station_icao ?? input.subject;
+
+// the TAFs of a station in the order of their validity, in the places which they take among all inputs
+export function orderTafsByValidity(inputs: readonly SnapshotInput[]): SnapshotInput[] {
+  const queues = new Map<string, SnapshotInput[]>();
+  for (const input of inputs) {
+    if (input.source === "taf") {
+      queues.set(stationOf(input), [...(queues.get(stationOf(input)) ?? []), input]);
+    }
+  }
+  for (const queue of queues.values()) {
+    queue.sort(compareValidity);
+  }
+  return inputs.map((input) =>
+    input.source === "taf" ? (queues.get(stationOf(input))?.shift() ?? input) : input,
+  );
+}
+
+// only two TAFs of one station need their validity to be told apart
+export function formatValidity(
+  input: SnapshotInput,
+  inputs: readonly SnapshotInput[],
+  timeDisplay: TimeDisplay,
+): string | null {
+  const isOneOfTwo =
+    input.source === "taf" &&
+    inputs.some(
+      (other) =>
+        other.id !== input.id && other.source === "taf" && stationOf(other) === stationOf(input),
+    );
+  if (!isOneOfTwo || !input.valid_from || !input.valid_to) {
+    return null;
+  }
+  return `${tryFormatTime(input.valid_from, timeDisplay)} to ${tryFormatTime(input.valid_to, timeDisplay)}`;
 }
 
 function formatLimitNumber(value: number, unit: string): string {
@@ -258,6 +299,14 @@ export function buildValuePairs(finding: Finding, timeDisplay: TimeDisplay): Val
       pairs.push({
         label: "ECET",
         value: formatDaylightEventTime(parsed.ecetUtc, "evening", timeDisplay) || parsed.ecetUtc,
+      });
+    }
+    if (parsed.latestTakeoffUtc) {
+      pairs.push({
+        label: "Latest takeoff",
+        value:
+          formatDaylightEventTime(parsed.latestTakeoffUtc, "evening", timeDisplay) ||
+          parsed.latestTakeoffUtc,
       });
     }
     if (parsed.marginBeforeSunsetMin !== undefined) {

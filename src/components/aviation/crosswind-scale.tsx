@@ -11,6 +11,8 @@ interface CrosswindScaleProps {
   pohLimitKt?: number | null;
   noAircraft?: boolean;
   isStale?: boolean;
+  // without a rating no zone is shown as safe
+  isUnrated?: boolean;
   className?: string;
 }
 
@@ -44,6 +46,7 @@ export function CrosswindScale({
   pohLimitKt = null,
   noAircraft = false,
   isStale = false,
+  isUnrated = false,
   className,
 }: CrosswindScaleProps) {
   const uid = useId();
@@ -127,6 +130,7 @@ export function CrosswindScale({
     hasAircraftLimits ? `RED limit ${redLimitKt} kt` : "no aircraft RED limit",
     hasAircraftLimits && pohLimitKt !== null ? `POH ${pohLimitKt} kt` : null,
     isStale ? "stale data" : null,
+    isUnrated ? "not rated" : null,
   ]
     .filter((part): part is string => part !== null)
     .join(", ");
@@ -175,7 +179,13 @@ export function CrosswindScale({
             y={BAR_Y}
             width={safeWidth.toFixed(1)}
             height={BAR_HEIGHT}
-            fill={isStale ? "var(--rating-purple-tint)" : "var(--zone-safe)"}
+            fill={
+              isUnrated
+                ? "var(--surface-subtle)"
+                : isStale
+                  ? "var(--rating-purple-tint)"
+                  : "var(--zone-safe)"
+            }
           />
         ) : null}
         {safeWidth > 0 && isStale ? (
