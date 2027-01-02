@@ -1,4 +1,11 @@
-import { expect, makeStubFlightDetail, STUB_FLIGHT_ID, summaryRating, test } from "./fixtures.ts";
+import {
+  expect,
+  FLIGHTS_URL,
+  makeStubFlightDetail,
+  STUB_FLIGHT_ID,
+  summaryRating,
+  test,
+} from "./fixtures.ts";
 import { cutTexts, overflow } from "./layout.ts";
 
 // the day of the stub briefing
@@ -193,7 +200,7 @@ test("shows a refused field of the phone below the header, with the reason", asy
   expectedErrors.push(/status of 422/, /failed to create the quick check/);
   await page.setViewportSize({ width: 375, height: 640 });
   const reason = "The server says why this is refused.";
-  await page.route("**/api/flights", (route) =>
+  await page.route(FLIGHTS_URL, (route) =>
     route.request().method() === "POST"
       ? route.fulfill({
           status: 422,

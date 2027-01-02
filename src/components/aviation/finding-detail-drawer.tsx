@@ -52,6 +52,7 @@ interface FindingDetailDrawerProps {
   forceStale?: boolean;
   isCheckedInTime?: boolean;
   timeDisplay?: TimeDisplay;
+  etdUtc?: string | null;
   aircraftRegistration?: string | null;
   unverifiedAircraft?: boolean;
   onReviewAircraft?: () => void;
@@ -66,6 +67,7 @@ interface FindingDetailBodyProps {
   forceStale: boolean;
   isCheckedInTime: boolean;
   timeDisplay: TimeDisplay;
+  etdUtc?: string | null;
   aircraftRegistration?: string | null;
   unverifiedAircraft?: boolean;
   onReviewAircraft?: () => void;
@@ -80,6 +82,7 @@ function FindingDetailBody({
   forceStale,
   isCheckedInTime,
   timeDisplay,
+  etdUtc,
   aircraftRegistration,
   unverifiedAircraft,
   onReviewAircraft,
@@ -184,6 +187,7 @@ function FindingDetailBody({
         contributingInputs={contributingInputs}
         deviceNow={deviceNow}
         timeDisplay={timeDisplay}
+        etdUtc={etdUtc}
       />
     </div>
   );
@@ -203,6 +207,7 @@ export function FindingDetailDrawer({
   forceStale = false,
   isCheckedInTime = false,
   timeDisplay = "utc",
+  etdUtc,
   aircraftRegistration = null,
   unverifiedAircraft = false,
   onReviewAircraft,
@@ -305,6 +310,7 @@ export function FindingDetailDrawer({
               forceStale={forceStale}
               isCheckedInTime={isCheckedInTime}
               timeDisplay={timeDisplay}
+              etdUtc={etdUtc}
               aircraftRegistration={aircraftRegistration}
               unverifiedAircraft={unverifiedAircraft}
               onReviewAircraft={onReviewAircraft}
@@ -344,6 +350,7 @@ export function FindingDetailDrawer({
             forceStale={forceStale}
             isCheckedInTime={isCheckedInTime}
             timeDisplay={timeDisplay}
+            etdUtc={etdUtc}
             aircraftRegistration={aircraftRegistration}
             unverifiedAircraft={unverifiedAircraft}
             onReviewAircraft={onReviewAircraft}

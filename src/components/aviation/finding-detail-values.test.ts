@@ -4,6 +4,7 @@ import {
   buildStationGaps,
   buildValuePairs,
   formatStationCategory,
+  formatValidity,
 } from "@/components/aviation/finding-detail-values";
 import type { Finding, SnapshotInput } from "@/components/aviation/types";
 
@@ -61,5 +62,21 @@ describe("values of a route and its stations", () => {
 
   test("label a distant pin", () => {
     expect(formatStationCategory("distant_pin")).toBe("Distant pin");
+  });
+});
+
+describe("the validity of two TAFs beside a departure", () => {
+  const taf = (id: string, from: string, to: string) =>
+    ({ id, source: "taf", subject: "LZA1", valid_from: from, valid_to: to }) as SnapshotInput;
+  const tafs = [
+    taf("a", "2026-12-27T00:00:00Z", "2026-12-27T09:00:00Z"),
+    taf("b", "2026-12-27T08:00:00Z", "2026-12-27T17:00:00Z"),
+  ];
+
+  test("has dates when they are of another day than the departure", () => {
+    expect(formatValidity(tafs[0], tafs, "utc", "2026-12-26T23:00:00Z")).toBe(
+      "27 Dec 0000Z to 27 Dec 0900Z",
+    );
+    expect(formatValidity(tafs[0], tafs, "utc", "2026-12-27T10:00:00Z")).toBe("0000Z to 0900Z");
   });
 });

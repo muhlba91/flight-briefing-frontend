@@ -33,6 +33,9 @@ import type {
   TimeDisplay,
 } from "../src/api/types.gen.ts";
 
+// also with the limit of the list in the query
+export const FLIGHTS_URL = /\/api\/flights(\?.*)?$/;
+
 export type Findings = {
   violations: string[];
   styles: string[];
@@ -952,7 +955,7 @@ export async function installDefaultApiStubs(page: Page) {
     }
     return route.fulfill({ json: existing });
   });
-  await page.route("**/api/flights", async (route) => {
+  await page.route(FLIGHTS_URL, async (route) => {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON();
       const id = `00000000-0000-4000-8000-0000000007${String(nextFlightSeq++).padStart(2, "0")}`;

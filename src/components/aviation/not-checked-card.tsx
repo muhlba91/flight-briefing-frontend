@@ -1,6 +1,6 @@
 import { cn } from "cn";
 
-import { describeExpected, formatAviationTime, type TimeDisplay } from "@/lib/time";
+import { describeExpected, type TimeDisplay, tryFormatFlightTime } from "@/lib/time";
 
 import type { AppNotCheckedItem, NotCheckedReason } from "./types";
 
@@ -9,6 +9,8 @@ interface NotCheckedCardProps {
   timeDisplay?: TimeDisplay;
   // on the clock of the server
   nowMs?: number;
+  // a time of another day than the departure has its date
+  etdUtc?: string | null;
   id?: string;
   className?: string;
 }
@@ -66,10 +68,11 @@ function formatExplanation(
   item: AppNotCheckedItem,
   timeDisplay: TimeDisplay,
   nowMs: number | undefined,
+  etdUtc: string | null | undefined,
 ): string {
   if (item.reason === "not_yet_available" && item.resolves_at) {
     try {
-      const resolves = formatAviationTime(item.resolves_at, timeDisplay);
+      const resolves = tryFormatFlightTime(item.resolves_at, etdUtc, timeDisplay);
       const word = nowMs === undefined ? "around" : describeExpected(item.resolves_at, nowMs);
       if (item.detail) {
         return `${item.detail} (expected ${word === "since" ? "since " : ""}${resolves})`;
@@ -111,6 +114,7 @@ export function NotCheckedCard({
   items,
   timeDisplay = "utc",
   nowMs,
+  etdUtc,
   id = "not-checked",
   className,
 }: NotCheckedCardProps) {
@@ -134,7 +138,7 @@ export function NotCheckedCard({
       <ul className="divide-y divide-border-soft">
         {items.map((item) => {
           const scope = resolveScope(item);
-          const explanation = formatExplanation(item, timeDisplay, nowMs);
+          const explanation = formatExplanation(item, timeDisplay, nowMs, etdUtc);
           const tag = REASON_TAGS[item.reason];
           const key = `${scope}-${item.item}-${item.reason}-${item.resolves_at ?? ""}`;
 

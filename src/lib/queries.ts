@@ -32,6 +32,9 @@ import {
   SETTINGS_QUERY_KEY,
 } from "@/lib/query-keys";
 
+// the most the server returns
+const LIST_LIMIT = 200;
+
 export function flightsQueryOptions(queryClient: QueryClient) {
   return queryOptions({
     queryKey: FLIGHTS_QUERY_KEY,
@@ -40,7 +43,9 @@ export function flightsQueryOptions(queryClient: QueryClient) {
     queryFn: async ({ signal }) => {
       const readNumber = nextReadNumber();
       try {
-        const data = unwrapApiResult(await inSession(listFlights({ signal })));
+        const data = unwrapApiResult(
+          await inSession(listFlights({ query: { limit: LIST_LIMIT }, signal })),
+        );
         // of a read which was ended nothing is written
         signal.throwIfAborted();
         clearListFailure();

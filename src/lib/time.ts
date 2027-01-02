@@ -95,11 +95,18 @@ export function tryFormatAviationDateTime(iso: string, display: TimeDisplay): st
   }
 }
 
-// with the date unless it is from the UTC day of `nowMs`, a time on the server's clock
-export function tryFormatSinceToday(iso: string, nowMs: number, display: TimeDisplay): string {
+// with the date unless it is from the UTC day of `nowMs`, a time on the server's clock, and of the
+// departure where one is named
+export function tryFormatSinceToday(
+  iso: string,
+  nowMs: number,
+  display: TimeDisplay,
+  etdUtc?: string | null,
+): string {
   try {
-    const isToday = formatUtcDate(iso) === formatUtcDate(nowMs);
-    return (isToday ? formatAviationTime : formatAviationDateTime)(iso, display);
+    const day = formatUtcDate(iso);
+    const isUndated = day === formatUtcDate(nowMs) && (!etdUtc || day === tryFormatUtcDate(etdUtc));
+    return (isUndated ? formatAviationTime : formatAviationDateTime)(iso, display);
   } catch {
     return iso;
   }

@@ -55,6 +55,7 @@ import {
 } from "@/lib/api-client";
 import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
+import { DEFAULT_AFTER_MIN, DEFAULT_BEFORE_MIN } from "@/lib/flight-fields";
 import { isSafeToMoveFocus } from "@/lib/focus";
 import { parseStrictInteger } from "@/lib/numbers";
 import { aircraftTypesQueryOptions, registrationsQueryOptions, saveSettings } from "@/lib/queries";
@@ -712,9 +713,13 @@ export function SettingsPage() {
                     onChange={(event) => {
                       updateDraft({ etdBeforeMin: event.target.value });
                     }}
-                    placeholder="Default (blank)"
+                    placeholder={`Default: ${DEFAULT_BEFORE_MIN}`}
+                    aria-describedby="etd-before-min-help"
                     className="min-h-11 font-mono tabular-nums"
                   />
+                  <FieldDescription id="etd-before-min-help">
+                    {`Empty uses ${DEFAULT_BEFORE_MIN}. At most 1,440.`}
+                  </FieldDescription>
                 </Field>
 
                 <Field>
@@ -729,9 +734,13 @@ export function SettingsPage() {
                     onChange={(event) => {
                       updateDraft({ etdAfterMin: event.target.value });
                     }}
-                    placeholder="Default (blank)"
+                    placeholder={`Default: ${DEFAULT_AFTER_MIN}`}
+                    aria-describedby="etd-after-min-help"
                     className="min-h-11 font-mono tabular-nums"
                   />
+                  <FieldDescription id="etd-after-min-help">
+                    {`Empty uses ${DEFAULT_AFTER_MIN}. At most 1,440.`}
+                  </FieldDescription>
                 </Field>
               </div>
 

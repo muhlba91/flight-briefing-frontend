@@ -4,8 +4,14 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { serverNow } from "@/lib/api-client";
 import { resolveEffectiveFindingRating } from "@/lib/briefing-trust";
-import type { TimeDisplay } from "@/lib/time";
+import {
+  CLOCK_SKEW_TOLERANCE_MS,
+  formatDurationMinutes,
+  type TimeDisplay,
+  tryFormatFlightTime,
+} from "@/lib/time";
 
 import { AerodromeNotes } from "./aerodrome-notes";
 import { CeilingSkyLines } from "./ceiling-sky-lines";
@@ -42,6 +48,8 @@ interface AerodromeBlockProps {
   name?: string | null;
   roleLabel?: string | null;
   etaLabel?: string | null;
+  // a time of another day than the departure has its date
+  etdUtc?: string | null;
   findings: readonly Finding[];
   inputs: readonly SnapshotInput[];
   deviceNow: Date;
@@ -68,14 +76,56 @@ interface AerodromeBlockProps {
 function formatInputSourceSummary(
   inputs: readonly SnapshotInput[],
   timeDisplay: TimeDisplay,
+  etdUtc: string | null | undefined,
 ): string | null {
   const ordered = orderTafsByValidity(inputs);
   const labels = ordered.map((input) => {
     const station = stationOf(input);
-    const validity = formatValidity(input, ordered, timeDisplay);
+    const validity = formatValidity(input, ordered, timeDisplay, etdUtc);
     return [station, input.source.toUpperCase(), validity].filter(Boolean).join(" ");
   });
   return labels.length > 0 ? labels.join(" / ") : null;
+}
+
+// from this age on, hours read better than minutes
+const AGE_IN_HOURS_FROM_MINUTES = 120;
+
+// how old the reports are which the aerodrome itself issued; a held one is an older report, never current
+function describeReportAges(
+  inputs: readonly SnapshotInput[],
+  icao: string,
+  now: Date,
+  timeDisplay: TimeDisplay,
+  etdUtc: string | null | undefined,
+): string | null {
+  const own = inputs.flatMap((input) =>
+    input.status === "ok" && !input.held && input.issued_at && stationOf(input) === icao
+      ? [{ source: input.source, issuedAt: input.issued_at, order: input.valid_from ?? "" }]
+      : [],
+  );
+  const time = (iso: string) => tryFormatFlightTime(iso, etdUtc, timeDisplay);
+  const [metar] = own
+    .filter((input) => input.source === "metar")
+    .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+  const tafs = own
+    .filter((input) => input.source === "taf")
+    .sort((a, b) => a.order.localeCompare(b.order))
+    .map((input) => time(input.issuedAt));
+
+  const parts: string[] = [];
+  if (metar) {
+    const ageMs = now.getTime() - Date.parse(metar.issuedAt);
+    let age = "";
+    if (ageMs >= -CLOCK_SKEW_TOLERANCE_MS) {
+      const minutes = Math.max(0, Math.floor(ageMs / 60_000));
+      age = `, ${minutes < AGE_IN_HOURS_FROM_MINUTES ? `${minutes} min` : formatDurationMinutes(minutes)}`;
+    }
+    parts.push(`METAR ${time(metar.issuedAt)}${age}`);
+  }
+  if (tafs.length > 0) {
+    parts.push(`TAF ${[...new Set(tafs)].join(" and ")}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 // the station pinned for its forecast which decides a check
@@ -101,6 +151,7 @@ export function AerodromeBlock({
   name = null,
   roleLabel = null,
   etaLabel = null,
+  etdUtc,
   findings,
   inputs,
   deviceNow,
@@ -263,17 +314,21 @@ export function AerodromeBlock({
   );
   const isLabelAmbiguous = namedTafs.length > 1;
   const ceilingSource = isLabelAmbiguous
-    ? formatInputSourceSummary(namedTafs, timeDisplay)
-    : (serverLabel ?? formatInputSourceSummary(ceilingInputs, timeDisplay));
+    ? formatInputSourceSummary(namedTafs, timeDisplay, etdUtc)
+    : (serverLabel ?? formatInputSourceSummary(ceilingInputs, timeDisplay, etdUtc));
   // validities are too long for the drawing, whose texts do not wrap
   const isSourceBelow =
     isLabelAmbiguous ||
     (!serverLabel &&
-      ceilingInputs.some((input) => formatValidity(input, ceilingInputs, timeDisplay) !== null));
+      ceilingInputs.some(
+        (input) => formatValidity(input, ceilingInputs, timeDisplay, etdUtc) !== null,
+      ));
   const showCeilingInstrument =
     ceilingFinding !== undefined &&
     ceilingEffective?.rating !== null &&
     ceilingEffective?.rating !== undefined;
+
+  const reportAges = describeReportAges(inputs, icao, serverNow(deviceNow), timeDisplay, etdUtc);
 
   const headerHighlightFinding = sortedChecks[0];
   const headerHighlightEffective = headerHighlightFinding
@@ -323,6 +378,11 @@ export function AerodromeBlock({
           {etaLabel ? (
             <p className="mt-0.5 font-mono text-xs text-muted-foreground">{etaLabel}</p>
           ) : null}
+          {reportAges ? (
+            <p data-slot="report-ages" className="font-mono text-xs text-muted-foreground">
+              {reportAges}
+            </p>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {direction ? (
@@ -355,6 +415,7 @@ export function AerodromeBlock({
         aerodrome={roleLabel ? `${roleLabel} ${icao}` : icao}
         notes={noteFindings}
         timeDisplay={timeDisplay}
+        etdUtc={etdUtc}
       />
 
       <CollapsibleContent

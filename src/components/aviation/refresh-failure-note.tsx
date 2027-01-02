@@ -13,22 +13,23 @@ interface RefreshFailureNoteProps {
   // on the server's clock; a time of another day has its date
   nowMs: number;
   timeDisplay: TimeDisplay;
+  etdUtc?: string | null;
 }
 
 function describeData(
-  { reportsAt, briefedAt, nowMs, timeDisplay }: RefreshFailureNoteProps,
+  { reportsAt, briefedAt, nowMs, timeDisplay, etdUtc }: RefreshFailureNoteProps,
   subject: string,
 ): string | null {
   if (reportsAt) {
-    return `${subject} from ${tryFormatSinceToday(reportsAt, nowMs, timeDisplay)}, newer ones may exist.`;
+    return `${subject} from ${tryFormatSinceToday(reportsAt, nowMs, timeDisplay, etdUtc)}, newer ones may exist.`;
   }
   return briefedAt
-    ? `This briefing was made at ${tryFormatSinceToday(briefedAt, nowMs, timeDisplay)}, newer reports may exist.`
+    ? `This briefing was made at ${tryFormatSinceToday(briefedAt, nowMs, timeDisplay, etdUtc)}, newer reports may exist.`
     : null;
 }
 
-function describeTitle({ failure, nowMs, timeDisplay }: RefreshFailureNoteProps): string {
-  return `Refresh failed at ${tryFormatSinceToday(failure.failed_at, nowMs, timeDisplay)}.`;
+function describeTitle({ failure, nowMs, timeDisplay, etdUtc }: RefreshFailureNoteProps): string {
+  return `Refresh failed at ${tryFormatSinceToday(failure.failed_at, nowMs, timeDisplay, etdUtc)}.`;
 }
 
 // the warning box of the flight page. Its tone is apart from the rating colors, as it rates nothing

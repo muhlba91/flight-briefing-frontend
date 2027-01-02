@@ -1,4 +1,4 @@
-import { type TimeDisplay, tryFormatAviationTime } from "@/lib/time";
+import { type TimeDisplay, tryFormatFlightTime } from "@/lib/time";
 
 import { formatWholeNm } from "./finding-detail-values";
 import { type Finding, readNumber, readString } from "./types";
@@ -114,13 +114,15 @@ function Closing({ closing }: { closing?: string }) {
 function StationLine({
   entry,
   timeDisplay,
+  etdUtc,
   showClosing,
 }: {
   entry: StationEntry;
   timeDisplay: TimeDisplay;
+  etdUtc?: string | null;
   showClosing: boolean;
 }) {
-  const time = entry.issuedAt ? tryFormatAviationTime(entry.issuedAt, timeDisplay) : null;
+  const time = entry.issuedAt ? tryFormatFlightTime(entry.issuedAt, etdUtc, timeDisplay) : null;
   const label = time ? `${entry.timed} ${time}` : entry.label;
   // without a condition within the window, the line of the report itself says when they apply
   const text =
@@ -161,9 +163,15 @@ interface AerodromeNotesProps {
   aerodrome: string;
   notes: readonly Finding[];
   timeDisplay?: TimeDisplay;
+  etdUtc?: string | null;
 }
 
-export function AerodromeNotes({ aerodrome, notes, timeDisplay = "utc" }: AerodromeNotesProps) {
+export function AerodromeNotes({
+  aerodrome,
+  notes,
+  timeDisplay = "utc",
+  etdUtc,
+}: AerodromeNotesProps) {
   if (notes.length === 0) {
     return null;
   }
@@ -209,6 +217,7 @@ export function AerodromeNotes({ aerodrome, notes, timeDisplay = "utc" }: Aerodr
                   key={entry.id}
                   entry={entry}
                   timeDisplay={timeDisplay}
+                  etdUtc={etdUtc}
                   showClosing={!isShared}
                 />
               ))}

@@ -726,13 +726,18 @@ describe("the description card", () => {
   });
 
   const HINT = "Your personal minima changed after this briefing.";
+  test("follows the summary of a briefing", async () => {
+    serve(makeFlight({ description: "Note", changed_profiles: ["personal_minima"] }));
+    open();
+
+    await screen.findByText(HINT);
+    const summary = screen.getByRole("region", { name: "Briefing summary" });
+    const card = screen.getByRole("region", { name: "Your description" });
+
+    expect(summary.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   test.each<[string, Partial<FlightDetail>, () => Promise<HTMLElement>, () => HTMLElement]>([
-    [
-      "a briefing",
-      { changed_profiles: ["personal_minima"] },
-      () => screen.findByText(HINT),
-      () => screen.getByRole("region", { name: "Briefing summary" }),
-    ],
     [
       "no briefing",
       { latest_snapshot: undefined, briefing_job: makeRun("failed") },
