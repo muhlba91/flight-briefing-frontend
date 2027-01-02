@@ -10,9 +10,9 @@ export {
 export { EditFlightDialog } from "./edit-flight-dialog";
 export { FindingDetailDrawer } from "./finding-detail-drawer";
 export { LATEST_REPORT_NOTE_ID, LatestReportsCard } from "./latest-reports-card";
-export { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "./not-checked-card";
+export { countGaps, DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "./not-checked-card";
 export { DirectionChip } from "./rating-chip";
-export { describeProgress, RunNotice, StationProgress } from "./run-state";
+export { describeProgress, isWithoutWeather, RunNotice, StationProgress } from "./run-state";
 export {
   earliestWeatherEnd,
   isExpiredCheck,

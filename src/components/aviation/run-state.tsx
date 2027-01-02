@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 
-import type { BriefingJobProgress, BriefingStationStatus } from "@/api";
+import type { BriefingJob, BriefingJobProgress, BriefingStationStatus } from "@/api";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 const STATIONS = {
@@ -32,6 +32,19 @@ export function describeProgress(progress: BriefingJobProgress): string {
     case "evaluating":
       return "Evaluating the reports.";
   }
+}
+
+// a finished run of which no station brought a report
+export function isWithoutWeather(job: BriefingJob | null | undefined): boolean {
+  const stations = job?.state === "succeeded" ? job.progress.stations : [];
+  return (
+    stations.length > 0 &&
+    stations.every((station) => station.status === "failed" || station.status === "no_report")
+  );
+}
+
+export function listStations(stations: BriefingJobProgress["stations"]): string {
+  return stations.map(({ icao, status }) => `${icao}: ${STATIONS[status].label}`).join(" · ");
 }
 
 function countStations(stations: BriefingJobProgress["stations"]): string {

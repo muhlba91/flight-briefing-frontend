@@ -22,6 +22,7 @@ import {
   type AppNotCheckedItem,
   BeforeYouGoCard,
   BriefingSkeleton,
+  countGaps,
   DEFAULT_LATER_NOT_CHECKED,
   DeleteFlightDialog,
   DirectionChip,
@@ -30,6 +31,7 @@ import {
   EditFlightDialog,
   earliestWeatherEnd,
   FindingDetailDrawer,
+  isWithoutWeather,
   LATEST_REPORT_NOTE_ID,
   LatestReportsCard,
   lateDeleteFailureMessage,
@@ -43,6 +45,7 @@ import {
   type WeatherEnd,
   YourMarkCard,
 } from "@/components/aviation";
+import { WINDOW_ENDED_ADVICE } from "@/components/aviation/before-you-go-card";
 import { ExpiryMarkContext } from "@/components/aviation/rating-chip";
 import { RefreshFailureNotice } from "@/components/aviation/refresh-failure-note";
 import { SourcesBlock } from "@/components/aviation/sources-block";
@@ -217,6 +220,8 @@ const ROUTE_WEATHER_NOT_CHECKED: AppNotCheckedItem = {
   reason: "later_phase",
   detail: "Not included yet",
 };
+
+const NO_WEATHER_TITLE = "Finished, no weather received";
 
 const NO_AIRCRAFT_TIMES = "No times: the flight has no aircraft.";
 const UNREAD_TIMES = "No times until the changed flight is loaded.";
@@ -1053,7 +1058,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       isNewBriefingShown
     ) {
       followedRunRef.current = null;
-      toast.add({ title: "Weather check finished", type: "success" });
+      // no success for a first or edited check which brought nothing
+      toast.add(
+        job.trigger !== "refresh" && isWithoutWeather(job)
+          ? { title: NO_WEATHER_TITLE }
+          : { title: "Weather check finished", type: "success" },
+      );
     }
   }, [job, isNewBriefingShown]);
 
@@ -1259,7 +1269,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const isAerodromeMissing = isAerodromeGone(job);
   const goneRefusal = isAerodromeMissing ? goneAerodromeMessage(flight.target_aerodrome) : null;
   const bannerRefusal = isReadFailed ? null : (refusal ?? goneRefusal);
-  const canRetryRequest = requestFailure === null || Boolean(failedRequest?.canRetry);
+  // from the end of the departure window no check can be run for this departure
+  const isAfterWindow =
+    serverNowMs(deviceNow.getTime()) >= windowEndMs(flight, auth.settings?.etd_after_min_default);
+  const canRetryRequest =
+    !isAfterWindow && (requestFailure === null || Boolean(failedRequest?.canRetry));
   const canRefresh = canRetryRequest && !isAerodromeMissing;
   // the seconds stay outside the live region, so that they are not read out one by one
   const cooldownNotice = cooldown ? (
@@ -1273,12 +1287,14 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
   const headerActions = (
     <div className="flex items-center gap-1.5">
-      <RefreshButton
-        buttonRef={refreshButtonRef}
-        busy={isSpinning}
-        disabled={isRefreshBlocked}
-        onClick={handleManualRefresh}
-      />
+      {isAfterWindow ? null : (
+        <RefreshButton
+          buttonRef={refreshButtonRef}
+          busy={isSpinning}
+          disabled={isRefreshBlocked}
+          onClick={handleManualRefresh}
+        />
+      )}
       <Button
         type="button"
         variant="ghost"
@@ -1303,6 +1319,22 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       </Button>
     </div>
   );
+  const windowNotice = isAfterWindow ? (
+    <RunNotice
+      tone="info"
+      title={WINDOW_ENDED_ADVICE}
+      actions={
+        <Button
+          type="button"
+          disabled={mutationsBlocked}
+          onClick={() => setIsEditing(true)}
+          className="min-h-11 px-4 font-semibold"
+        >
+          Edit
+        </Button>
+      }
+    />
+  ) : null;
   const dialogs = (
     // keyed, so that a draft survives the change of the page when the first briefing arrives
     <Fragment key="dialogs">
@@ -1492,6 +1524,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             </div>
           </header>
 
+          {windowNotice}
+
           {isReadFailed && !isRunActive && !isStarting && !awaitsRead ? (
             <RunNotice
               ref={errorBannerRef}
@@ -1661,7 +1695,6 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     forceStale,
     isCheckedInTime,
   );
-  const isAfterWindow = nowMs >= windowEndMs(flight, auth.settings?.etd_after_min_default);
   // of the findings as the server sent them, whatever has since ended a GREEN
   const weatherEnd = earliestWeatherEnd(snapshot.findings);
   const isDataExpired = weatherEnd !== null && latestNowMs(deviceNow.getTime()) >= weatherEnd.ms;
@@ -1796,7 +1829,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           isClockBehind={isClockBehind}
           forceStale={forceStale}
           isCheckedInTime={isCheckedInTime}
-          notCheckedCount={notCheckedItems.length}
+          notCheckedCount={countGaps(notCheckedItems)}
           notCheckedHref="#not-checked"
         />
       </div>
@@ -1887,6 +1920,34 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           </div>
         </header>
 
+        {windowNotice}
+
+        {isWithoutWeather(job) &&
+        job?.trigger !== "refresh" &&
+        !baseTrust.isOutdated &&
+        !isRunPending ? (
+          <RunNotice
+            title={NO_WEATHER_TITLE}
+            actions={
+              canRefresh ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isRefreshBlocked}
+                  onClick={handleManualRefresh}
+                  className="min-h-11 bg-background px-4 font-semibold text-foreground"
+                >
+                  Try again
+                </Button>
+              ) : null
+            }
+          >
+            <p className="font-mono text-xs text-muted-foreground">
+              {`ETD ${etdDateTimeLabel}${windowLabel ? ` · Window ${windowLabel}` : ""}`}
+            </p>
+          </RunNotice>
+        ) : null}
+
         {/* a briefing which is about to be replaced has nothing to say about it */}
         {baseTrust.changedProfiles.length > 0 && !baseTrust.isOutdated ? (
           <RunNotice
@@ -1897,7 +1958,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             )}
             // a run which is under way rates it again already
             detail={
-              refreshMutation.isPending || isRunActive
+              refreshMutation.isPending || isRunActive || isAfterWindow
                 ? undefined
                 : isOffline
                   ? "Reconnect, then refresh to rate it again."
@@ -2004,6 +2065,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               timeDisplay={timeDisplay}
               canRetry={
                 !mutationsBlocked &&
+                !isAfterWindow &&
                 !isRunActive &&
                 baseTrust.refreshFailure.error_code !== "aerodrome_not_found"
               }
@@ -2222,12 +2284,25 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           isRefreshDisabled={isRefreshBlocked}
           isRunActive={isRunActive}
           cooldownSeconds={cooldown?.secondsLeft}
-          onRefresh={handleManualRefresh}
+          onRefresh={isAfterWindow ? undefined : handleManualRefresh}
+          isReplacing={baseTrust.isOutdated && !stuckRead}
+          onEditDeparture={isAfterWindow ? () => setIsEditing(true) : undefined}
+          isEditDisabled={mutationsBlocked}
         />
 
         <YourMarkCard
           briefedAt={flight.briefed_at}
           etdUtc={flight.etd_utc}
+          unchangedSince={
+            // not while the app itself shows a GREEN differently
+            flight.briefed_snapshot_id &&
+            flight.change_since_mark.length === 0 &&
+            !forceStale &&
+            effectiveDirection.subType !== "stale" &&
+            !evaluatedFindings.some(({ effective }) => effective.subType === "stale")
+              ? flight.briefed_at
+              : null
+          }
           isMarkedForLatest={isMarkedForLatest}
           isOffline={isOffline}
           isSessionExpired={isSessionExpired}

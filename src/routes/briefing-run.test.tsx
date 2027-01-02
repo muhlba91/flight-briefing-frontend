@@ -782,6 +782,8 @@ describe("a newer briefing reported by another request", () => {
     ).toBeInTheDocument();
     expect(greens(view.container)).toBe(0);
     expect(screen.queryByText("Weather check finished")).not.toBeInTheDocument();
+    // the lower Refresh button says why it cannot be used
+    expect(screen.getByText("Loading the newer briefing.")).toBeInTheDocument();
 
     await act(async () => reload.resolve(jsonResponse(finished())));
     await expectRed();

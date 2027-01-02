@@ -80,3 +80,21 @@ describe("the validity of two TAFs beside a departure", () => {
     expect(formatValidity(tafs[0], tafs, "utc", "2026-12-27T10:00:00Z")).toBe("0000Z to 0900Z");
   });
 });
+
+test("matches a missing input of a round trip by its role", () => {
+  const finding = (role: string) =>
+    ({ kind: "check", check_code: "visibility", subject: "LZA1", subject_role: role }) as Finding;
+  const missing = [
+    {
+      subject: "LZA1",
+      source: "taf" as const,
+      status: "failed" as const,
+      subject_role: "destination" as const,
+    },
+  ];
+
+  expect(buildStationGaps(finding("departure"), [], missing)).toEqual([]);
+  expect(buildStationGaps(finding("destination"), [], missing)).toMatchObject([
+    { station: "LZA1", reason: "Could not be fetched or read" },
+  ]);
+});

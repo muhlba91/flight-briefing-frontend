@@ -258,3 +258,14 @@ describe("AerodromeNotes", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+test("shows an overdue forecast as the server words it", () => {
+  render(
+    <AerodromeNotes
+      aerodrome="Departure LZA1"
+      notes={[note("n-overdue", "overdue_forecast", "The 1115Z forecast is overdue.", {})]}
+    />,
+  );
+
+  expect(screen.getByText("The 1115Z forecast is overdue.")).toBeVisible();
+});

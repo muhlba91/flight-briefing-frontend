@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 
 import { NotCheckedCard } from "./not-checked-card";
@@ -33,4 +34,35 @@ test("dates an expected time of another day than the departure", () => {
   );
 
   expect(screen.getByText("Expected around 28 Dec 0815Z")).toBeInTheDocument();
+});
+
+test("keeps gaps and three planned checks visible and groups the other planned ones", async () => {
+  const user = userEvent.setup();
+  const planned = (item: string) => ({ item, reason: "later_phase" as const });
+  render(
+    <NotCheckedCard
+      items={[
+        planned("Fuel plan"),
+        planned("NOTAMs"),
+        planned("SIGMETs"),
+        planned("Weather between the aerodromes"),
+        planned("Official synoptic products (GAFOR, SWC, AUP) and advisory summary"),
+        { item: "LZZ3: Daylight", reason: "missing" },
+      ]}
+    />,
+  );
+
+  expect(screen.getByRole("heading", { name: "Not checked · 1" })).toBeInTheDocument();
+  expect(screen.getByText("LZZ3: Daylight")).toBeVisible();
+  expect(screen.getByText("NOTAMs")).toBeVisible();
+  expect(screen.getByText("Weather between the aerodromes")).toBeVisible();
+  expect(
+    screen.getByText("Official synoptic products (GAFOR, SWC, AUP) and advisory summary"),
+  ).toBeVisible();
+  expect(screen.queryByText("SIGMETs")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Planned, not included yet · 2" }));
+
+  expect(screen.getByText("SIGMETs")).toBeVisible();
+  expect(screen.getByText("Fuel plan")).toBeVisible();
 });

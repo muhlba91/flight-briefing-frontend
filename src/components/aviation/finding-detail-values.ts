@@ -58,7 +58,7 @@ const INPUT_STATUS_REASONS: Readonly<Record<InputStatus, string>> = {
   ok: "Report available",
   missing: "No report available from this station",
   stale: "Report is older than the freshness window",
-  failed: "Upstream weather fetch failed",
+  failed: "Could not be fetched or read",
   not_yet_available: "Report is not yet issued for this time window",
   not_provided: "Station does not publish this report",
 };
@@ -415,7 +415,10 @@ export function buildStationGaps(
     if (item.subject !== finding.subject && !subjectStationIcaos.has(item.subject)) {
       return false;
     }
-    // a missing input has no role, so the inputs say which end it belongs to
+    if (finding.subject_role && item.subject_role) {
+      return item.subject_role === finding.subject_role;
+    }
+    // without a role, as in an older briefing, the inputs say which end it belongs to
     const matches = inputs.filter(
       (input) =>
         (input.station_icao === item.subject || input.subject === item.subject) &&
