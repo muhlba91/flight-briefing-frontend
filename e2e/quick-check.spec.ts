@@ -217,7 +217,7 @@ test("shows a refused field of the phone below the header, with the reason", asy
 
   const field = page.getByLabel("Before ETD (min)");
   await expect(field).toBeFocused();
-  await expect(field).toHaveAccessibleDescription(reason);
+  await expect(field).toHaveAccessibleDescription(`Window before ETD (minutes): ${reason}`);
   const header = await page.getByRole("banner").boundingBox();
   await expect
     .poll(async () => (await field.boundingBox())?.y)

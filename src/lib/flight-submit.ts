@@ -15,6 +15,7 @@ import {
 } from "@/lib/api-client";
 import { nextReadNumber, receiveSavedFlight } from "@/lib/briefing-runs";
 import { isOfflineNetworkFailure } from "@/lib/briefing-trust";
+import { describeMessage } from "@/lib/field-labels";
 import { loadFlightPage } from "@/lib/flight-page";
 import { formatFlightTitle } from "@/lib/flights";
 import { flightsQueryOptions } from "@/lib/queries";
@@ -297,7 +298,7 @@ export function createFlightSubmit() {
           fail(
             "failed",
             "validation",
-            request.describeRefusal(error) ?? messages.map((item) => item.message).join(" "),
+            request.describeRefusal(error) ?? messages.map(describeMessage).join(" "),
             messages,
           );
           return;

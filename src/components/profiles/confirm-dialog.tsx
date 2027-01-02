@@ -1,4 +1,3 @@
-import { cn } from "cn";
 import { CheckCircle2, Info, RefreshCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -14,6 +13,8 @@ import {
   type ConfirmationRowKind,
   computeConfirmationRows,
   formatLeafValue,
+  ValueBadge,
+  ValueRow,
   valuesEqual,
 } from "@/components/profiles/revision-diff";
 import { Button } from "@/components/ui/button";
@@ -41,23 +42,10 @@ import {
 } from "@/lib/api-client";
 import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
+import { valueLabel } from "@/lib/field-labels";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 import { useWriteBlock } from "@/lib/use-write-block";
-
-const ROW_BADGE_LABELS: Record<ConfirmationRowKind, string> = {
-  added: "Added",
-  changed: "Changed",
-  removed: "Removed",
-  unchanged: "Unchanged",
-};
-
-const ROW_BADGE_CLASSES: Record<ConfirmationRowKind, string> = {
-  added: "border-transparent bg-accent text-accent-foreground",
-  changed: "border-primary/40 bg-card text-primary",
-  removed: "border-dashed border-border-strong bg-muted text-muted-foreground",
-  unchanged: "border-border bg-surface-subtle text-muted-foreground",
-};
 
 const AIRCRAFT_TYPE_SAFETY_PATHS: readonly string[] = [
   "identity.icao_type_designator",
@@ -226,6 +214,86 @@ function computeIdentityRows(target: ConfirmTarget): {
   };
 }
 
+interface ShownValue {
+  path: string;
+  kind: ConfirmationRowKind;
+  previous: string;
+  next: string;
+  isSet: boolean;
+  // by a check, which cannot run without it
+  isNeeded: boolean;
+}
+
+// changed values first, then the set ones, then what a check lacks; other unset ones are collapsed
+function ValueGroups({
+  values,
+  hasBaseline,
+  label,
+}: {
+  values: readonly ShownValue[];
+  hasBaseline: boolean;
+  label: string;
+}) {
+  const isChange = (value: ShownValue) => hasBaseline && value.kind !== "unchanged";
+  const changed = values.filter(isChange);
+  const others = values.filter((value) => !isChange(value));
+  const set = others.filter((value) => value.isSet);
+  const needed = others.filter((value) => !value.isSet && value.isNeeded);
+  const unset = others.filter((value) => !value.isSet && !value.isNeeded);
+  const row = (value: ShownValue) => {
+    let badge: ReactNode = null;
+    if (!hasBaseline) {
+      badge = (
+        <span className="rounded-full border border-dashed border-muted-foreground bg-surface-subtle px-2 py-0.5 text-[11px] font-semibold text-foreground">
+          Unconfirmed
+        </span>
+      );
+    } else if (value.kind !== "unchanged") {
+      badge = <ValueBadge kind={value.kind} />;
+    }
+    return (
+      <ValueRow
+        key={value.path}
+        data-confirm-kind={value.kind}
+        label={valueLabel(value.path)}
+        badge={badge}
+        previous={isChange(value) && value.kind !== "added" ? value.previous : undefined}
+        next={value.next}
+        isChange={isChange(value)}
+      />
+    );
+  };
+  const groups = [
+    { title: "Changed", items: changed },
+    { title: hasBaseline ? "Unchanged" : "Values", items: set },
+    { title: "Not set, needed for a check", items: needed },
+  ].filter(({ items }) => items.length > 0);
+
+  return (
+    <section
+      aria-label={label}
+      className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
+    >
+      {groups.map(({ title, items }) => (
+        <div key={title} className="mb-3 last:mb-0">
+          <h2 className="text-sm font-bold tracking-tight tabular-nums">
+            {title} · {items.length}
+          </h2>
+          <ul>{items.map(row)}</ul>
+        </div>
+      ))}
+      {unset.length > 0 ? (
+        <details>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-bold tracking-tight tabular-nums">
+            Not set · {unset.length}
+          </summary>
+          <ul>{unset.map(row)}</ul>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
 // for a failure which comes when the page is gone, with its dialog
 function lateFailureMessage(error: unknown, name: string): string {
   const subject = isolate(name);
@@ -323,6 +391,24 @@ function ConfirmAircraftDialogBody({
     currentRev.data,
     requiredPaths,
   );
+  const values: ShownValue[] = [
+    ...identityRows.map((row) => ({
+      path: row.path,
+      kind: row.kind,
+      previous: row.previous,
+      next: row.next,
+      isSet: row.next !== "not set",
+      isNeeded: false,
+    })),
+    ...rows.map((row) => ({
+      path: row.path,
+      kind: row.kind,
+      previous: formatLeafValue(row.previous),
+      next: formatLeafValue(row.kind === "removed" ? null : row.next),
+      isSet: row.next !== undefined && row.next !== null,
+      isNeeded: requiredPaths.includes(row.path),
+    })),
+  ];
   const changedCount =
     identityRows.filter((row) => row.kind !== "unchanged").length +
     rows.filter((row) => row.kind !== "unchanged").length;
@@ -373,197 +459,11 @@ function ConfirmAircraftDialogBody({
           </div>
         )}
 
-        <section
-          aria-label="Aircraft identity"
-          className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
-        >
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold tracking-tight">Aircraft identity</h2>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {identityRows.length} fields
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-border-strong text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
-                  <th scope="col" className="py-2 pr-3">
-                    Field
-                  </th>
-                  <th scope="col" className="py-2 pr-3">
-                    Status
-                  </th>
-                  {lastConfirmedRev ? (
-                    <th scope="col" className="py-2 pr-3">
-                      Last confirmed (rev {lastConfirmedRev.rev_no})
-                    </th>
-                  ) : null}
-                  <th scope="col" className="py-2">
-                    Current (rev {currentRev.rev_no})
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {identityRows.map((row) => {
-                  const isHighlighted = Boolean(lastConfirmedRev) && row.kind !== "unchanged";
-                  return (
-                    <tr
-                      key={row.path}
-                      data-confirm-kind={row.kind}
-                      className={cn(
-                        "border-b border-border/60 align-top last:border-b-0",
-                        isHighlighted ? "bg-surface-subtle/70" : undefined,
-                      )}
-                    >
-                      <td className="py-2 pr-3 font-mono text-xs break-all text-foreground">
-                        {row.path}
-                      </td>
-                      <td className="py-2 pr-3 whitespace-nowrap">
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
-                            lastConfirmedRev
-                              ? ROW_BADGE_CLASSES[row.kind]
-                              : "border-dashed border-muted-foreground bg-surface-subtle text-foreground",
-                          )}
-                        >
-                          {lastConfirmedRev ? ROW_BADGE_LABELS[row.kind] : "Unconfirmed"}
-                        </span>
-                      </td>
-                      {lastConfirmedRev ? (
-                        <td dir="auto" className="py-2 pr-3 font-mono text-xs tabular-nums">
-                          {row.kind === "added" ? (
-                            <span className="text-muted-foreground">not set</span>
-                          ) : row.kind === "unchanged" ? (
-                            <span className="text-muted-foreground">{row.previous}</span>
-                          ) : (
-                            <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground line-through">
-                              {row.previous}
-                            </span>
-                          )}
-                        </td>
-                      ) : null}
-                      <td dir="auto" className="py-2 font-mono text-xs tabular-nums">
-                        {isHighlighted ? (
-                          <span className="rounded bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground">
-                            {row.next}
-                          </span>
-                        ) : (
-                          <span className="font-semibold text-foreground">{row.next}</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section
-          aria-label={`Revision ${currentRev.rev_no} values`}
-          className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
-        >
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold tracking-tight">
-              Revision {currentRev.rev_no} values
-            </h2>
-            <span className="text-xs text-muted-foreground tabular-nums">{rows.length} fields</span>
-          </div>
-
-          {rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No fields recorded in this revision.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border-strong text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
-                    <th scope="col" className="py-2 pr-3">
-                      Field
-                    </th>
-                    <th scope="col" className="py-2 pr-3">
-                      Status
-                    </th>
-                    {lastConfirmedRev ? (
-                      <th scope="col" className="py-2 pr-3">
-                        Last confirmed (rev {lastConfirmedRev.rev_no})
-                      </th>
-                    ) : null}
-                    <th scope="col" className="py-2">
-                      Current (rev {currentRev.rev_no})
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => {
-                    const isHighlighted = Boolean(lastConfirmedRev) && row.kind !== "unchanged";
-                    const nextIsUnset = row.next === undefined || row.next === null;
-                    return (
-                      <tr
-                        key={row.path}
-                        data-confirm-kind={row.kind}
-                        className={cn(
-                          "border-b border-border/60 align-top last:border-b-0",
-                          isHighlighted ? "bg-surface-subtle/70" : undefined,
-                        )}
-                      >
-                        <td className="py-2 pr-3 font-mono text-xs break-all text-foreground">
-                          {row.path}
-                        </td>
-                        <td className="py-2 pr-3 whitespace-nowrap">
-                          <span
-                            className={cn(
-                              "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
-                              lastConfirmedRev
-                                ? ROW_BADGE_CLASSES[row.kind]
-                                : "border-dashed border-muted-foreground bg-surface-subtle text-foreground",
-                            )}
-                          >
-                            {lastConfirmedRev ? ROW_BADGE_LABELS[row.kind] : "Unconfirmed"}
-                          </span>
-                        </td>
-                        {lastConfirmedRev ? (
-                          <td dir="auto" className="py-2 pr-3 font-mono text-xs tabular-nums">
-                            {row.kind === "added" ? (
-                              <span className="text-muted-foreground">not set</span>
-                            ) : row.kind === "unchanged" ? (
-                              <span className="text-muted-foreground">
-                                {formatLeafValue(row.previous)}
-                              </span>
-                            ) : (
-                              <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground line-through">
-                                {formatLeafValue(row.previous)}
-                              </span>
-                            )}
-                          </td>
-                        ) : null}
-                        <td dir="auto" className="py-2 font-mono text-xs tabular-nums">
-                          {row.kind === "removed" ? (
-                            <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
-                              not set
-                            </span>
-                          ) : isHighlighted ? (
-                            <span className="rounded bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground">
-                              {formatLeafValue(row.next)}
-                            </span>
-                          ) : nextIsUnset ? (
-                            <span className="text-muted-foreground">
-                              {formatLeafValue(row.next)}
-                            </span>
-                          ) : (
-                            <span className="font-semibold text-foreground">
-                              {formatLeafValue(row.next)}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+        <ValueGroups
+          values={values}
+          hasBaseline={lastConfirmedRev !== null}
+          label={`Revision ${currentRev.rev_no} values`}
+        />
       </DialogBody>
 
       {confirmError ? (

@@ -463,12 +463,12 @@ export function HomePage() {
       </section>
 
       <section
-        aria-label="Reference aerodrome seed"
+        aria-label="Reference data"
         className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs text-card-foreground shadow-card"
       >
         <div className="flex flex-wrap items-center gap-2">
           <Calendar className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="font-semibold">Reference seed:</span>
+          <span className="font-semibold">Reference data:</span>
           <span className="rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 font-mono font-semibold text-foreground">
             {auth.seed.edition ?? "No edition loaded"}
           </span>

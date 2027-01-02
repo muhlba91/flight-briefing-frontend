@@ -198,17 +198,17 @@ export function QuickCheckPage() {
         </div>
         <p className="text-sm text-muted-foreground">
           Run a weather, runway wind and daylight check for one aerodrome from the active reference
-          seed.
+          data.
         </p>
       </header>
 
       {reference ? (
         <section
-          aria-label="Seed metadata"
+          aria-label="Reference data"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm text-card-foreground shadow-card"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold">Seed:</span>
+            <span className="font-semibold">Reference data:</span>
             <span className="font-mono text-xs font-semibold">{reference.edition}</span>
             <span className="text-xs text-muted-foreground">({reference.source})</span>
             {seedWarning ? (
@@ -411,7 +411,7 @@ export function QuickCheckPage() {
             <p>
               {debouncedSearch
                 ? `No aerodromes matched "${debouncedSearch}".`
-                : "No aerodromes are loaded in the current reference seed."}
+                : "No aerodromes are loaded in the current reference data."}
             </p>
           </div>
         )}

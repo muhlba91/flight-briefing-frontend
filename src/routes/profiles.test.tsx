@@ -315,10 +315,10 @@ describe("ProfilesPage", () => {
     expect(
       within(dialog).getByText(/Highlighting 2 changes since last confirmed revision \(rev 1\)/i),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText("weight_and_balance.empty_mass_kg")).toBeInTheDocument();
+    expect(within(dialog).getByText("Empty mass (kg)")).toBeInTheDocument();
     expect(within(dialog).getByText("725")).toBeInTheDocument();
     expect(within(dialog).getByText("730")).toBeInTheDocument();
-    expect(within(dialog).getByText("weight_and_balance.empty_arm_m")).toBeInTheDocument();
+    expect(within(dialog).getByText("Empty arm (m)")).toBeInTheDocument();
     expect(within(dialog).getAllByText("2.21").length).toBeGreaterThanOrEqual(1);
 
     await user.click(within(dialog).getByRole("button", { name: "Confirm against POH" }));
@@ -418,7 +418,7 @@ describe("ProfilesPage", () => {
     expect(
       within(dialog).getByText(/All values match the last confirmed revision \(rev 2\)/i),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText("weight_and_balance.empty_mass_kg")).toBeInTheDocument();
+    expect(within(dialog).getByText("Empty mass (kg)")).toBeInTheDocument();
     expect(within(dialog).getAllByText("730").length).toBeGreaterThanOrEqual(1);
   });
 
@@ -575,7 +575,9 @@ describe("ProfilesPage", () => {
     expect(createdTypes[0]?.data.fuel.taxi_fuel_l).toBeUndefined();
     expect(createdTypes[0]?.data.cruise_default.reference_pressure_alt_ft).toBeUndefined();
     expect(createdTypes[0]?.data.cruise_default.wheel_fairings_installed).toBeUndefined();
-    expect(screen.getByText("high_cruise_tas")).toBeInTheDocument();
+    expect(
+      screen.getByText("Cruise TAS (kt): Cruise TAS is high for category"),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Edit PA-28-TST" }));
     const editTypeDialog = await screen.findByRole("dialog", { name: "Edit PA-28-TST" });
@@ -684,9 +686,7 @@ describe("ProfilesPage", () => {
     await user.type(ceilingInput, "3000");
 
     const diffSection = screen.getByRole("region", { name: "Diff before saving" });
-    expect(
-      within(diffSection).getByText("personal_minima.ceiling_aal_green_min_ft"),
-    ).toBeInTheDocument();
+    expect(within(diffSection).getByText("Ceiling minimum (ft AAL)")).toBeInTheDocument();
     expect(within(diffSection).getByText("2500")).toBeInTheDocument();
     expect(within(diffSection).getByText("3000")).toBeInTheDocument();
     expect(saveButton).toBeEnabled();
@@ -705,7 +705,9 @@ describe("ProfilesPage", () => {
       expect(submittedMinima?.base_rev_no).toBe(1);
       expect(submittedMinima?.personal_minima.ceiling_aal_green_min_ft).toBe(3000);
     });
-    expect(screen.getByText("high_ceiling_min")).toBeInTheDocument();
+    expect(
+      screen.getByText("Ceiling minimum (ft AAL): Ceiling minimum is conservative"),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Dismiss warnings" }));
     expect(screen.queryByText("high_ceiling_min")).not.toBeInTheDocument();
@@ -795,11 +797,15 @@ describe("ProfilesPage", () => {
     shouldConflict = false;
     await user.click(screen.getByRole("button", { name: "Save pilot profile" }));
     await waitFor(() => {
-      expect(screen.getByText("unknown_home_base")).toBeInTheDocument();
+      expect(
+        screen.getByText("Home base (ICAO): Home base not in active seed"),
+      ).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Dismiss warnings" }));
-    expect(screen.queryByText("unknown_home_base")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Home base (ICAO): Home base not in active seed"),
+    ).not.toBeInTheDocument();
   });
 
   test("re-enables Submit after editing following a 409 conflict on aircraft type and registration edits", async () => {
@@ -1072,10 +1078,14 @@ describe("ProfilesPage", () => {
       ).not.toBeInTheDocument();
     });
     expect(screen.getByText("Import warnings")).toBeInTheDocument();
-    expect(screen.getByText("unusual_crosswind_limit")).toBeInTheDocument();
+    expect(
+      screen.getByText("Max crosswind (kt): Crosswind limit is unusual for SEP"),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Dismiss warnings" }));
-    expect(screen.queryByText("unusual_crosswind_limit")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Max crosswind (kt): Crosswind limit is unusual for SEP"),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Import YAML / JSON" }));
     const reopened = await screen.findByRole("dialog", { name: "Import Profile YAML / JSON" });

@@ -10,6 +10,7 @@ import type {
 } from "@/api";
 import { client } from "@/api/client.gen";
 import { CSRF_HEADER_NAME, isMutatingMethod } from "@/lib/csrf";
+import { describeMessage } from "@/lib/field-labels";
 import { CLOCK_SKEW_TOLERANCE_MS } from "@/lib/time";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -596,9 +597,8 @@ export function rejectionReason(error: unknown): string | null {
     return null;
   }
   const reason =
-    extractValidationMessages(error)
-      .map((item) => item.message)
-      .join(" ") || extractErrorMessage(error, "The server rejected it.");
+    extractValidationMessages(error).map(describeMessage).join(" ") ||
+    extractErrorMessage(error, "The server rejected it.");
   return /[.!?]$/.test(reason) ? reason : `${reason}.`;
 }
 

@@ -164,26 +164,14 @@ describe("ConfirmAircraftDialog", () => {
       within(dialog).getByText(/Highlighting 2 changes since last confirmed revision \(rev 1\)/i),
     ).toBeInTheDocument();
 
-    const identitySection = within(dialog).getByRole("region", { name: /Aircraft identity/i });
-    expect(within(identitySection).getByText("registration")).toBeInTheDocument();
-    expect(within(identitySection).getAllByText("OE-TST1").length).toBeGreaterThanOrEqual(1);
+    const rowOf = (label: string) => within(dialog).getAllByText(label)[0]?.closest("li");
 
-    const typeCodeRow = within(identitySection).getByText("type_code").closest("tr");
-    expect(typeCodeRow).not.toBeNull();
-    expect(typeCodeRow).toHaveAttribute("data-confirm-kind", "changed");
-    if (typeCodeRow) {
-      expect(within(typeCodeRow).getByText("TYPE-A")).toBeInTheDocument();
-      expect(within(typeCodeRow).getByText(/TYPE-B/)).toBeInTheDocument();
-      expect(within(typeCodeRow).getByText(/Test Type Bravo/)).toBeInTheDocument();
-    }
-
-    const activeRow = within(identitySection).getByText("active").closest("tr");
-    expect(activeRow).not.toBeNull();
-    expect(activeRow).toHaveAttribute("data-confirm-kind", "changed");
-    if (activeRow) {
-      expect(within(activeRow).getByText("Active")).toBeInTheDocument();
-      expect(within(activeRow).getByText("Inactive")).toBeInTheDocument();
-    }
+    expect(rowOf("Registration")).toHaveTextContent("OE-TST1");
+    expect(rowOf("Aircraft type")).toHaveAttribute("data-confirm-kind", "changed");
+    expect(rowOf("Aircraft type")).toHaveTextContent("was TYPE-A → now TYPE-B (Test Type Bravo)");
+    expect(rowOf("Active")).toHaveAttribute("data-confirm-kind", "changed");
+    expect(rowOf("Active")).toHaveTextContent("was Active → now Inactive");
+    expect(within(dialog).queryByText("type_code")).not.toBeInTheDocument();
   });
 
   test("displays aircraft type code and name from revision snapshot and highlights identity changes", () => {
@@ -198,23 +186,38 @@ describe("ConfirmAircraftDialog", () => {
       within(dialog).getByText(/Highlighting 2 changes since last confirmed revision \(rev 1\)/i),
     ).toBeInTheDocument();
 
-    const identitySection = within(dialog).getByRole("region", { name: /Aircraft identity/i });
+    const rowOf = (label: string) => within(dialog).getByText(label).closest("li");
 
-    const codeRow = within(identitySection).getByText("code").closest("tr");
-    expect(codeRow).not.toBeNull();
-    expect(codeRow).toHaveAttribute("data-confirm-kind", "changed");
-    if (codeRow) {
-      expect(within(codeRow).getByText("TST-100")).toBeInTheDocument();
-      expect(within(codeRow).getByText("TST-200")).toBeInTheDocument();
-    }
+    expect(rowOf("Type code")).toHaveAttribute("data-confirm-kind", "changed");
+    expect(rowOf("Type code")).toHaveTextContent("was TST-100 → now TST-200");
+    expect(rowOf("Display name")).toHaveAttribute("data-confirm-kind", "changed");
+    expect(rowOf("Display name")).toHaveTextContent("was Test 100 Original → now Test 200 Updated");
+  });
 
-    const nameRow = within(identitySection).getByText("name").closest("tr");
-    expect(nameRow).not.toBeNull();
-    expect(nameRow).toHaveAttribute("data-confirm-kind", "changed");
-    if (nameRow) {
-      expect(within(nameRow).getByText("Test 100 Original")).toBeInTheDocument();
-      expect(within(nameRow).getByText("Test 200 Updated")).toBeInTheDocument();
-    }
+  test("lists set values first, then what a check lacks, and collapses other unset ones", () => {
+    const reg = makeRegistration({ last_confirmed_revision: undefined });
+    reg.current_revision.data = {
+      ...reg.current_revision.data,
+      operator: null,
+      variant: null,
+    };
+    renderConfirmDialog({ kind: "registration", item: reg });
+
+    const dialog = screen.getByRole("dialog", { name: /Review & confirm OE-TST1/i });
+    const headings = within(dialog)
+      .getAllByRole("heading", { level: 2 })
+      .map((heading) => heading.textContent)
+      .filter((text) => text?.includes("·"));
+    const collapsed = within(dialog).getByText("Not set · 2").closest("details");
+
+    expect(headings).toEqual([
+      expect.stringMatching(/^Values · \d+$/),
+      "Not set, needed for a check · 3",
+    ]);
+    expect(collapsed).not.toHaveAttribute("open");
+    expect(collapsed).toHaveTextContent("Operator");
+    expect(collapsed).toHaveTextContent("Variant");
+    expect(within(dialog).queryByRole("table")).not.toBeInTheDocument();
   });
 
   const EVERY_AIRCRAFT = "Confirming means these values fit every aircraft you put on this type.";
@@ -240,17 +243,17 @@ describe("ConfirmAircraftDialog", () => {
 
     const dialog = screen.getByRole("dialog", { name: /Review & confirm TST-200/i });
     const requiredTypePaths = [
-      "identity.icao_type_designator",
-      "identity.wtc",
-      "limitations.max_ramp_kg",
-      "limitations.max_baggage_kg",
-      "fuel.taxi_fuel_l",
-      "fuel.landing_allowance_l",
-      "fuel.fuel_density_kg_per_l",
+      "ICAO type designator",
+      "Wake turbulence category",
+      "Max ramp mass (kg)",
+      "Max baggage (kg)",
+      "Taxi fuel (l)",
+      "Landing allowance (l)",
+      "Fuel density (kg/l)",
     ];
 
     for (const path of requiredTypePaths) {
-      const row = within(dialog).getByText(path).closest("tr");
+      const row = within(dialog).getByText(path).closest("li");
       expect(row).not.toBeNull();
       if (row) {
         expect(within(row).getAllByText("not set").length).toBeGreaterThanOrEqual(1);
@@ -263,14 +266,10 @@ describe("ConfirmAircraftDialog", () => {
     renderConfirmDialog({ kind: "registration", item: reg });
 
     const dialog = screen.getByRole("dialog", { name: /Review & confirm OE-TST1/i });
-    const requiredRegPaths = [
-      "weight_and_balance.empty_moment_kg_m",
-      "weight_and_balance.weighing_date",
-      "fuel_flow_factor_pct",
-    ];
+    const requiredRegPaths = ["Empty moment (kg m)", "Weighing date", "Fuel-flow factor (%)"];
 
     for (const path of requiredRegPaths) {
-      const row = within(dialog).getByText(path).closest("tr");
+      const row = within(dialog).getByText(path).closest("li");
       expect(row).not.toBeNull();
       if (row) {
         expect(within(row).getAllByText("not set").length).toBeGreaterThanOrEqual(1);

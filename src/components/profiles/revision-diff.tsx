@@ -1,6 +1,8 @@
 import { cn } from "cn";
+import type { ComponentProps, ReactNode } from "react";
 
 import type { RevisionDiffItem } from "@/api";
+import { valueLabel } from "@/lib/field-labels";
 
 type DiffChangeKind = "added" | "removed" | "changed";
 export type ConfirmationRowKind = DiffChangeKind | "unchanged";
@@ -219,6 +221,64 @@ const KIND_BADGE_CLASSES: Record<DiffChangeKind, string> = {
   removed: "border-dashed border-border-strong bg-muted text-muted-foreground",
 };
 
+export function ValueBadge({ kind }: { kind: DiffChangeKind }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
+        KIND_BADGE_CLASSES[kind],
+      )}
+    >
+      {KIND_LABELS[kind]}
+    </span>
+  );
+}
+
+// one value with its label, and the value before it where it changed
+export function ValueRow({
+  label,
+  badge,
+  previous,
+  next,
+  isChange = false,
+  ...props
+}: {
+  label: string;
+  badge?: ReactNode;
+  // the text of the value before, if it is to be struck through
+  previous?: string;
+  next: string;
+  isChange?: boolean;
+} & ComponentProps<"li">) {
+  return (
+    <li {...props} className="border-b border-border/60 py-2 last:border-b-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 text-xs wrap-anywhere text-muted-foreground">{label}</span>
+        {badge}
+      </div>
+      <div dir="auto" className="mt-0.5 font-mono text-sm wrap-anywhere tabular-nums">
+        {previous === undefined ? null : (
+          <>
+            <span className="sr-only">was </span>
+            <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground line-through">
+              {previous}
+            </span>{" "}
+            <span aria-hidden="true">→</span> <span className="sr-only">now </span>
+          </>
+        )}
+        <span
+          className={cn(
+            "font-semibold",
+            isChange ? "rounded bg-accent px-1.5 py-0.5 text-accent-foreground" : "text-foreground",
+          )}
+        >
+          {next}
+        </span>
+      </div>
+    </li>
+  );
+}
+
 export function RevisionDiff({
   previous = null,
   next = {},
@@ -228,19 +288,9 @@ export function RevisionDiff({
   className,
 }: RevisionDiffProps) {
   const entries = providedEntries ?? computeRevisionDiff(previous, next);
-
-  let addedCount = 0;
-  let changedCount = 0;
-  let removedCount = 0;
-  for (const entry of entries) {
-    if (entry.kind === "added") {
-      addedCount += 1;
-    } else if (entry.kind === "changed") {
-      changedCount += 1;
-    } else {
-      removedCount += 1;
-    }
-  }
+  const counts = (["added", "changed", "removed"] as const)
+    .map((kind) => ({ kind, count: entries.filter((entry) => entry.kind === kind).length }))
+    .filter(({ count }) => count > 0);
 
   return (
     <section
@@ -252,11 +302,13 @@ export function RevisionDiff({
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-bold tracking-tight">{title}</h2>
-        {entries.length > 0 ? (
+        {counts.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
-            {addedCount > 0 ? <span>{addedCount} added</span> : null}
-            {changedCount > 0 ? <span>{changedCount} changed</span> : null}
-            {removedCount > 0 ? <span>{removedCount} removed</span> : null}
+            {counts.map(({ kind, count }) => (
+              <span key={kind}>
+                {count} {kind}
+              </span>
+            ))}
           </div>
         ) : null}
       </div>
@@ -264,67 +316,19 @@ export function RevisionDiff({
       {entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">{emptyMessage}</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-border-strong text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
-                <th scope="col" className="py-2 pr-3">
-                  Field
-                </th>
-                <th scope="col" className="py-2 pr-3">
-                  Status
-                </th>
-                <th scope="col" className="py-2 pr-3">
-                  Previous
-                </th>
-                <th scope="col" className="py-2">
-                  New
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((entry) => (
-                <tr
-                  key={entry.path}
-                  data-diff-kind={entry.kind}
-                  className="border-b border-border/60 align-top last:border-b-0"
-                >
-                  <td className="py-2 pr-3 font-mono text-xs break-all text-foreground">
-                    {entry.path}
-                  </td>
-                  <td className="py-2 pr-3 whitespace-nowrap">
-                    <span
-                      className={cn(
-                        "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
-                        KIND_BADGE_CLASSES[entry.kind],
-                      )}
-                    >
-                      {KIND_LABELS[entry.kind]}
-                    </span>
-                  </td>
-                  <td dir="auto" className="py-2 pr-3 font-mono text-xs tabular-nums">
-                    {entry.kind === "added" ? (
-                      <span className="text-muted-foreground">-</span>
-                    ) : (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground line-through">
-                        {formatLeafValue(entry.previous)}
-                      </span>
-                    )}
-                  </td>
-                  <td dir="auto" className="py-2 font-mono text-xs tabular-nums">
-                    {entry.kind === "removed" ? (
-                      <span className="text-muted-foreground">-</span>
-                    ) : (
-                      <span className="rounded bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground">
-                        {formatLeafValue(entry.next)}
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul>
+          {entries.map((entry) => (
+            <ValueRow
+              key={entry.path}
+              data-diff-kind={entry.kind}
+              label={valueLabel(entry.path)}
+              badge={<ValueBadge kind={entry.kind} />}
+              previous={entry.kind === "added" ? undefined : formatLeafValue(entry.previous)}
+              next={formatLeafValue(entry.next)}
+              isChange
+            />
+          ))}
+        </ul>
       )}
     </section>
   );

@@ -316,7 +316,7 @@ describe("the edit dialog of a flight", () => {
           },
           422,
         ),
-      "Could not save the changes. Correct the text and save again.errorinvalidname has a tab",
+      "Could not save the changes. Correct the text and save again.errorname has a tab",
     ],
     [
       "404",
