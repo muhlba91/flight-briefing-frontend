@@ -19,8 +19,15 @@ interface BeforeYouGoCardProps {
   isRunActive?: boolean;
   cooldownSeconds?: number | null;
   onRefresh?: () => void;
+  // an outdated briefing is being replaced by the newer one
+  isReplacing?: boolean;
+  // given once the departure window has ended, when only another departure time helps
+  onEditDeparture?: () => void;
+  isEditDisabled?: boolean;
   className?: string;
 }
+
+export const WINDOW_ENDED_ADVICE = "Change the departure time to check again";
 
 // above the default TAF cache time of the backend, 40 min, so that a refresh ends the hint
 const STALE_CUE_THRESHOLD_MS = 45 * 60 * 1000;
@@ -68,9 +75,14 @@ export function BeforeYouGoCard({
   isRunActive = false,
   cooldownSeconds = null,
   onRefresh,
+  isReplacing = false,
+  onEditDeparture,
+  isEditDisabled = false,
   className,
 }: BeforeYouGoCardProps) {
-  const staleCue = computeStaleCue(oldestInputAt, etdUtc, serverNow(deviceNow), isStale);
+  const staleCue = onEditDeparture
+    ? WINDOW_ENDED_ADVICE
+    : computeStaleCue(oldestInputAt, etdUtc, serverNow(deviceNow), isStale);
   const hasLink = isHttpsUrl(officialBriefingUrl);
   const refreshDisabled = isOffline || isSessionExpired || isRefreshing || isRefreshDisabled;
   const disabledHint = isOffline
@@ -79,9 +91,11 @@ export function BeforeYouGoCard({
       ? "Sign in again to refresh weather."
       : isRunActive
         ? "A check is already running."
-        : cooldownSeconds !== null
-          ? `Refresh is possible again in ${cooldownSeconds} s.`
-          : null;
+        : isReplacing
+          ? "Loading the newer briefing."
+          : cooldownSeconds !== null
+            ? `Refresh is possible again in ${cooldownSeconds} s.`
+            : null;
 
   return (
     <section
@@ -112,9 +126,20 @@ export function BeforeYouGoCard({
         </p>
       ) : null}
 
-      {hasLink || onRefresh ? (
+      {hasLink || onRefresh || onEditDeparture ? (
         <div className="flex flex-wrap items-center gap-2">
           <OfficialBriefingLink url={officialBriefingUrl} />
+
+          {onEditDeparture ? (
+            <Button
+              type="button"
+              disabled={isEditDisabled}
+              onClick={onEditDeparture}
+              className="min-h-11 px-3.5 text-sm font-semibold"
+            >
+              Edit
+            </Button>
+          ) : null}
 
           {onRefresh ? (
             <Button

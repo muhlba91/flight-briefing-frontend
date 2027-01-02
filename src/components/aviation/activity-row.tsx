@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CircleAlert,
   Clock,
+  Minus,
   RefreshCw,
   RotateCw,
   Timer,
@@ -45,7 +46,7 @@ import {
 } from "@/lib/time";
 import { useWasLeft } from "@/lib/use-dialog-request";
 
-import { StationProgress } from "./run-state";
+import { isWithoutWeather, listStations, StationProgress } from "./run-state";
 
 // no rating colors: what did not work out stands out by weight and a stronger border
 const PROBLEM_PILL = "border-muted-foreground bg-surface-subtle font-semibold text-foreground";
@@ -214,7 +215,10 @@ export function ActivityRow({
   }, [isCanceled, isCancelFailed, job.id]);
 
   const isActive = isActiveRun(job);
-  const { label, Icon, pill } = STATES[job.state];
+  const { label, Icon: StateIcon, pill } = STATES[job.state];
+  // no success mark on a run which brought nothing
+  const isEmpty = isWithoutWeather(job);
+  const Icon = isEmpty ? Minus : StateIcon;
   const failure = describeFailure(job);
   const routeEnds = formatRouteEnds(flight);
   const hasAction = isActive || onRetry !== undefined;
@@ -307,6 +311,12 @@ export function ActivityRow({
           )}
         >
           {failure ? <p>{failure}</p> : null}
+          {isEmpty ? (
+            <>
+              <p className="font-semibold text-foreground">Finished, no weather received</p>
+              <p>{listStations(job.progress.stations)}</p>
+            </>
+          ) : null}
           {attempt > 1 ? <p>Attempt {attempt} of the run</p> : null}
           {isDeletedSoon ? <p>Deleted within 24 h</p> : null}
         </div>

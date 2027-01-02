@@ -549,10 +549,16 @@ describe("NotCheckedCard, BeforeYouGoCard and YourMarkCard", () => {
 
     const { container } = render(<NotCheckedCard items={items} timeDisplay="utc" />);
 
-    expect(screen.getByText(`Not checked · ${items.length}`)).toBeInTheDocument();
+    expect(screen.getByText("Not checked · 1")).toBeInTheDocument();
     expect(screen.getByText("Not yet available")).toBeInTheDocument();
     expect(screen.getByText("Expected around 0800Z")).toBeInTheDocument();
-    expect(screen.getAllByText("Later")).toHaveLength(DEFAULT_LATER_NOT_CHECKED.length);
+    // the two named ones; the others are one closed group
+    expect(screen.getAllByText("Later")).toHaveLength(2);
+    expect(
+      screen.getByRole("button", {
+        name: `Planned, not included yet · ${DEFAULT_LATER_NOT_CHECKED.length - 2}`,
+      }),
+    ).toBeInTheDocument();
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 

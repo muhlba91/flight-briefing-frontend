@@ -54,7 +54,7 @@ test("creates a quick check and follows its progress to a result", async ({ page
   await page.getByRole("button", { name: "Run quick check" }).click();
 
   await expect(page).toHaveURL(/\/flights\/00000000-0000-4000-8000-/);
-  await expect(page.getByText("Checking weather")).toBeVisible();
+  await expect(page.getByText("Checking weather", { exact: true })).toBeVisible();
   await expect(page.locator("[data-rating]")).toHaveCount(0);
   await page.getByRole("button", { name: /stations finished/ }).click();
   await expect(page.getByRole("list", { name: "Weather stations" })).toContainText("LZA2Partial");

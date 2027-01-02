@@ -288,6 +288,29 @@ describe("the cause of a failed refresh", () => {
 });
 
 describe("the activity list", () => {
+  test("says of an empty run that no weather was received, without a success mark", async () => {
+    open(() => [
+      item(
+        run("succeeded", "j1", {
+          trigger: "create",
+          progress: {
+            stage: "evaluating",
+            stations: [
+              { icao: "LZA1", status: "no_report" },
+              { icao: "LZA2", status: "failed" },
+            ],
+          },
+        }),
+      ),
+    ]);
+
+    const [row] = await rows();
+    expect(within(row).getByText("Finished, no weather received")).toBeInTheDocument();
+    const pill = row.querySelector('[data-slot="run-state"]');
+    expect(pill).toHaveTextContent("Finished");
+    expect(pill?.querySelector("svg")).toHaveClass("lucide-minus");
+  });
+
   test("shows every state with its title, times and reason", async () => {
     const view = open(() => [
       item(run("queued", "j1", { trigger: "create" }), { title: "Club trip" }),
@@ -3050,5 +3073,25 @@ describe("what the activity says about a wait", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
     expect(await screen.findByRole("button", { name: "Canceling..." })).toBeDisabled();
+  });
+});
+
+describe("a check which ended without weather", () => {
+  const progress = {
+    stage: "evaluating" as const,
+    stations: [
+      { icao: "LZA1", status: "no_report" as const },
+      { icao: "LZA2", status: "failed" as const },
+    ],
+  };
+
+  test("is listed as finished with its stations and may be retried", async () => {
+    open(() => [item(run("succeeded", "j1", { trigger: "create", progress }))]);
+
+    const [row] = await rows();
+
+    expect(row.querySelector('[data-slot="run-state"]')).toHaveTextContent("Finished");
+    expect(within(row).getByText("LZA1: No report · LZA2: Failed")).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 });

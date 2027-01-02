@@ -20,6 +20,8 @@ interface YourMarkCardProps {
   errorMessage?: string | null;
   timeDisplay?: TimeDisplay;
   etdUtc?: string | null;
+  // when an earlier briefing was marked, of which no rating differs
+  unchangedSince?: string | null;
   onMark: () => void;
   onUnmark?: () => void;
   className?: string;
@@ -36,6 +38,7 @@ export function YourMarkCard({
   errorMessage = null,
   timeDisplay = "utc",
   etdUtc,
+  unchangedSince = null,
   onMark,
   onUnmark,
   className,
@@ -49,6 +52,9 @@ export function YourMarkCard({
 
   const formattedBriefedAt = briefedAt
     ? tryFormatSinceToday(briefedAt, serverNowMs(), timeDisplay, etdUtc)
+    : null;
+  const formattedUnchanged = unchangedSince
+    ? tryFormatSinceToday(unchangedSince, serverNowMs(), timeDisplay, etdUtc)
     : null;
 
   const resolvedPendingAction: MarkPendingAction =
@@ -156,6 +162,12 @@ export function YourMarkCard({
             <span>{isMarking ? "Marking..." : "Briefed, going with this"}</span>
           </Button>
         )}
+
+        {formattedUnchanged && !isMarkedForLatest ? (
+          <p className="text-xs text-muted-foreground">
+            {`Marked at ${formattedUnchanged}. No rating changed since.`}
+          </p>
+        ) : null}
 
         {effectivePending ? (
           <div

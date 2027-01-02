@@ -9,7 +9,7 @@ import {
   focusRunLink,
   formatEtd,
 } from "@/components/aviation/activity-row";
-import { RunNotice } from "@/components/aviation/run-state";
+import { isWithoutWeather, RunNotice } from "@/components/aviation/run-state";
 import { useDeviceClock } from "@/components/aviation/staleness";
 import { RetryButton } from "@/components/retry-button";
 import { Button } from "@/components/ui/button";
@@ -82,7 +82,7 @@ function describePlaces(items: readonly BriefingJobListItem[]) {
       isRetryable:
         !seen.has(flight.id) &&
         !isAerodromeGone(job) &&
-        (isFailedRun(job) || job.state === "canceled"),
+        (isFailedRun(job) || job.state === "canceled" || isWithoutWeather(job)),
       // the backend keeps the last failed or expired run until a later one ends with a result or
       // the flight is changed
       isKept: isFailedRun(job) && !withLaterResultOrEdit.has(flight.id),
