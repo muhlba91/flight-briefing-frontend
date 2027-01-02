@@ -226,6 +226,8 @@ describe("AerodromeBlock", () => {
     );
 
     expect(screen.getByText("RWY 31L")).toBeInTheDocument();
+    // the header names the time, which the ceiling drawing does not repeat
+    expect(screen.getAllByText("ETD 0930Z")).toHaveLength(1);
     expect(screen.getByText("estimated ±7°")).toBeInTheDocument();
     expect(screen.getByText("Keep in mind")).toBeInTheDocument();
     expect(
@@ -302,7 +304,7 @@ describe("AerodromeBlock", () => {
     expect(screen.queryByText("10 pers")).not.toBeInTheDocument();
     expect(screen.queryByText("2,500 ft personal")).not.toBeInTheDocument();
     expect(screen.queryByText("1,500 ft legal RED")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
+    expect(screen.getByRole("img", { name: /^Ceiling unavailable/ })).toBeInTheDocument();
   });
 
   test("renders non-green CrosswindScale safe zone when stale, displays CAVOK on purple ceiling, and uses ceiling_display_ft for negative adjusted ceilings", () => {
@@ -466,8 +468,8 @@ describe("AerodromeBlock", () => {
       />,
     );
 
-    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
-    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/CAVOK/);
+    expect(screen.getByRole("img", { name: /^Ceiling unavailable/ })).toBeInTheDocument();
+    expect(screen.queryByTestId("ceiling-cloud-pill")).not.toBeInTheDocument();
 
     const staleGreenCavokFindings: Finding[] = [
       {

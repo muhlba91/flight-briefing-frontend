@@ -426,178 +426,185 @@ export function AerodromeBlock({
           <p className="px-4 py-3 text-sm text-muted-foreground">{emptyReason}</p>
         ) : null}
 
+        {/* one column until two can be read */}
         {showCrosswindInstrument || showCeilingInstrument ? (
-          <div
-            className={cn(
-              "mx-3.5 my-3 grid grid-cols-1 gap-3",
-              showCrosswindInstrument && showCeilingInstrument && "md:grid-cols-2 md:items-start",
-            )}
-          >
-            {showCrosswindInstrument && crosswindFinding ? (
-              <div
-                data-slot="crosswind-instrument-well"
-                className="w-full max-w-[520px] rounded-xl bg-instrument-bg p-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-sm font-bold text-foreground">
-                      {`RWY ${dialDesignator}`}
-                    </span>
-                    {isInspectingAlternateEnd && parsedCrosswind?.designator ? (
-                      <span className="rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">
-                        {`Assumed RWY ${parsedCrosswind.designator}`}
+          <div className="@container mx-3.5 my-3">
+            <div
+              className={cn(
+                "grid grid-cols-1 gap-3",
+                showCrosswindInstrument &&
+                  showCeilingInstrument &&
+                  "@min-[46rem]:grid-cols-2 @min-[46rem]:items-start",
+              )}
+            >
+              {showCrosswindInstrument && crosswindFinding ? (
+                <div
+                  data-slot="crosswind-instrument-well"
+                  className="w-full max-w-[520px] rounded-xl bg-instrument-bg p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-sm font-bold text-foreground">
+                        {`RWY ${dialDesignator}`}
                       </span>
-                    ) : (
-                      <span className="text-xs font-medium text-muted-foreground">Assumed</span>
-                    )}
-                    {dialHeadingSource === "estimated" ? (
-                      <span className="rounded-full border border-border-strong bg-card px-2 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">
-                        estimated ±7°
-                      </span>
+                      {isInspectingAlternateEnd && parsedCrosswind?.designator ? (
+                        <span className="rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">
+                          {`Assumed RWY ${parsedCrosswind.designator}`}
+                        </span>
+                      ) : (
+                        <span className="text-xs font-medium text-muted-foreground">Assumed</span>
+                      )}
+                      {dialHeadingSource === "estimated" ? (
+                        <span className="rounded-full border border-border-strong bg-card px-2 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">
+                          estimated ±7°
+                        </span>
+                      ) : null}
+                      {isCrosswindUnrated ? (
+                        <RatingChip
+                          rating={endEffective?.rating ?? "unknown"}
+                          subType={endEffective?.subType}
+                          exceedsRed={Boolean(endEffective && activeRunwayEnd?.exceeds_red)}
+                          expired={endEffective?.isStale}
+                        />
+                      ) : null}
+                    </div>
+
+                    {runwayEnds.length > 1 ? (
+                      <fieldset className="m-0 inline-flex rounded-lg border border-border-soft bg-surface-subtle p-0.5">
+                        <legend className="sr-only">Inspect runway end</legend>
+                        {runwayEnds.map((end) => {
+                          const selected = activeRunwayEnd?.designator === end.designator;
+                          return (
+                            <button
+                              key={end.designator}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => setInspectedDesignator(end.designator)}
+                              className={cn(
+                                "min-h-11 min-w-11 cursor-pointer rounded-md px-2.5 font-mono text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                                selected
+                                  ? "bg-card text-foreground shadow-xs"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {end.designator}
+                            </button>
+                          );
+                        })}
+                      </fieldset>
                     ) : null}
-                    {isCrosswindUnrated ? (
-                      <RatingChip
-                        rating={endEffective?.rating ?? "unknown"}
-                        subType={endEffective?.subType}
-                        exceedsRed={Boolean(endEffective && activeRunwayEnd?.exceeds_red)}
-                        expired={endEffective?.isStale}
+                  </div>
+
+                  {/* the scale keeps its size: the dial is above it in a narrow column */}
+                  <div className="@container">
+                    <div className="mt-2.5 flex flex-col items-center gap-3 @min-[22.5rem]:flex-row">
+                      <RunwayWindDial
+                        runwayDesignator={dialDesignator}
+                        reciprocalDesignator={dialReciprocal}
+                        runwayHeadingTrueDeg={dialHeading}
+                        windDirTrueDeg={parsedCrosswind?.windDirTrueDeg ?? null}
+                        windSpeedKt={parsedCrosswind?.windSpeedKt ?? null}
+                        isCalm={Boolean(parsedCrosswind?.isCalm)}
+                        isVariable={Boolean(parsedCrosswind?.isVariable)}
+                        varFromDeg={parsedCrosswind?.varFromDeg ?? null}
+                        varToDeg={parsedCrosswind?.varToDeg ?? null}
+                        headingSource={dialHeadingSource}
                       />
+                      <div className="w-full min-w-0 flex-1">
+                        <CrosswindScale
+                          steadyKt={scaleSteadyKt}
+                          steadyDisplayKt={scaleSteadyDisplayKt}
+                          gustKt={scaleGustKt}
+                          gustDisplayKt={scaleGustDisplayKt}
+                          personalLimitKt={effectivePersonalCrosswind}
+                          redLimitKt={effectiveRedCrosswind}
+                          pohLimitKt={effectivePohCrosswind}
+                          noAircraft={noAircraft}
+                          isStale={isGreenLost(crosswindFinding)}
+                          isUnrated={isCrosswindUnrated}
+                          isEndRated={endEffective !== null}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span className="font-mono">
+                      {[
+                        `${Math.round(dialHeading)}° T`,
+                        runwaySurface,
+                        runwayLengthM !== null ? `${runwayLengthM} m` : null,
+                      ]
+                        .filter((part): part is string => part !== null)
+                        .join(" · ")}
+                    </span>
+                    {onSelectFinding ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => onSelectFinding(crosswindFinding)}
+                        className="min-h-11 px-2 text-xs font-bold text-instrument-link hover:bg-accent hover:text-accent-foreground"
+                      >
+                        {"Raw & limits ›"}
+                      </Button>
                     ) : null}
                   </div>
-
-                  {runwayEnds.length > 1 ? (
-                    <fieldset className="m-0 inline-flex rounded-lg border border-border-soft bg-surface-subtle p-0.5">
-                      <legend className="sr-only">Inspect runway end</legend>
-                      {runwayEnds.map((end) => {
-                        const selected = activeRunwayEnd?.designator === end.designator;
-                        return (
-                          <button
-                            key={end.designator}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => setInspectedDesignator(end.designator)}
-                            className={cn(
-                              "min-h-11 min-w-11 cursor-pointer rounded-md px-2.5 font-mono text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                              selected
-                                ? "bg-card text-foreground shadow-xs"
-                                : "text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            {end.designator}
-                          </button>
-                        );
-                      })}
-                    </fieldset>
-                  ) : null}
                 </div>
+              ) : null}
 
-                <div className="mt-2.5 flex flex-col items-center gap-3 sm:flex-row">
-                  <RunwayWindDial
-                    runwayDesignator={dialDesignator}
-                    reciprocalDesignator={dialReciprocal}
-                    runwayHeadingTrueDeg={dialHeading}
-                    windDirTrueDeg={parsedCrosswind?.windDirTrueDeg ?? null}
-                    windSpeedKt={parsedCrosswind?.windSpeedKt ?? null}
-                    isCalm={Boolean(parsedCrosswind?.isCalm)}
-                    isVariable={Boolean(parsedCrosswind?.isVariable)}
-                    varFromDeg={parsedCrosswind?.varFromDeg ?? null}
-                    varToDeg={parsedCrosswind?.varToDeg ?? null}
-                    headingSource={dialHeadingSource}
-                  />
-                  <div className="w-full min-w-0 flex-1">
-                    <CrosswindScale
-                      steadyKt={scaleSteadyKt}
-                      steadyDisplayKt={scaleSteadyDisplayKt}
-                      gustKt={scaleGustKt}
-                      gustDisplayKt={scaleGustDisplayKt}
-                      personalLimitKt={effectivePersonalCrosswind}
-                      redLimitKt={effectiveRedCrosswind}
-                      pohLimitKt={effectivePohCrosswind}
-                      noAircraft={noAircraft}
-                      isStale={isGreenLost(crosswindFinding)}
-                      isUnrated={isCrosswindUnrated}
-                      isEndRated={endEffective !== null}
-                    />
+              {showCeilingInstrument && ceilingFinding && ceilingEffective?.rating ? (
+                <div
+                  data-slot="ceiling-instrument-well"
+                  className="w-full max-w-[420px] rounded-xl bg-instrument-bg p-3"
+                >
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold tracking-[0.04em] text-muted-foreground uppercase">
+                      Ceiling
+                    </span>
+                    {onSelectFinding ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => onSelectFinding(ceilingFinding)}
+                        className="min-h-11 px-2 text-xs font-bold text-instrument-link hover:bg-accent hover:text-accent-foreground"
+                      >
+                        {"Raw & limits ›"}
+                      </Button>
+                    ) : null}
                   </div>
-                </div>
-
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span className="font-mono">
-                    {[
-                      `${Math.round(dialHeading)}° T`,
-                      runwaySurface,
-                      runwayLengthM !== null ? `${runwayLengthM} m` : null,
-                    ]
-                      .filter((part): part is string => part !== null)
-                      .join(" · ")}
-                  </span>
-                  {onSelectFinding ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => onSelectFinding(crosswindFinding)}
-                      className="min-h-11 px-2 text-xs font-bold text-instrument-link hover:bg-accent hover:text-accent-foreground"
-                    >
-                      {"Raw & limits ›"}
-                    </Button>
+                  <CeilingSkyLines
+                    rating={ceilingEffective.rating}
+                    endedGreen={
+                      ceilingEffective.subType === "stale"
+                        ? "was GREEN"
+                        : ceilingEffective.isStale && ceilingEffective.rating === "green"
+                          ? "expired"
+                          : null
+                    }
+                    ceilingState={parsedCeiling?.ceilingState ?? null}
+                    ceilingFieldFt={parsedCeiling?.ceilingFieldFt ?? null}
+                    ceilingDisplayFt={parsedCeiling?.ceilingDisplayFt ?? null}
+                    baseStationFt={parsedCeiling?.baseStationFt ?? null}
+                    cloudLabel={parsedCeiling?.cloudLabel ?? null}
+                    personalLimitFt={effectivePersonalCeiling}
+                    redLimitFt={effectiveRedCeiling}
+                    tafTrendLabel={parsedCeiling?.tafTrendLabel ?? null}
+                    tafTrendRating={parsedCeiling?.tafTrendRating ?? null}
+                    isTafTrendEnded={
+                      parsedCeiling?.tafTrendRating === "green" &&
+                      (readBoolean(ceilingFinding.values, "taf_trend_ended") === true ||
+                        isGreenLost(ceilingFinding))
+                    }
+                    sourceLabel={isSourceBelow ? null : ceilingSource}
+                  />
+                  {isSourceBelow ? (
+                    <p className="mt-1 text-right font-mono text-[11px] wrap-anywhere text-muted-foreground">
+                      {ceilingSource}
+                    </p>
                   ) : null}
                 </div>
-              </div>
-            ) : null}
-
-            {showCeilingInstrument && ceilingFinding && ceilingEffective?.rating ? (
-              <div
-                data-slot="ceiling-instrument-well"
-                className="w-full max-w-[420px] rounded-xl bg-instrument-bg p-3"
-              >
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold tracking-[0.04em] text-muted-foreground uppercase">
-                    Ceiling
-                  </span>
-                  {onSelectFinding ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => onSelectFinding(ceilingFinding)}
-                      className="min-h-11 px-2 text-xs font-bold text-instrument-link hover:bg-accent hover:text-accent-foreground"
-                    >
-                      {"Raw & limits ›"}
-                    </Button>
-                  ) : null}
-                </div>
-                <CeilingSkyLines
-                  rating={ceilingEffective.rating}
-                  endedGreen={
-                    ceilingEffective.subType === "stale"
-                      ? "was GREEN"
-                      : ceilingEffective.isStale && ceilingEffective.rating === "green"
-                        ? "expired"
-                        : null
-                  }
-                  ceilingState={parsedCeiling?.ceilingState ?? null}
-                  ceilingFieldFt={parsedCeiling?.ceilingFieldFt ?? null}
-                  ceilingDisplayFt={parsedCeiling?.ceilingDisplayFt ?? null}
-                  baseStationFt={parsedCeiling?.baseStationFt ?? null}
-                  cloudLabel={parsedCeiling?.cloudLabel ?? null}
-                  personalLimitFt={effectivePersonalCeiling}
-                  redLimitFt={effectiveRedCeiling}
-                  tafTrendLabel={parsedCeiling?.tafTrendLabel ?? null}
-                  tafTrendRating={parsedCeiling?.tafTrendRating ?? null}
-                  isTafTrendEnded={
-                    parsedCeiling?.tafTrendRating === "green" &&
-                    (readBoolean(ceilingFinding.values, "taf_trend_ended") === true ||
-                      isGreenLost(ceilingFinding))
-                  }
-                  windowLabel={etaLabel}
-                  sourceLabel={isSourceBelow ? null : ceilingSource}
-                />
-                {isSourceBelow ? (
-                  <p className="mt-1 text-right font-mono text-[11px] wrap-anywhere text-muted-foreground">
-                    {ceilingSource}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </div>
         ) : null}
 

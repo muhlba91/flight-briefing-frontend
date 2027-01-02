@@ -1271,10 +1271,6 @@ export type FlightSummary = {
     auto_direction?: Direction;
     oldest_input_at?: string | null;
     /**
-     * earliest `stale_at` of the `green` check findings in the latest snapshot
-     */
-    earliest_green_stale_at?: string | null;
-    /**
      * earliest `stale_at` of the weather checks of the latest snapshot which have a rating other than `unknown`, so not of the daylight check; null when no check has a weather deadline
      */
     earliest_stale_at?: string | null;
