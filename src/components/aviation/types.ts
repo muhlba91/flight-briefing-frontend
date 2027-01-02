@@ -247,39 +247,33 @@ export function parseCrosswindValues(
   values: Record<string, unknown> | null | undefined,
 ): ParsedCrosswindValues {
   return {
-    designator: readString(values, "chosen_designator") ?? readString(values, "runway_designator"),
+    designator: readString(values, "chosen_designator"),
     reciprocal: readString(values, "reciprocal_designator"),
-    headingTrueDeg:
-      readNumber(values, "heading_true_deg") ?? readNumber(values, "runway_heading_deg"),
+    headingTrueDeg: readNumber(values, "heading_true_deg"),
     headingSource: readHeadingSource(values, "heading_source"),
     surface: readString(values, "surface"),
     lengthM: readNumber(values, "length_m"),
     steadyCrosswindKt: readNumber(values, "steady_crosswind_kt"),
-    steadyCrosswindDisplayKt:
-      readNumber(values, "steady_crosswind_display_kt") ??
-      readNumber(values, "crosswind_display_kt"),
+    steadyCrosswindDisplayKt: readNumber(values, "steady_crosswind_display_kt"),
     gustCrosswindKt: readNumber(values, "gust_crosswind_kt"),
     gustCrosswindDisplayKt: readNumber(values, "gust_crosswind_display_kt"),
     crosswindSide: readCrosswindSide(values?.crosswind_side),
     steadyHeadwindKt: readNumber(values, "steady_headwind_kt"),
-    steadyHeadwindDisplayKt:
-      readNumber(values, "steady_headwind_display_kt") ?? readNumber(values, "headwind_display_kt"),
+    steadyHeadwindDisplayKt: readNumber(values, "steady_headwind_display_kt"),
     steadyTailwindKt: readNumber(values, "steady_tailwind_kt"),
-    steadyTailwindDisplayKt:
-      readNumber(values, "steady_tailwind_display_kt") ?? readNumber(values, "tailwind_display_kt"),
+    steadyTailwindDisplayKt: readNumber(values, "steady_tailwind_display_kt"),
     gustTailwindKt: readNumber(values, "gust_tailwind_kt"),
     gustTailwindDisplayKt: readNumber(values, "gust_tailwind_display_kt"),
-    windDirTrueDeg: readNumber(values, "wind_dir_true_deg") ?? readNumber(values, "dir_true_deg"),
-    windSpeedKt: readNumber(values, "wind_speed_kt") ?? readNumber(values, "speed_kt"),
-    windGustKt: readNumber(values, "wind_gust_kt") ?? readNumber(values, "gust_kt"),
+    windDirTrueDeg: readNumber(values, "wind_dir_true_deg"),
+    windSpeedKt: readNumber(values, "wind_speed_kt"),
+    windGustKt: readNumber(values, "wind_gust_kt"),
     isCalm: readBoolean(values, "is_calm"),
     isVariable: readBoolean(values, "is_variable"),
     varFromDeg: readNumber(values, "var_from_deg"),
     varToDeg: readNumber(values, "var_to_deg"),
     personalLimitKt: readNumber(values, "personal_limit_kt"),
     redLimitKt: readNumber(values, "red_limit_kt"),
-    pohLimitKt:
-      readNumber(values, "poh_limit_kt") ?? readNumber(values, "max_demonstrated_crosswind_kt"),
+    pohLimitKt: readNumber(values, "poh_limit_kt"),
     unverifiedAircraft: readBoolean(values, "unverified_aircraft"),
     assumedReason: readString(values, "assumed_reason"),
     runwayEnds: readRunwayEnds(values, "runway_ends"),
@@ -310,20 +304,17 @@ interface ParsedCeilingValues {
   ceilingDisplayFt?: number;
   baseStationFt?: number;
   cloudLabel?: string;
-  cavok?: boolean;
   personalLimitFt?: number;
   redLimitFt?: number;
   tafTrendLabel?: string;
   tafTrendRating?: Rating;
-  windowLabel?: string;
   sourceLabel?: string;
 }
 
 export function parseCeilingValues(
   values: Record<string, unknown> | null | undefined,
 ): ParsedCeilingValues {
-  const rawCeilingFieldFt =
-    readNumber(values, "ceiling_at_field_ft") ?? readNumber(values, "ceiling_ft");
+  const rawCeilingFieldFt = readNumber(values, "ceiling_at_field_ft");
   const ceilingDisplayFt =
     readNumber(values, "ceiling_display_ft") ??
     (rawCeilingFieldFt !== undefined ? Math.max(0, rawCeilingFieldFt) : undefined);
@@ -333,13 +324,11 @@ export function parseCeilingValues(
     ceilingFieldFt: rawCeilingFieldFt ?? ceilingDisplayFt,
     ceilingDisplayFt,
     baseStationFt: readNumber(values, "base_at_station_ft"),
-    cloudLabel: readString(values, "cloud_label") ?? readString(values, "sky_group"),
-    cavok: readBoolean(values, "cavok"),
+    cloudLabel: readString(values, "cloud_label"),
     personalLimitFt: readNumber(values, "personal_limit_ft"),
     redLimitFt: readNumber(values, "red_limit_ft"),
     tafTrendLabel: readString(values, "taf_trend_label"),
     tafTrendRating: readRating(values?.taf_trend_rating),
-    windowLabel: readString(values, "window_label"),
     sourceLabel: readString(values, "source_label"),
   };
 }

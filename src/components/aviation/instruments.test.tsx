@@ -230,7 +230,6 @@ describe("CeilingSkyLines", () => {
         ceilingState="unreadable"
         ceilingFieldFt={null}
         cloudLabel="CAVOK"
-        cavok
         personalLimitFt={2500}
         redLimitFt={1500}
       />,
@@ -245,7 +244,6 @@ describe("CeilingSkyLines", () => {
         ceilingState="unavailable"
         ceilingFieldFt={null}
         cloudLabel="CAVOK"
-        cavok
         personalLimitFt={2500}
         redLimitFt={1500}
       />,
@@ -259,7 +257,6 @@ describe("CeilingSkyLines", () => {
         ceilingState="no_ceiling"
         ceilingFieldFt={null}
         cloudLabel="CAVOK"
-        cavok
         personalLimitFt={2500}
         redLimitFt={1500}
       />,
@@ -299,7 +296,6 @@ describe("CeilingSkyLines", () => {
         rating="green"
         ceilingFieldFt={null}
         cloudLabel="CAVOK"
-        cavok
         personalLimitFt={2500}
         redLimitFt={1500}
       />,

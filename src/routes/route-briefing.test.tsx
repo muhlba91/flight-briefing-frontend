@@ -639,7 +639,7 @@ describe("no GREEN where the flight may not be GREEN", () => {
               check_code: "ceiling",
               rating: "amber",
               values: {
-                ceiling_ft: 1800,
+                ceiling_at_field_ft: 1800,
                 ceiling_state: "measured",
                 taf_trend_label: "BECMG",
                 taf_trend_rating: "green",
@@ -758,7 +758,7 @@ describe("the TAF trend of a quick check", () => {
               check_code: "ceiling",
               rating: "amber",
               values: {
-                ceiling_ft: 1800,
+                ceiling_at_field_ft: 1800,
                 ceiling_state: "measured",
                 taf_trend_label: "BECMG",
                 taf_trend_rating: "green",

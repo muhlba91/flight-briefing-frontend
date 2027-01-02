@@ -9,7 +9,6 @@ interface CeilingSkyLinesProps {
   ceilingDisplayFt?: number | null;
   baseStationFt?: number | null;
   cloudLabel?: string | null;
-  cavok?: boolean;
   personalLimitFt?: number | null;
   redLimitFt?: number | null;
   tafTrendLabel?: string | null;
@@ -85,7 +84,6 @@ export function CeilingSkyLines({
   ceilingDisplayFt = null,
   baseStationFt = null,
   cloudLabel = null,
-  cavok = false,
   personalLimitFt = null,
   redLimitFt = null,
   tafTrendLabel = null,
@@ -106,7 +104,7 @@ export function CeilingSkyLines({
     displayCeilingFt !== null && baseStationFt !== null && baseStationFt !== displayCeilingFt;
   const trimmedCloudLabel = cloudLabel?.trim() || null;
   const normalizedCloudLabel = trimmedCloudLabel?.toUpperCase() ?? null;
-  const isCavok = cavok || normalizedCloudLabel === "CAVOK";
+  const isCavok = normalizedCloudLabel === "CAVOK";
 
   let primaryText: string;
   if (resolvedState === "measured" && displayCeilingFt !== null) {
