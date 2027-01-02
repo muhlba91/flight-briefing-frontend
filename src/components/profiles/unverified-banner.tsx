@@ -11,6 +11,7 @@ interface UnverifiedBannerProps {
   registration?: ReactNode;
   onReview?: () => void;
   reviewLabel?: string;
+  isReviewDisabled?: boolean;
   className?: string;
 }
 
@@ -18,6 +19,7 @@ export function UnverifiedBanner({
   registration,
   onReview,
   reviewLabel = "Review",
+  isReviewDisabled = false,
   className,
 }: UnverifiedBannerProps) {
   return (
@@ -51,6 +53,7 @@ export function UnverifiedBanner({
         <Button
           type="button"
           variant="ghost"
+          disabled={isReviewDisabled}
           onClick={onReview}
           className="ml-auto min-h-11 shrink-0 gap-1 px-3 text-sm font-semibold text-primary hover:bg-accent hover:text-accent-foreground"
         >

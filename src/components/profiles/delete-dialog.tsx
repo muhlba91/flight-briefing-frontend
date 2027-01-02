@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { WriteBlockReason } from "@/components/write-block-reason";
 import {
   ApiRequestError,
   explainErrorCode,
@@ -28,6 +29,7 @@ import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 function formatTargetName(target: DeleteTarget): string {
   if (target.kind === "registration") {
@@ -73,6 +75,7 @@ function DeleteAircraftDialogBody({
 
   const reportLateFailure = useLateFailure();
   const toastId = `delete-aircraft:${target.item.id}`;
+  const writeBlock = useWriteBlock("delete");
   const deleteMutation = useSessionMutation<void, DeleteTarget>({
     changesBriefings: true,
     mutationFn: async (current) => {
@@ -173,6 +176,7 @@ function DeleteAircraftDialogBody({
         </DialogError>
       ) : null}
 
+      <WriteBlockReason id="delete-block" reason={isDeleted ? null : writeBlock} inDialog />
       <DialogFooter>
         <Button
           type="button"
@@ -187,7 +191,8 @@ function DeleteAircraftDialogBody({
           type="button"
           hidden={isDeleted}
           variant="destructive"
-          disabled={deleteMutation.isPending}
+          aria-describedby={writeBlock ? "delete-block" : undefined}
+          disabled={writeBlock !== null || deleteMutation.isPending}
           onClick={() => deleteMutation.mutate(target)}
           className="min-h-11 gap-2 font-semibold"
         >

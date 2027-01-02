@@ -8,6 +8,7 @@ import {
 } from "@/components/profiles/aircraft-status";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { Button } from "@/components/ui/button";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 interface AircraftTypesPanelProps {
   types: readonly AircraftTypeDetail[];
@@ -24,6 +25,7 @@ export function AircraftTypesPanel({
   onCreateType,
   onDeleteType,
 }: AircraftTypesPanelProps) {
+  const isBlocked = useWriteBlock("save") !== null;
   return (
     <section aria-label="Aircraft types" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -33,7 +35,13 @@ export function AircraftTypesPanel({
             POH limitations, fuel capacity, and default cruise figures.
           </p>
         </div>
-        <Button type="button" variant="outline" onClick={onCreateType} className="min-h-11 gap-1.5">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isBlocked}
+          onClick={onCreateType}
+          className="min-h-11 gap-1.5"
+        >
           <Plus className="size-4" aria-hidden="true" />
           <span>Add aircraft type</span>
         </Button>
@@ -103,6 +111,7 @@ export function AircraftTypesPanel({
                       type="button"
                       variant="outline"
                       aria-label={`Edit ${type.code}`}
+                      disabled={isBlocked}
                       onClick={() => onEditType(type)}
                       className="min-h-11 gap-1.5 px-3"
                     >
@@ -114,6 +123,7 @@ export function AircraftTypesPanel({
                       type="button"
                       variant="destructive"
                       aria-label={`Delete ${type.code}`}
+                      disabled={isBlocked}
                       onClick={() => onDeleteType({ kind: "type", item: type })}
                       className="min-h-11 min-w-11 px-3"
                     >
@@ -128,6 +138,7 @@ export function AircraftTypesPanel({
                     registration={type.code}
                     onReview={() => onReview({ kind: "type", item: type })}
                     reviewLabel="Review"
+                    isReviewDisabled={isBlocked}
                   />
                 ) : null}
               </li>

@@ -27,6 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { WriteBlockReason } from "@/components/write-block-reason";
 import {
   explainErrorCode,
   isApiErrorCode,
@@ -42,6 +43,7 @@ import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 const ROW_BADGE_LABELS: Record<ConfirmationRowKind, string> = {
   added: "Added",
@@ -260,6 +262,7 @@ function ConfirmAircraftDialogBody({
 
   const reportLateFailure = useLateFailure();
   const toastId = `confirm:${target.item.id}`;
+  const writeBlock = useWriteBlock("confirm");
   const confirmMutation = useSessionMutation<
     AircraftTypeDetail | RegistrationDetail,
     ConfirmTarget
@@ -571,6 +574,7 @@ function ConfirmAircraftDialogBody({
               <Button
                 type="button"
                 variant="outline"
+                disabled={writeBlock !== null}
                 onClick={() => {
                   onReload();
                   onClose();
@@ -592,6 +596,7 @@ function ConfirmAircraftDialogBody({
         </DialogError>
       ) : null}
 
+      <WriteBlockReason id="confirm-block" reason={writeBlock} inDialog />
       <DialogFooter>
         <Button
           type="button"
@@ -604,7 +609,8 @@ function ConfirmAircraftDialogBody({
         </Button>
         <Button
           type="button"
-          disabled={confirmMutation.isPending || isConflict || isDeleted}
+          aria-describedby={writeBlock ? "confirm-block" : undefined}
+          disabled={writeBlock !== null || confirmMutation.isPending || isConflict || isDeleted}
           onClick={() => confirmMutation.mutate(target)}
           className="min-h-11 gap-2 font-semibold"
         >

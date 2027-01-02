@@ -8,6 +8,7 @@ import { SessionStatus } from "@/components/session-status";
 import { Button } from "@/components/ui/button";
 import { sanitizeNextPath, useAuth } from "@/lib/auth";
 import { useIsOffline } from "@/lib/online";
+import { useDocumentTitle } from "@/lib/use-document-title";
 
 const AUTH_ERROR_MESSAGES = new Map<string, string>([
   ["access_denied", "Sign-in was canceled. Try again when ready."],
@@ -52,6 +53,7 @@ function readNextPath(): string | undefined {
 }
 
 export function LoginPage({ errorCode, nextPath }: { errorCode?: string; nextPath?: string }) {
+  useDocumentTitle("Sign in");
   const auth = useAuth();
   const navigate = useNavigate();
   const router = useRouter();

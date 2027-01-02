@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { FileUp, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import type { AircraftTypeDetail, PlausibilityMessage, RegistrationDetail } from "@/api";
+import { OfflineNotice } from "@/components/offline-notice";
 import {
   AircraftTypeEditorDialog,
   RegistrationEditorDialog,
@@ -11,6 +13,7 @@ import {
   type ConfirmTarget,
   type DeleteTarget,
   isRevisionUnverified,
+  REVIEW_ANY,
 } from "@/components/profiles/aircraft-status";
 import { AircraftTypesPanel } from "@/components/profiles/aircraft-types-panel";
 import { ConfirmAircraftDialog } from "@/components/profiles/confirm-dialog";
@@ -25,8 +28,9 @@ import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-import { useAuth } from "@/lib/auth";
+import { useAuth, useIsSessionExpired } from "@/lib/auth";
 import { showSessionToast } from "@/lib/error-toast";
+import { useIsOffline } from "@/lib/online";
 import { aircraftTypesQueryOptions, registrationsQueryOptions } from "@/lib/queries";
 import {
   AIRCRAFT_TYPES_QUERY_KEY,
@@ -36,11 +40,52 @@ import {
   REGISTRATIONS_QUERY_KEY,
   SETTINGS_QUERY_KEY,
 } from "@/lib/query-keys";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { useShownLoadError } from "@/lib/use-shown-load-error";
+import { useWriteBlock } from "@/lib/use-write-block";
 
-export function ProfilesPage() {
+export function ProfilesRoutePage() {
+  const { review } = useSearch({ from: "/_authenticated/profiles" });
+  const navigate = useNavigate();
+  return (
+    <ProfilesPage
+      review={review}
+      onReviewHandled={() => void navigate({ to: "/profiles", search: {}, replace: true })}
+    />
+  );
+}
+
+// that of the registration, else that of its type
+function findUnverifiedTarget(
+  id: string,
+  registrations: readonly RegistrationDetail[],
+  types: readonly AircraftTypeDetail[],
+): ConfirmTarget | null {
+  const registration = registrations.find((item) => item.id === id);
+  if (registration && isRevisionUnverified(registration.current_revision.status)) {
+    return { kind: "registration", item: registration };
+  }
+  const typeId = registration?.type_id ?? id;
+  const type = types.find((item) => item.id === typeId);
+  return type && isRevisionUnverified(type.current_revision.status)
+    ? { kind: "type", item: type }
+    : null;
+}
+
+export function ProfilesPage({
+  review,
+  onReviewHandled,
+}: {
+  // the aircraft whose revision is to be confirmed
+  review?: string;
+  onReviewHandled?: () => void;
+} = {}) {
   const auth = useAuth();
   const queryClient = useQueryClient();
+  const isOffline = useIsOffline();
+  const isSessionExpired = useIsSessionExpired();
+  const isBlocked = useWriteBlock("save") !== null;
+  useDocumentTitle("Aircraft & Profiles");
   const timeDisplay = auth.settings?.time_display ?? "utc";
 
   const [activeTab, setActiveTab] = useState("aircraft");
@@ -83,6 +128,42 @@ export function ProfilesPage() {
     return null;
   })();
 
+  // resolved once, against lists which are not being read anew
+  const areListsRead =
+    Boolean(typesQuery.data && registrationsQuery.data) &&
+    !typesQuery.isFetching &&
+    !registrationsQuery.isFetching;
+  // after a failed read nothing opens by itself, also not once a later read succeeds
+  const isListReadFailed =
+    (typesQuery.isError || registrationsQuery.isError) &&
+    !typesQuery.isFetching &&
+    !registrationsQuery.isFetching;
+  const [openedReview, setOpenedReview] = useState<string | null>(null);
+  if (review === undefined && openedReview !== null) {
+    setOpenedReview(null);
+  } else if (review !== undefined && review !== openedReview && isListReadFailed) {
+    setOpenedReview(review);
+  } else if (review !== undefined && review !== openedReview && areListsRead) {
+    setOpenedReview(review);
+    // a confirmed or unknown aircraft leaves the list
+    setConfirmTarget(
+      review === REVIEW_ANY
+        ? firstUnverifiedTarget
+        : findUnverifiedTarget(
+            review,
+            registrationsQuery.data?.items ?? [],
+            typesQuery.data?.items ?? [],
+          ),
+    );
+  }
+  const isReviewOpened = review !== undefined && review === openedReview;
+  const dropReview = useEffectEvent(() => onReviewHandled?.());
+  useEffect(() => {
+    if (isReviewOpened) {
+      dropReview();
+    }
+  }, [isReviewOpened]);
+
   const typesError = useShownLoadError(typesQuery);
   const registrationsError = useShownLoadError(registrationsQuery);
   // a failed read which is tried again keeps its message instead
@@ -108,6 +189,7 @@ export function ProfilesPage() {
         </div>
         <Button
           type="button"
+          disabled={isBlocked}
           onClick={() => setImportOpen(true)}
           className="min-h-11 gap-2 px-4 font-semibold"
         >
@@ -115,6 +197,13 @@ export function ProfilesPage() {
           <span>Import YAML / JSON</span>
         </Button>
       </header>
+
+      {isOffline && !isSessionExpired ? (
+        <OfflineNotice
+          title="Offline. Reconnect to change aircraft, minima or the pilot profile."
+          detail={hasAircraftData ? "The data shown was loaded earlier." : undefined}
+        />
+      ) : null}
 
       {firstUnverifiedTarget ? (
         <UnverifiedBanner
@@ -125,6 +214,7 @@ export function ProfilesPage() {
           }
           onReview={() => setConfirmTarget(firstUnverifiedTarget)}
           reviewLabel="Review"
+          isReviewDisabled={isBlocked}
         />
       ) : auth.hasUnverifiedAircraft && !(hasAircraftData && !aircraftError) ? (
         <div

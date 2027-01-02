@@ -304,11 +304,11 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function renderQuickCheck() {
-  const queryClient = new QueryClient({
+function renderQuickCheck(
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-
+  }),
+) {
   const rootRoute = createRootRoute({
     component: () => (
       <main>
@@ -3361,4 +3361,105 @@ describe("a read of the quick check page after the session expired", () => {
       );
     },
   );
+});
+
+describe("the aircraft of a quick check which nothing chooses", () => {
+  function serve(items: RegistrationList["items"], resolved: string | null = null) {
+    const list: RegistrationList = {
+      items,
+      resolution_source: "none",
+      preferred_inactive: false,
+    };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        if (path === "/api/me") return jsonResponse(makeMe());
+        if (path === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (path === "/api/quick-check/defaults") {
+          return jsonResponse(makeDefaults({ resolved_registration_id: resolved }));
+        }
+        if (path === "/api/aircraft/registrations") return jsonResponse(list);
+        if (path === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        return jsonResponse({ has_more: false, items: [] });
+      }),
+    });
+  }
+  const NONE = /No active aircraft, so no aircraft limits are checked/;
+  const chip = (name: RegExp) => screen.findByRole("button", { name, pressed: true });
+
+  test("is the only active one", async () => {
+    const [first, second] = makeRegistrations().items;
+    serve([first, { ...second, active: false }]);
+
+    renderQuickCheck();
+
+    expect(await chip(/ZZ-TST1/)).toBeInTheDocument();
+    expect(screen.queryByText(NONE)).not.toBeInTheDocument();
+  });
+
+  test("is none when the chosen one is not in the list", async () => {
+    const [first] = makeRegistrations().items;
+    serve([first], "00000000-0000-4000-8000-000000000099");
+
+    renderQuickCheck();
+
+    expect(await screen.findByRole("button", { name: /ZZ-TST1/ })).toBeInTheDocument();
+    expect(await chip(/No aircraft/)).toBeInTheDocument();
+  });
+
+  test("is not taken from a list which is being read again", async () => {
+    const [first] = makeRegistrations().items;
+    serve(makeRegistrations().items);
+    const answer = client.getConfig().fetch as typeof fetch;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    client.setConfig({
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        if (new URL((input as Request).url).pathname === "/api/aircraft/registrations") {
+          await held;
+        }
+        return answer(input);
+      }),
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(["registrations"], {
+      items: [first],
+      resolution_source: "none",
+      preferred_inactive: false,
+    });
+
+    renderQuickCheck(queryClient);
+    await screen.findByRole("button", { name: /ZZ-TST1/ });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await act(async () => release());
+
+    expect(await screen.findByRole("button", { name: /ZZ-TST2/ })).toBeInTheDocument();
+    expect(await chip(/No aircraft/)).toBeInTheDocument();
+  });
+
+  test("is none of several", async () => {
+    serve(makeRegistrations().items);
+
+    renderQuickCheck();
+
+    expect(await screen.findByRole("button", { name: /ZZ-TST2/ })).toBeInTheDocument();
+    expect(await chip(/No aircraft/)).toBeInTheDocument();
+  });
+
+  test("is said to be missing when there is none", async () => {
+    serve([]);
+
+    renderQuickCheck();
+
+    expect(await screen.findByText(NONE)).toHaveTextContent(
+      "No active aircraft, so no aircraft limits are checked. Add one in Aircraft & Profiles.",
+    );
+    expect(screen.getByRole("link", { name: "Add one in Aircraft & Profiles" })).toHaveAttribute(
+      "href",
+      "/profiles",
+    );
+  });
 });

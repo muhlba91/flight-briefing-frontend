@@ -315,7 +315,7 @@ describe("HomePage", () => {
     );
   });
 
-  test("shows unavailable state with the official briefing link, Not checked, advisory notice, and Retry when offline without cache", async () => {
+  test("shows unavailable state with the official briefing link, Not checked and advisory notice, without a Retry, when offline without cache", async () => {
     setOnline(false);
 
     client.setConfig({
@@ -334,7 +334,7 @@ describe("HomePage", () => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
     });
     expect(screen.queryByText("Loading flights...")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Official briefing" })).toHaveAttribute(
       "href",
       "https://briefing.example.org",
@@ -1186,16 +1186,14 @@ describe("what Home says without flights", () => {
     expect(screen.queryByText(/Please try again/)).not.toBeInTheDocument();
   });
 
-  test("disables Retry offline, where asking is not possible", async () => {
+  test("offers no Retry offline, where asking is not possible", async () => {
     setOnline(false);
     serveFlights(emptyList);
 
     renderHome();
 
-    expect(await screen.findByRole("button", { name: "Retry" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Offline. Reconnect to load your flights.");
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });
 

@@ -1002,7 +1002,10 @@ describe("after a change made on another device", () => {
         expect(screen.getByText(new RegExp(CHANGED))).toBeInTheDocument();
         expect(screen.getByText(new RegExp(UNREAD))).toBeInTheDocument();
         const loadName = read === "pends" ? "Loading..." : "Load again";
-        expect(screen.getByRole("button", { name: loadName })).toBeInTheDocument();
+        // offline nothing is offered which asks the server
+        expect(screen.queryByRole("button", { name: loadName }) === null).toBe(
+          read === "is offline",
+        );
         expect(ratings()).toBe(0);
         expect(screen.queryByText("Change since your mark")).toBeNull();
         // one notice tells of the failed read, also next to a change run, and only online as an error
@@ -1034,7 +1037,7 @@ describe("after a change made on another device", () => {
             expect(load).toBeEnabled();
             expect(screen.getByText(/Load it again\./)).toBeInTheDocument();
           } else if (read === "is offline") {
-            expect(load).toHaveAttribute("aria-disabled", "true");
+            expect(load).toBeNull();
             expect(screen.getByText(/Reconnect, then load it again\./)).toBeInTheDocument();
           } else {
             expect(screen.getByText(new RegExp(LOADING))).toBeInTheDocument();

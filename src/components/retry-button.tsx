@@ -5,10 +5,14 @@ import { Button } from "@/components/ui/button";
 import { focusMain } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
 
-// for a read: disabled while it runs and offline, where asking is not possible. It stays focusable,
-// and hands the focus to the main content when it goes away with it, so that it does not fall back
-// to the page. In a dialog, the dialog holds the focus
-export function RetryButton({
+// the retry of a read. It is not shown offline, where nothing can be asked, and is disabled while
+// the read runs. It stays focusable. When it disappears while it has the focus, the focus moves to
+// the main content, so that it does not fall back to the page. In a dialog, the dialog holds it
+export function RetryButton(props: Parameters<typeof OnlineRetryButton>[0]) {
+  return useIsOffline() ? null : <OnlineRetryButton {...props} />;
+}
+
+function OnlineRetryButton({
   isRetrying,
   onClick,
   label = "Retry",
@@ -25,8 +29,6 @@ export function RetryButton({
   variant?: "default" | "outline";
   className?: string;
 }) {
-  const isOffline = useIsOffline();
-  const isBusy = isRetrying && !isOffline;
   const buttonRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = buttonRef.current;
@@ -42,12 +44,12 @@ export function RetryButton({
       ref={buttonRef}
       type="button"
       variant={variant}
-      disabled={isBusy || isOffline || disabled}
+      disabled={isRetrying || disabled}
       focusableWhenDisabled
       onClick={onClick}
       className={cn("min-h-11 aria-disabled:opacity-50", className)}
     >
-      {isBusy ? pendingLabel : label}
+      {isRetrying ? pendingLabel : label}
     </Button>
   );
 }

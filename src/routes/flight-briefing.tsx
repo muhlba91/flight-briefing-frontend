@@ -50,6 +50,7 @@ import { WINDOW_ENDED_ADVICE } from "@/components/aviation/before-you-go-card";
 import { ExpiryMarkContext } from "@/components/aviation/rating-chip";
 import { RefreshFailureNotice } from "@/components/aviation/refresh-failure-note";
 import { SourcesBlock } from "@/components/aviation/sources-block";
+import { REVIEW_ANY } from "@/components/profiles/aircraft-status";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { RetryButton } from "@/components/retry-button";
 import { RouteAerodromeLines } from "@/components/route/route-aerodrome-lines";
@@ -79,6 +80,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { isolate } from "@/lib/bidi";
 import {
+  canCheckAgain,
   cancelBriefingRun,
   cancelFailureMessage,
   canRetryRefresh,
@@ -164,6 +166,7 @@ import {
 import { useAircraftCruise } from "@/lib/use-aircraft-cruise";
 import { useCooldown } from "@/lib/use-cooldown";
 import { useLateFailure, useWasLeft } from "@/lib/use-dialog-request";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { useLoadError } from "@/lib/use-load-error";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 
@@ -312,6 +315,7 @@ function RefetchErrorBanner({
   isFetchFailure,
   refusal,
   canRetry,
+  isRefused,
   onRetry,
 }: {
   bannerRef?: Ref<HTMLDivElement>;
@@ -325,6 +329,8 @@ function RefetchErrorBanner({
   refusal: string | null;
   // whether trying again can help
   canRetry: boolean;
+  // the account may not read the flight any more
+  isRefused: boolean;
   onRetry: () => void;
 }) {
   const cachedAge = tryFormatDataAge(cachedTimestamp, deviceNow);
@@ -338,7 +344,11 @@ function RefetchErrorBanner({
   const failure = isFetchFailure
     ? "Could not load the briefing from the server."
     : RUN_FAILED_MESSAGE;
-  const heading = `${failure} Showing cached data${ageSuffix}.`;
+  // a skewed clock says so in brackets instead of an age
+  const loadedAge = cachedAge && !ageSuffix.includes("(") ? `,${ageSuffix}` : ageSuffix;
+  const heading = isRefused
+    ? `Could not update the briefing. This account is not allowed to use the app. The data shown was loaded earlier${loadedAge}.`
+    : `${failure} Showing cached data${ageSuffix}.`;
 
   return (
     <div
@@ -636,6 +646,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     message: string;
     known: string;
     canRetry: boolean;
+    canCheck: boolean;
   } | null>(null);
   const [followedJobId, setFollowedJobId] = useState<string | null>(null);
   const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
@@ -760,6 +771,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           message: refreshFailureMessage(error),
           known,
           canRetry: canRetryRefresh(error),
+          canCheck: canCheckAgain(error),
         });
       }
     },
@@ -1068,9 +1080,19 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     }
   }, [job, isNewBriefingShown]);
 
+  const isNotFound = queryErrorIs404 || baseTrust.bannerMode === "not_found";
+  const isUnavailable = !flightQuery.data && (loadError !== null || isOffline);
+  let pageTitle = shownFlight ? formatFlightTitle(shownFlight) : null;
+  if (isNotFound) {
+    pageTitle = "Flight not found";
+  } else if (isUnavailable) {
+    pageTitle = "Briefing unavailable";
+  }
+  useDocumentTitle(pageTitle);
+
   // a delete and an edit keep their dialog, with its message or text, until it is closed
   const isDialogKept = isEditing || (deleteDialogOpen && !deleteMutation.isIdle);
-  if (!isDialogKept && (queryErrorIs404 || baseTrust.bannerMode === "not_found")) {
+  if (!isDialogKept && isNotFound) {
     return (
       <div className="flex flex-col gap-4">
         <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card">
@@ -1109,9 +1131,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       "the briefing from the server",
       isSessionExpired,
     );
-    const errorMessage = isOffline
-      ? "Device is offline and no cached briefing is stored for this flight."
-      : loadFailure.text;
+    const errorMessage = isOffline ? "Offline. Reconnect to load this briefing." : loadFailure.text;
     const failureNotChecked: AppNotCheckedItem[] = [
       {
         scope: "Briefing",
@@ -1138,7 +1158,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           </div>
           <p className="text-sm text-muted-foreground">{errorMessage}</p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {isOffline || loadFailure.canRetry ? (
+            {loadFailure.canRetry ? (
               <RetryButton
                 variant="default"
                 isRetrying={flightQuery.isFetching}
@@ -1261,6 +1281,13 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   // a failed read and a refused refresh are two causes, each with its own notice
   const isFetchFailure = baseTrust.failureSource === "fetch";
   const isReadFailed = baseTrust.bannerMode === "refresh_failed" && isFetchFailure;
+  // trying again does not help a refused account
+  const isRefused = isApiErrorCode(loadError, "account_not_allowed");
+  const reviewAircraft = () =>
+    void navigate({
+      to: "/profiles",
+      search: { review: flight.registration_id ?? REVIEW_ANY },
+    });
   // the request's own notice shows unless a banner says more; the offline banner does not say what
   // became of a request
   const isRequestNoticeShown =
@@ -1276,6 +1303,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   const canRetryRequest =
     !isAfterWindow && (requestFailure === null || Boolean(failedRequest?.canRetry));
   const canRefresh = canRetryRequest && !isAerodromeMissing;
+  const canCheck = !isAfterWindow && (requestFailure === null || Boolean(failedRequest?.canCheck));
   // the seconds stay outside the live region, so that they are not read out one by one
   const cooldownNotice = cooldown ? (
     <RunNotice
@@ -1438,7 +1466,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         onClick={handleManualRefresh}
         className="min-h-11 px-4 font-semibold"
       >
-        {(job?.state === "canceled" && job.trigger !== "edit") || !job || isAerodromeGone(job)
+        {(job?.state === "canceled" && job.trigger !== "edit") ||
+        !job ||
+        isAerodromeGone(job) ||
+        (failedRequest?.canCheck && !failedRequest.canRetry)
           ? "Check weather"
           : "Try again"}
       </Button>
@@ -1499,7 +1530,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           {cancelButton}
         </>
       );
-    } else if (canRetryRequest) {
+    } else if (canCheck) {
       actions = runAction;
     }
 
@@ -1533,13 +1564,15 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               role="alert"
               tone="error"
               title="Could not load the flight."
-              detail="Try again in a moment."
+              detail={isRefused ? explainErrorCode(loadError) : "Try again in a moment."}
               actions={
-                <RetryButton
-                  isRetrying={isRefreshRetrying}
-                  onClick={handleRetryRefresh}
-                  className="bg-background px-4 font-semibold text-foreground"
-                />
+                isRefused ? undefined : (
+                  <RetryButton
+                    isRetrying={isRefreshRetrying}
+                    onClick={handleRetryRefresh}
+                    className="bg-background px-4 font-semibold text-foreground"
+                  />
+                )
               }
             />
           ) : null}
@@ -2056,7 +2089,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               baseTrust.failureSource === "refresh" && (isCoolingDown || baseTrust.isOutdated)
             }
             refusal={bannerRefusal}
-            canRetry={isFetchFailure || canRefresh}
+            canRetry={isFetchFailure ? !isRefused : canRefresh}
+            isRefused={isFetchFailure && isRefused}
             onRetry={handleRetryRefresh}
           />
         ) : null}
@@ -2093,7 +2127,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             title={RUN_FAILED_MESSAGE}
             detail={refusal}
             actions={
-              canRetryRequest ? (
+              canRetryRequest && !isOffline ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -2171,7 +2205,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         {hasUnverifiedRef ? (
           <UnverifiedBanner
             registration={flight.registration ?? undefined}
-            onReview={() => void navigate({ to: "/profiles" })}
+            onReview={reviewAircraft}
             reviewLabel="Review"
           />
         ) : null}
@@ -2357,7 +2391,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           etdUtc={flight.etd_utc}
           aircraftRegistration={flight.registration ?? null}
           unverifiedAircraft={hasUnverifiedRef}
-          onReviewAircraft={() => void navigate({ to: "/profiles" })}
+          onReviewAircraft={reviewAircraft}
         />
 
         {dialogs}

@@ -61,12 +61,14 @@ import {
 } from "@/lib/seed-status";
 import type { TimeDisplay } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { useLoadError } from "@/lib/use-load-error";
 import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const SEARCH_DEBOUNCE_MS = 200;
 
 export function QuickCheckPage() {
+  useDocumentTitle("Quick Check");
   const auth = useAuth();
   const queryClient = useQueryClient();
   const isOffline = useIsOffline();

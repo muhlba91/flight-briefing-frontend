@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { WriteBlockReason } from "@/components/write-block-reason";
 import {
   ApiRequestError,
   explainErrorCode,
@@ -42,6 +43,7 @@ import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 export const MAX_IMPORT_BYTES = 1024 * 1024;
 
@@ -137,6 +139,7 @@ function ImportProfileDialogBody({
 
   const reportLateFailure = useLateFailure();
   const toastId = "import";
+  const writeBlock = useWriteBlock("import");
   const importMutation = useSessionMutation<
     ImportResponse,
     { kind: ImportKind; document: string; fileName: string | null }
@@ -415,6 +418,7 @@ function ImportProfileDialogBody({
             </DialogError>
           ) : null}
 
+          <WriteBlockReason id="import-block" reason={writeBlock} inDialog />
           <DialogFooter>
             <Button
               type="button"
@@ -427,8 +431,12 @@ function ImportProfileDialogBody({
             </Button>
             <Button
               type="submit"
+              aria-describedby={writeBlock ? "import-block" : undefined}
               disabled={
-                importMutation.isPending || documentText.trim().length === 0 || Boolean(fileError)
+                writeBlock !== null ||
+                importMutation.isPending ||
+                documentText.trim().length === 0 ||
+                Boolean(fileError)
               }
               className="min-h-11 gap-2 font-semibold"
             >

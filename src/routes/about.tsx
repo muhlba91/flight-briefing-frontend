@@ -7,8 +7,8 @@ import { ExternalLink } from "@/components/external-link";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { RetryButton } from "@/components/retry-button";
 import { unwrapApiResult } from "@/lib/api-client";
-import { useIsOffline } from "@/lib/online";
 import { ABOUT_QUERY_KEY } from "@/lib/query-keys";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { useLoadError } from "@/lib/use-load-error";
 
 const SECTIONS = [
@@ -44,7 +44,6 @@ function Code({ children }: { children: ReactNode }) {
 }
 
 function OperatorCard() {
-  const isOffline = useIsOffline();
   const query = useQuery({
     queryKey: ABOUT_QUERY_KEY,
     queryFn: async ({ signal }) => unwrapApiResult(await getAbout({ signal })),
@@ -66,18 +65,17 @@ function OperatorCard() {
   return (
     <Card title="Operator" level="h3">
       <p role="alert">Operator details could not be loaded.</p>
-      {isOffline ? null : (
-        <RetryButton
-          isRetrying={query.isFetching}
-          onClick={() => void query.refetch()}
-          className="self-start px-4"
-        />
-      )}
+      <RetryButton
+        isRetrying={query.isFetching}
+        onClick={() => void query.refetch()}
+        className="self-start px-4"
+      />
     </Card>
   );
 }
 
 export function AboutPage() {
+  useDocumentTitle("About");
   const hash = useRouterState({ select: (state) => state.location.hash });
 
   // also after the frame changed with the session, which renders the page anew

@@ -19,6 +19,7 @@ import { FlightListRow } from "@/components/aviation/flight-list-row";
 import { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "@/components/aviation/not-checked-card";
 import { useDeviceClock } from "@/components/aviation/staleness";
 import type { AppNotCheckedItem } from "@/components/aviation/types";
+import { REVIEW_ANY } from "@/components/profiles/aircraft-status";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
 import { RetryButton } from "@/components/retry-button";
 import {
@@ -47,6 +48,7 @@ import {
   seedStatusBadgeLabel,
 } from "@/lib/seed-status";
 import { formatDataAge, type TimeDisplay } from "@/lib/time";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { useLoadError } from "@/lib/use-load-error";
 import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 
@@ -112,6 +114,7 @@ function FlightGroupSection({
 }
 
 export function HomePage() {
+  useDocumentTitle("Flights");
   const auth = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -193,7 +196,7 @@ export function HomePage() {
   const isRefused = isApiErrorCode(loadError, "account_not_allowed");
   const failure = isRefused ? loadFailure.text : "Could not load your flights.";
   const unavailableMessage = isOffline
-    ? "Device is offline and no cached flights are stored."
+    ? "Offline. Reconnect to load your flights."
     : loadFailure.text;
 
   const unavailableNotChecked: AppNotCheckedItem[] = [
@@ -231,7 +234,7 @@ export function HomePage() {
 
       {auth.hasUnverifiedAircraft ? (
         <UnverifiedBanner
-          onReview={() => void navigate({ to: "/profiles" })}
+          onReview={() => void navigate({ to: "/profiles", search: { review: REVIEW_ANY } })}
           reviewLabel="Review"
         />
       ) : null}
@@ -269,7 +272,7 @@ export function HomePage() {
                 )}
                 <span>{unavailableMessage}</span>
               </div>
-              {isOffline || loadFailure.canRetry ? (
+              {loadFailure.canRetry ? (
                 <RetryButton isRetrying={isListRetrying} onClick={handleRetryFlights} />
               ) : null}
             </div>

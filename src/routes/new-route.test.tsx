@@ -181,6 +181,13 @@ const routeTotals = () => within(route()).getByText("Distance").closest("dl");
 const etd = () => screen.getByLabelText<HTMLInputElement>("ETD (UTC)");
 const departureDate = () => screen.getByLabelText<HTMLInputElement>("Departure date (UTC)");
 
+// with a file loaded the page asks first
+async function leaveLoaded(view: View) {
+  act(() => void view.appRouter.navigate({ to: "/" }));
+  await view.user.click(await screen.findByRole("button", { name: "Leave" }));
+  await waitFor(() => expect(view.appRouter.state.location.pathname).toBe("/"));
+}
+
 async function pick(view: View, label: string, option: string | RegExp) {
   await view.user.click(screen.getByRole("combobox", { name: label }));
   await view.user.click(await screen.findByRole("option", { name: option }));
@@ -923,7 +930,11 @@ describe("the entries which the route depends on", () => {
   });
 
   test.each<[string, Server["aircraft"], string]>([
-    ["none is chosen", [registration(PREFERRED, "ZZ-TST1")], "No times: no aircraft is chosen."],
+    [
+      "none is chosen",
+      [registration(PREFERRED, "ZZ-TST1"), registration(OTHER_AIRCRAFT, "ZZ-TST2")],
+      "No times: no aircraft is chosen.",
+    ],
     ["there is none", [], "No times: you have no active aircraft."],
   ])("does not blame a cruise speed when %s", async (_case, aircraft, text) => {
     await imported({
@@ -947,6 +958,7 @@ describe("the entries which the route depends on", () => {
 
 describe("leaving and failing", () => {
   test.each<[string, (view: View) => Promise<unknown>]>([
+    // nothing is loaded yet, so nothing is asked
     ["leaving the page", (view) => act(() => view.appRouter.navigate({ to: "/" }))],
     [
       "a user switch",
@@ -1593,7 +1605,7 @@ describe("an inactive aircraft", () => {
     const listed = view.server.aircraft;
     view.server.aircraft = listed.map((item) => ({ ...item, active: false }));
     await view.user.click(createButton());
-    await screen.findByText("Still missing: the aircraft.");
+    await screen.findByText("Add an aircraft to create the briefing.");
     await waitFor(() => expect(readsOf(view, "/api/aircraft/registrations")).toBe(2));
 
     view.server.aircraft = listed;
@@ -2415,7 +2427,7 @@ describe("a typed altitude which is not sent yet", () => {
   });
 
   test.each<[string, (view: View) => Promise<unknown>]>([
-    ["leaving the page", (view) => act(() => view.appRouter.navigate({ to: "/" }))],
+    ["leaving the page", leaveLoaded],
     [
       "a user switch",
       async (view) => {
@@ -2756,6 +2768,237 @@ describe("cruise settings picked for the aircraft of a removed .flightplan file"
       screen.getByText(
         "The route was read without your earlier cruise settings (A cruise setting is not in the type).",
       ),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("leaving with a file loaded", () => {
+  const question = () => screen.queryByRole("dialog", { name: "Leave New Route?" });
+  const cancel = () => screen.getByRole("button", { name: "Cancel" });
+  const closes = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  test("asks, and stays or leaves", async () => {
+    const view = await imported();
+
+    await view.user.click(cancel());
+
+    expect(await screen.findByRole("dialog", { name: "Leave New Route?" })).toHaveTextContent(
+      "The loaded file and your entries are lost.",
+    );
+    await view.user.click(screen.getByRole("button", { name: "Stay" }));
+    await waitFor(() => expect(question()).not.toBeInTheDocument());
+    expect(view.appRouter.state.location.pathname).toBe("/new-route");
+    expect(route()).toBeInTheDocument();
+
+    await view.user.click(cancel());
+    await view.user.click(await screen.findByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(view.appRouter.state.location.pathname).toBe("/"));
+  });
+
+  test("has the browser ask before the tab is closed or reloaded", async () => {
+    const view = await open();
+    await picker();
+    expect(closes()).toBe(false);
+
+    await choose(view);
+    await screen.findByRole("region", { name: "Route" });
+
+    expect(closes()).toBe(true);
+    view.unmount();
+    expect(closes()).toBe(false);
+  });
+
+  test("does not ask without a file", async () => {
+    const view = await open();
+    await picker();
+
+    await act(() => view.appRouter.navigate({ to: "/" }));
+
+    await waitFor(() => expect(view.appRouter.state.location.pathname).toBe("/"));
+    expect(question()).not.toBeInTheDocument();
+  });
+
+  test("does not ask on the way to the created flight", async () => {
+    const view = await imported();
+
+    await view.user.click(createButton());
+
+    await waitFor(() =>
+      expect(view.appRouter.state.location.pathname).toBe(`/flights/${ROUTE_FLIGHT_ID}`),
+    );
+    expect(question()).not.toBeInTheDocument();
+  });
+});
+
+describe("the only active aircraft", () => {
+  const only = [
+    registration(PREFERRED, "ZZ-TST1"),
+    { ...registration(OTHER_AIRCRAFT, "ZZ-TST2"), active: false },
+  ];
+
+  test("is chosen when nothing else chooses one", async () => {
+    const view = await imported({
+      aircraft: only,
+      preview: (body) =>
+        jsonResponse(body.registration_id ? makePreview() : makePreview({ aircraft: undefined })),
+    });
+
+    await waitFor(() => expect(view.previews.at(-1)?.registration_id).toBe(PREFERRED));
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    expect(screen.getByRole("combobox", { name: "Aircraft" })).toHaveTextContent("ZZ-TST1");
+    expect(view.previews).toHaveLength(2);
+  });
+
+  // the server chooses nothing, unless it is asked for an aircraft
+  const askedServer = (body: Record<string, unknown>) =>
+    jsonResponse(body.registration_id ? makePreview() : makePreview({ aircraft: undefined }));
+  const sentAircraft = (view: View, from = 0) =>
+    view.previews.slice(from).map((body) => body.registration_id);
+
+  test.each([
+    ["a second one is added", [...only.slice(0, 1), registration(OTHER_AIRCRAFT, "ZZ-TST2")]],
+    ["it is deactivated", only.map((item) => ({ ...item, active: false }))],
+  ])("no longer stands in once %s", async (_name, aircraft) => {
+    const view = await imported({ aircraft: only, preview: askedServer });
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    const sent = view.previews.length;
+
+    view.server.aircraft = aircraft;
+    await act(() => view.queryClient.invalidateQueries({ queryKey: ["registrations"] }));
+
+    await waitFor(() => expect(sentAircraft(view, sent)).toEqual([undefined]));
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Aircraft" })).toHaveTextContent(
+        "Choose an aircraft",
+      ),
+    );
+    expect(createButton()).toBeDisabled();
+  });
+
+  test("is not sent again by another try after the server refused it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = await open({
+      aircraft: only,
+      preview: (body) =>
+        body.registration_id
+          ? refused("inactive_registration", "registration_id")
+          : jsonResponse(makePreview({ aircraft: undefined })),
+    });
+    await choose(view);
+    const again = await screen.findByRole("button", { name: "Try again" });
+    const sent = view.previews.length;
+
+    await view.user.click(again);
+
+    await waitFor(() => expect(view.previews.length).toBeGreaterThan(sent));
+    expect(view.previews[sent]?.registration_id).toBeUndefined();
+  });
+
+  // the server chooses nothing, and says when the file names an aircraft which is not the pilot's
+  const namingServer = (body: Record<string, unknown>) =>
+    jsonResponse(
+      body.registration_id
+        ? makePreview()
+        : makePreview({
+            aircraft: undefined,
+            ...(body.flightplan_xml
+              ? {
+                  file_registration: "ZZ-UNK",
+                  warnings: [{ code: "unmatched_registration", message: "none" }],
+                }
+              : {}),
+          }),
+    );
+
+  test("is not chosen when the .flightplan file names another one", async () => {
+    const view = await open({ aircraft: only, preview: namingServer });
+    await choose(view, [gpx(), plan()]);
+
+    await screen.findByText(/ZZ-UNK from the \.flightplan file is not one of your active aircraft/);
+    await waitFor(() => expect(view.reads).toContain("/api/aircraft/registrations"));
+
+    expect(screen.getByRole("combobox", { name: "Aircraft" })).toHaveTextContent(
+      "Choose an aircraft",
+    );
+    expect(createButton()).toBeDisabled();
+    expect(view.previews.map((body) => body.registration_id)).toEqual([undefined]);
+  });
+
+  test.each([
+    ["an added .flightplan file", [plan()]],
+    ["other files", [gpx("<other/>"), plan()]],
+  ])("leaves the choice to %s, which names another one", async (_name, files) => {
+    const view = await imported({ aircraft: only, preview: namingServer });
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    const sent = view.previews.length;
+
+    await choose(view, files);
+
+    await screen.findByText(/ZZ-UNK from the \.flightplan file is not one of your active aircraft/);
+    expect(view.previews.slice(sent).map((body) => body.registration_id)).toEqual([undefined]);
+    expect(screen.getByRole("combobox", { name: "Aircraft" })).toHaveTextContent(
+      "Choose an aircraft",
+    );
+    expect(createButton()).toBeDisabled();
+  });
+
+  test("is chosen anew for other files which name none", async () => {
+    const view = await imported({ aircraft: only, preview: namingServer });
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    const sent = view.previews.length;
+
+    await choose(view, [gpx("<other/>")]);
+
+    await waitFor(() =>
+      expect(view.previews.slice(sent).map((body) => body.registration_id)).toEqual([
+        undefined,
+        PREFERRED,
+      ]),
+    );
+    await waitFor(() => expect(createButton()).toBeEnabled());
+  });
+
+  test("is not taken from a list which is being read again", async () => {
+    let release = () => {};
+    const view = await open({
+      aircraft: only,
+      preview: () => jsonResponse(makePreview({ aircraft: undefined })),
+    });
+    await picker();
+    await waitFor(() => expect(view.queryClient.getQueryData(["registrations"])).toBeDefined());
+    view.server.isListBroken = true;
+    view.server.brokenList = () =>
+      new Promise<Response>((resolve) => {
+        release = () => resolve(jsonResponse({ items: [] }));
+      });
+    act(() => void view.queryClient.invalidateQueries({ queryKey: ["registrations"] }));
+
+    await choose(view);
+    await screen.findByRole("region", { name: "Route" });
+
+    expect(view.previews.map((body) => body.registration_id)).toEqual([undefined]);
+    await act(async () => release());
+    expect(view.previews.map((body) => body.registration_id)).toEqual([undefined]);
+  });
+
+  test("is asked for when there is none", async () => {
+    await imported({
+      aircraft: [],
+      preview: () => jsonResponse(withoutTimes({ aircraft: undefined })),
+    });
+
+    await waitFor(() =>
+      expect(createButton()).toHaveAccessibleDescription("Add an aircraft to create the briefing."),
+    );
+    expect(screen.getByRole("combobox", { name: "Aircraft" })).toHaveTextContent(
+      "Choose an aircraft",
+    );
+    expect(
+      screen.getByRole("link", { name: "Add one in Aircraft & Profiles" }),
     ).toBeInTheDocument();
   });
 });

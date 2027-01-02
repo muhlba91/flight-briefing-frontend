@@ -1044,7 +1044,7 @@ describe("SettingsPage requests and reads", () => {
     );
   });
 
-  test("fails a save made offline at once and never sends it later", async () => {
+  test("takes no save offline and never sends one later", async () => {
     const user = userEvent.setup();
     const state = stubApi();
     renderSettings(createQueryClient());
@@ -1056,9 +1056,7 @@ describe("SettingsPage requests and reads", () => {
     });
     await save(user);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The app is offline, so nothing was changed.",
-    );
+    expect(screen.getByRole("button", { name: "Save settings" })).toBeDisabled();
     setOnline(true, { notify: false });
     await act(async () => {
       window.dispatchEvent(new Event("online"));
@@ -1257,7 +1255,7 @@ describe("a read of the settings page which failed", () => {
   };
 
   test.each([
-    ["/api/settings", "Could not load the settings. Please try again."],
+    ["/api/settings", "Could not load the settings."],
     ["/api/aircraft/registrations", "Could not load the aircraft registrations. Please try again."],
     ["/api/aircraft/types", "Could not load the aircraft types. Please try again."],
     ["/api/station-pins", "Could not load the station pins. Please try again."],
@@ -1302,7 +1300,7 @@ describe("a read of the settings page which failed", () => {
     ["/api/station-pins", "station pins", "Loading station pins..."],
   ] as const;
 
-  test.each(neverRead)("says why %s cannot be retried offline", async (failing, subject) => {
+  test.each(neverRead)("says why %s has no Retry offline", async (failing, subject) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     client.setConfig({
       baseUrl: window.location.origin,
@@ -1319,7 +1317,7 @@ describe("a read of the settings page which failed", () => {
     act(() => setOnline(false));
 
     expect(screen.getByText(`Offline. Reconnect to load the ${subject}.`)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     act(() => setOnline(true));
   });
 
@@ -1477,5 +1475,105 @@ describe("a read of the settings page which failed", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument(),
     );
+  });
+});
+
+describe("SettingsPage which cannot send or read", () => {
+  const ABOUT = "About and Privacy";
+  const READ_ONLY = "Shown read only, as of sign-in. Nothing can be changed.";
+
+  afterEach(() => {
+    setOnline(true);
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  function serve() {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const state = { isExpired: false, isBroken: false };
+    const reads: Record<string, unknown> = {
+      "/api/me": ME,
+      "/api/settings": INITIAL_SETTINGS,
+      "/api/aircraft/registrations": REGISTRATIONS,
+      "/api/aircraft/types": makeTypes(),
+      "/api/station-pins": STATION_PINS,
+    };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        if (state.isExpired) {
+          return jsonResponse({ message: "expired" }, 401);
+        }
+        return state.isBroken && path === "/api/settings"
+          ? jsonResponse({ message: "boom" }, 400)
+          : jsonResponse(reads[path]);
+      }),
+    });
+    return state;
+  }
+
+  const save = () => screen.getByRole("button", { name: "Save settings" });
+
+  test("disables only Save offline, and says why", async () => {
+    serve();
+    renderSettings();
+    await screen.findByText("Valley station");
+
+    act(() => setOnline(false));
+
+    expect(screen.getByText("Offline. Reconnect to save settings.")).toBeInTheDocument();
+    expect(screen.getByText("The settings shown were loaded earlier.")).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+    expect(save()).toHaveAccessibleDescription("Reconnect to save.");
+    expect(screen.getByLabelText("Display name")).toBeEnabled();
+  });
+
+  test("disables Save after the session expired, without an offline notice", async () => {
+    const state = serve();
+    const { queryClient } = renderSettings();
+    await screen.findByText("Valley station");
+    state.isExpired = true;
+
+    await act(() => queryClient.invalidateQueries());
+
+    await waitFor(() => expect(save()).toBeDisabled());
+    expect(save()).toHaveAccessibleDescription("Sign in again to save.");
+    expect(screen.queryByText("Offline. Reconnect to save settings.")).not.toBeInTheDocument();
+  });
+
+  test("shows settings which cannot be read as of sign-in, read only", async () => {
+    const state = serve();
+    state.isBroken = true;
+    renderSettings();
+
+    expect(await screen.findByLabelText("Display name")).toHaveValue("Test Pilot");
+    expect(screen.getByLabelText("Display name")).toBeDisabled();
+    expect(save()).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load the settings.");
+    expect(screen.getByText(READ_ONLY)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByRole("link", { name: ABOUT })).toBeInTheDocument();
+
+    state.isBroken = false;
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Display name")).toBeEnabled());
+    expect(screen.queryByText(READ_ONLY)).not.toBeInTheDocument();
+  });
+
+  test("shows settings which were never read offline, without a Retry", async () => {
+    const state = serve();
+    state.isBroken = true;
+    renderSettings();
+    await screen.findByText(READ_ONLY);
+
+    act(() => setOnline(false));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Offline. Reconnect to load the settings.");
+    expect(screen.getByText(READ_ONLY)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Display name")).toBeDisabled();
+    expect(screen.getByRole("link", { name: ABOUT })).toBeInTheDocument();
   });
 });
