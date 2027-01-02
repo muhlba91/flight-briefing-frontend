@@ -472,6 +472,7 @@ describe("ProfilesPage", () => {
       expect(within(typeDialog).getByRole("alert")).toHaveTextContent("OE-TST1");
     });
     expect(within(typeDialog).getByRole("alert")).toHaveTextContent("OE-TST2");
+    expect(within(typeDialog).getByRole("alert").closest('[data-slot="dialog-body"]')).toBeNull();
     expect(within(typeDialog).getByRole("alert")).toHaveTextContent(
       "Cannot delete this aircraft type while registrations still reference it.",
     );

@@ -11,6 +11,7 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -97,6 +98,13 @@ function lateRejectionMessage(name: string): string {
   return `The import of ${name} was rejected, so nothing was imported. Correct it and import it again.`;
 }
 
+function describeRejection({ messages }: ImportResponse): string {
+  const count = messages.filter(({ severity }) => severity === "error").length;
+  return count === 0
+    ? "Import rejected, nothing was saved."
+    : `Import rejected: ${count} ${count === 1 ? "error" : "errors"}, nothing was saved.`;
+}
+
 function ImportProfileDialogBody({
   onClose,
   onImported,
@@ -116,6 +124,8 @@ function ImportProfileDialogBody({
   const [isReading, setIsReading] = useState(false);
   const [importOutcome, setImportOutcome] = useState<ImportResponse | null>(null);
   const [genericError, setGenericError] = useState<string | null>(null);
+  const [areErrorsShown, setAreErrorsShown] = useState(false);
+  const outcomeRef = useRef<HTMLDivElement | null>(null);
 
   const clearLoadedDocument = () => {
     setIsReading(false);
@@ -134,7 +144,10 @@ function ImportProfileDialogBody({
     changesBriefings: true,
     mutationFn: async ({ kind, document }) =>
       unwrapApiResult(await createImport({ body: { kind, document } })),
-    onMutate: () => closeErrorToast(toastId),
+    onMutate: () => {
+      setAreErrorsShown(false);
+      closeErrorToast(toastId);
+    },
     onSuccess: (response, { fileName }) => {
       setGenericError(null);
       if (response.result === "ok") {
@@ -257,11 +270,7 @@ function ImportProfileDialogBody({
         </DialogDescription>
       </DialogHeader>
 
-      <form
-        onSubmit={handleSubmit}
-        noValidate
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
-      >
+      <form onSubmit={handleSubmit} noValidate className="contents">
         <LockedFields isLocked={importMutation.isPending}>
           <DialogBody className="flex flex-col gap-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -337,16 +346,11 @@ function ImportProfileDialogBody({
               </p>
             ) : null}
 
-            {genericError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {genericError}
-              </p>
-            ) : null}
-
             {importOutcome ? (
               <div
-                role={importOutcome.result === "ok" ? undefined : "alert"}
-                className="flex flex-col gap-3 rounded-xl border border-border bg-surface-subtle p-3"
+                ref={outcomeRef}
+                tabIndex={-1}
+                className="flex flex-col gap-3 rounded-xl border border-border bg-surface-subtle p-3 focus:outline-2 focus:outline-ring"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -383,6 +387,33 @@ function ImportProfileDialogBody({
               </div>
             ) : null}
           </DialogBody>
+
+          {genericError ? (
+            <DialogError>
+              <p className="font-semibold">{genericError}</p>
+            </DialogError>
+          ) : null}
+
+          {importOutcome && importOutcome.result !== "ok" ? (
+            <DialogError>
+              <p className="font-semibold">{describeRejection(importOutcome)}</p>
+              {areErrorsShown ? null : (
+                <Button
+                  type="button"
+                  variant="link"
+                  onClick={() => {
+                    // the button goes with the click, so the errors take the focus
+                    outcomeRef.current?.focus({ preventScroll: true });
+                    outcomeRef.current?.scrollIntoView?.({ block: "start" });
+                    setAreErrorsShown(true);
+                  }}
+                  className="min-h-11 self-start p-0 text-xs text-destructive underline"
+                >
+                  Show the errors
+                </Button>
+              )}
+            </DialogError>
+          ) : null}
 
           <DialogFooter>
             <Button

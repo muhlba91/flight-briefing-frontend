@@ -335,6 +335,22 @@ describe("a confirmation which fails", () => {
       headers: { "Content-Type": "application/json" },
     });
 
+  test("shows a refused confirm and Reload latest above the buttons", async () => {
+    const { confirm } = open(
+      () =>
+        new Response(JSON.stringify({ message: "no", code: "revision_not_confirmable" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+
+    await confirm();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.closest('[data-slot="dialog-body"]')).toBeNull();
+    expect(within(alert).getByRole("button", { name: "Reload latest" })).toBeInTheDocument();
+  });
+
   test("says that the aircraft no longer exists", async () => {
     const { confirm, onReload } = open(() => failure(404));
 

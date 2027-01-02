@@ -567,7 +567,11 @@ describe("a refresh of an existing briefing", () => {
 
     await view.user.click(await findButton("Refresh"));
 
-    expect(await screen.findByText(/A check is already running\./)).toBeInTheDocument();
+    const card = await screen.findByRole("region", { name: "Before you go" });
+    expect(await within(card).findByText("A check is already running.")).toBeInTheDocument();
+    expect(
+      screen.getByText(/A check is already running\./, { selector: '[data-slot="run-notice"] *' }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
@@ -582,7 +586,11 @@ describe("a refresh of an existing briefing", () => {
 
     await view.user.click(await findButton("Refresh"));
 
-    expect(await screen.findByText(/possible again in 12 s\./)).toBeInTheDocument();
+    const title = await screen.findByText("The weather was just checked.");
+    const notice = title.closest<HTMLElement>('[data-slot="run-notice"]') as HTMLElement;
+    expect(within(notice).getByText(/possible again in 12 s\./)).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Before you go" });
+    expect(within(card).getByText(/possible again in 12 s\./)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(greens(view.container)).toBeGreaterThan(0);
   });
@@ -1033,7 +1041,11 @@ describe("notices which have ended", () => {
     );
 
     await view.user.click(await findButton("Refresh"));
-    await screen.findByText(/possible again in 1 s\./);
+    const title = await screen.findByText("The weather was just checked.");
+    const notice = title.closest<HTMLElement>('[data-slot="run-notice"]') as HTMLElement;
+    expect(within(notice).getByText(/possible again in 1 s\./)).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Before you go" });
+    expect(within(card).getByText(/possible again in 1 s\./)).toBeInTheDocument();
 
     await waitFor(() => expect(screen.queryByText(/possible again/)).not.toBeInTheDocument(), {
       timeout: 3_000,
@@ -1052,7 +1064,11 @@ describe("notices which have ended", () => {
     await view.user.click(await findButton("Close"));
     await view.user.click(screen.getByRole("button", { name: "Refresh" }));
 
-    await screen.findByText(/possible again/);
+    const title = await screen.findByText("The weather was just checked.");
+    const notice = title.closest<HTMLElement>('[data-slot="run-notice"]') as HTMLElement;
+    expect(within(notice).getByText(/possible again/)).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Before you go" });
+    expect(within(card).getByText(/possible again/)).toBeInTheDocument();
     expect(screen.queryByText("Refresh canceled")).not.toBeInTheDocument();
   });
 
@@ -1856,6 +1872,21 @@ describe("offline notices", () => {
   });
 });
 
+describe("the delete dialog offline", () => {
+  afterEach(() => setOnline(true));
+
+  test("cannot delete, and says why", async () => {
+    const view = serve(detail(null, greenSnapshot()), FLIGHT_PATH);
+    await view.user.click(await findButton(`Delete ${TITLE}`));
+    const dialog = await screen.findByRole("dialog");
+
+    act(() => setOnline(false));
+
+    expect(within(dialog).getByRole("button", { name: "Delete flight" })).toBeDisabled();
+    expect(within(dialog).getByText("Reconnect to delete this flight.")).toBeInTheDocument();
+  });
+});
+
 describe("the refresh buttons", () => {
   const card = () => screen.getByRole("region", { name: "Before you go" });
 
@@ -1865,6 +1896,16 @@ describe("the refresh buttons", () => {
 
     expect(within(card()).getByRole("button", { name: "Refresh weather" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Refresh" })).toHaveAttribute("title", "Refresh");
+  });
+
+  test("say below the lower one that a check is running", async () => {
+    serve(detail(makeRun("running"), greenSnapshot()), FLIGHT_PATH);
+
+    expect(
+      await within(await screen.findByRole("region", { name: "Before you go" })).findByText(
+        "A check is already running.",
+      ),
+    ).toBeInTheDocument();
   });
 
   test("count a cooldown down and stay disabled until it ends", async () => {
@@ -1880,11 +1921,17 @@ describe("the refresh buttons", () => {
     await view.user.click(await findButton("Refresh"));
 
     const title = await screen.findByText("The weather was just checked.");
-    expect(screen.getByText("Refresh is possible again in 2 s.")).not.toHaveAttribute("role");
+    const notice = title.closest<HTMLElement>('[data-slot="run-notice"]') as HTMLElement;
+    for (const part of [notice, card()]) {
+      expect(within(part).getByText("Refresh is possible again in 2 s.")).not.toHaveAttribute(
+        "role",
+      );
+    }
     expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
     expect(within(card()).getByRole("button", { name: "Refresh weather" })).toBeDisabled();
     await waitFor(() => expect(title.closest('[data-slot="run-notice"]')).toHaveFocus());
-    await screen.findByText("Refresh is possible again in 1 s.", {}, { timeout: 2_000 });
+    await within(card()).findByText("Refresh is possible again in 1 s.", {}, { timeout: 2_000 });
+    expect(within(notice).getByText("Refresh is possible again in 1 s.")).toBeInTheDocument();
     expect(title).toHaveTextContent(/^The weather was just checked\.$/);
     await waitFor(() => expect(screen.queryByText(/possible again/)).not.toBeInTheDocument(), {
       timeout: 2_000,

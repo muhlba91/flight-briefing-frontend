@@ -11,10 +11,12 @@ function NumberField({
   inputRef,
   onBlur,
   "aria-invalid": invalid,
+  "aria-describedby": describedBy,
   ...props
 }: NumberFieldPrimitive.Root.Props & {
   onBlur?: () => void;
   "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
 }) {
   return (
     <NumberFieldPrimitive.Root data-slot="number-field" id={id} {...props}>
@@ -28,6 +30,7 @@ function NumberField({
           ref={inputRef}
           onBlur={onBlur}
           aria-invalid={invalid}
+          aria-describedby={describedBy}
           render={<Input className="min-h-11 font-mono" />}
         />
         <NumberFieldPrimitive.Increment

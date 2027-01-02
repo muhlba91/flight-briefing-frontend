@@ -230,7 +230,7 @@ function DialogContent({
         data-slot="dialog-content"
         initialFocus={resolvedInitialFocus}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover p-0 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover p-0 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none has-[[data-slot=dialog-error]]:overflow-y-auto sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
@@ -278,11 +278,28 @@ function DialogBody({ className, ref, ...props }: React.ComponentProps<"div">) {
       ref={mergedRef}
       data-slot="dialog-body"
       className={cn(
-        "min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border/60 px-4 py-4",
+        "min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border/60 px-4 py-4 has-[~[data-slot=dialog-error]]:min-h-28",
         className,
       )}
       {...props}
     />
+  );
+}
+
+// stands between body and footer, so that a refusal is in view however far the body is scrolled. On a
+// short screen the body keeps room for a field, and the whole dialog scrolls
+function DialogError({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div data-slot="dialog-error" className="shrink-0 border-t border-border/60 px-4 py-2.5">
+      <div
+        role="alert"
+        className={cn(
+          "flex max-h-[min(13rem,25dvh)] flex-col gap-2 overflow-y-auto rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive",
+          className,
+        )}
+        {...props}
+      />
+    </div>
   );
 }
 
@@ -339,6 +356,7 @@ export {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,

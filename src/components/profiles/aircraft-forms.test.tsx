@@ -670,3 +670,73 @@ describe("an edit of an aircraft which is gone", () => {
     expect(onReload).toHaveBeenCalled();
   });
 });
+
+describe("a save which the server refuses", () => {
+  afterEach(() => {
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  test.each([
+    [
+      "fuel.usable_l",
+      "Save aircraft type",
+      "Usable fuel (l)",
+      "Type code",
+      () => (
+        <AircraftTypeEditorDialog
+          open={true}
+          editing={makeTypeWithCompanions()}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onReload={vi.fn()}
+        />
+      ),
+    ],
+    [
+      "weight_and_balance.empty_mass_kg",
+      "Save registration",
+      "Empty mass (kg)",
+      "Registration",
+      () => (
+        <RegistrationEditorDialog
+          open={true}
+          editing={makeRegistrationWithCompanions()}
+          types={[makeTypeWithCompanions()]}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onReload={vi.fn()}
+        />
+      ),
+    ],
+  ])(
+    "shows it above the buttons and moves to the field of %s",
+    async (field, button, label, other, ui) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async () =>
+          jsonResponse(
+            {
+              message: "validation failed",
+              messages: [{ severity: "error", code: "x", field, message: "of the backend" }],
+            },
+            422,
+          ),
+        ),
+      });
+      renderWithQueryClient(ui());
+
+      await userEvent.click(screen.getByRole("button", { name: button }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.closest('[data-slot="dialog-body"]')).toBeNull();
+      await waitFor(() => expect(screen.getByLabelText(label)).toHaveFocus());
+      expect(screen.getByLabelText(label)).toHaveAttribute("aria-invalid", "true");
+
+      await userEvent.type(screen.getByLabelText(other), "X");
+
+      expect(screen.getByLabelText(other)).toHaveFocus();
+    },
+  );
+});

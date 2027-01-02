@@ -4,6 +4,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useRef } from "react";
 
 import { isApiErrorCode, isApiErrorStatus, isNotSentError } from "@/lib/api-client";
 import { inSession, readAfterProfileSave, SessionEndedError } from "@/lib/briefing-runs";
@@ -20,6 +21,15 @@ function hasChangedNothing(error: Error | null): boolean {
   );
 }
 
+// without the second argument of mutate, which the guard does not pass on, and without mutateAsync,
+// which would pass the guard
+type SessionMutationResult<TData, TVariables> =
+  UseMutationResult<TData, Error, TVariables> extends infer Result
+    ? Result extends unknown
+      ? Omit<Result, "mutate" | "mutateAsync"> & { mutate: (variables: TVariables) => void }
+      : never
+    : never;
+
 // a mutation whose answer is dropped once the session of its request has ended
 export function useSessionMutation<TData, TVariables>({
   mutationFn,
@@ -31,8 +41,10 @@ export function useSessionMutation<TData, TVariables>({
   mutationFn: (variables: TVariables) => Promise<TData>;
   // saves what a briefing is rated against: personal minima or aircraft data
   changesBriefings?: boolean;
-}): UseMutationResult<TData, Error, TVariables> {
+}): SessionMutationResult<TData, TVariables> {
   const queryClient = useQueryClient();
+  // a second tap can arrive before the button is disabled
+  const isSending = useRef(false);
   const mutation = useMutation<TData, Error, TVariables>({
     mutationFn: (variables) => inSession(mutationFn(variables)),
     onSuccess,
@@ -43,13 +55,25 @@ export function useSessionMutation<TData, TVariables>({
       }
     },
     onSettled: (_data, error) => {
+      isSending.current = false;
       if (changesBriefings && !hasChangedNothing(error)) {
         void readAfterProfileSave(queryClient);
       }
     },
   });
+  const guarded = {
+    ...mutation,
+    mutate: (variables: TVariables) => {
+      if (!isSending.current) {
+        isSending.current = true;
+        mutation.mutate(variables);
+      }
+    },
+  };
   // the next user sees no error of a request they did not make
-  return mutation.error instanceof SessionEndedError
-    ? ({ ...mutation, error: null, isError: false } as UseMutationResult<TData, Error, TVariables>)
-    : mutation;
+  return (
+    mutation.error instanceof SessionEndedError
+      ? { ...guarded, error: null, isError: false }
+      : guarded
+  ) as SessionMutationResult<TData, TVariables>;
 }

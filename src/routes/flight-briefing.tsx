@@ -2179,6 +2179,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         isSessionExpired={isSessionExpired}
         isRefreshing={isSpinning}
         isRefreshDisabled={isRefreshBlocked}
+        isRunActive={isRunActive}
+        cooldownSeconds={cooldown?.secondsLeft}
         onRefresh={handleManualRefresh}
       />
 

@@ -326,6 +326,19 @@ describe("ImportProfileDialog messages", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Reading file...");
   });
 
+  test("sums up a rejected file above the buttons and shows the errors on request", async () => {
+    const error = { severity: "error", code: "x", message: "of the backend" } as const;
+    await send({ ...answer("rejected"), messages: [error, error] });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Import rejected: 2 errors, nothing was saved.");
+    expect(alert.closest('[data-slot="dialog-body"]')).toBeNull();
+    await userEvent.click(within(alert).getByRole("button", { name: "Show the errors" }));
+
+    expect(document.activeElement).toHaveTextContent("sha256: 0123456789ab");
+    expect(screen.queryByRole("button", { name: "Show the errors" })).not.toBeInTheDocument();
+  });
+
   test("names what was imported", async () => {
     await send(answer("ok"));
 

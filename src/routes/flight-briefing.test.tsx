@@ -2461,7 +2461,8 @@ test("says that an offline delete removed nothing", async () => {
 
   await user.click(await screen.findByRole("button", { name: "Delete Quick check: LZA1" }));
   const confirm = await screen.findByRole("button", { name: "Delete flight" });
-  act(() => setOnline(false));
+  // before the event which disables the button
+  setOnline(false, { notify: false });
   await user.click(confirm);
 
   expect(
