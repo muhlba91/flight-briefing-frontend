@@ -1,27 +1,17 @@
 import type { Page } from "@playwright/test";
 
+import type { BriefingStatus } from "../src/api/types.gen.ts";
 import { makeRouteFlight, makeRouteSnapshot, ROUTE_FLIGHT_ID } from "../src/test/route.ts";
-import {
-  expect,
-  type Findings,
-  makeStubFlightDetail,
-  makeStubRun,
-  STUB_FLIGHT_ID,
-  test,
-} from "./fixtures.ts";
+import { expect, makeStubFlightDetail, makeStubRun, STUB_FLIGHT_ID, test } from "./fixtures.ts";
 import { cutTexts, overflow } from "./layout.ts";
 
+// the clock of the page and of the stubs
+const NOW = "2026-12-26T09:15:00Z";
+test.use({ stubNow: NOW });
+
 const CHANGED = "The flight was changed, so the previous briefing no longer applies.";
-const clean = { violations: [], styles: [], errors: [] };
 const NO_BRIEFING = "There is no briefing for the changed flight yet.";
 const PHONE = { width: 375, height: 812 };
-// of a test which lets the server refuse, which the browser logs
-function expectOnlyRefusals(findings: Findings) {
-  expect(findings.violations).toEqual([]);
-  expect(findings.styles).toEqual([]);
-  const other = /50[023]|401|ERR_INTERNET_DISCONNECTED|failed to (save|load)|Failed to load/i;
-  expect(findings.errors.filter((text) => !other.test(text))).toEqual([]);
-}
 
 // the tests share nothing, and so the file takes no longer than its longest one
 test.describe.configure({ mode: "parallel" });
@@ -64,7 +54,7 @@ function changedFlight(old: Flight, state: "running" | "failed" | "canceled"): F
 // serves the flight, and its status and saves from what the test sets
 async function serve(page: Page, id: string, flight: Flight, save: (server: Server) => unknown) {
   const server: Server = { flight, listed: flight, patches: [], isUnreadable: false };
-  await page.clock.setFixedTime(new Date("2026-12-26T09:15:00Z"));
+  await page.clock.setFixedTime(new Date(NOW));
   await page.route(`**/api/flights/${id}`, async (route) => {
     if (route.request().method() === "PATCH") {
       server.patches.push(route.request().postDataJSON());
@@ -91,7 +81,7 @@ async function serve(page: Page, id: string, flight: Flight, save: (server: Serv
         briefing_sequence: server.flight.briefing_sequence,
         version_floor: server.flight.version_floor,
         briefing_job: server.flight.briefing_job,
-      },
+      } satisfies BriefingStatus,
     }),
   );
   return server;
@@ -130,7 +120,7 @@ async function expectUsableDialog(page: Page) {
 
 for (const { name, viewport } of VIEWPORTS) {
   for (const { kind, id, make } of FLIGHTS) {
-    test(`changes a ${kind} on the ${name} up to the new briefing`, async ({ page, findings }) => {
+    test(`changes a ${kind} on the ${name} up to the new briefing`, async ({ page }) => {
       await page.setViewportSize(viewport);
       const old = make();
       const server = await serve(page, id, old, (current) => {
@@ -167,16 +157,12 @@ for (const { name, viewport } of VIEWPORTS) {
       } as unknown as Flight;
       await page.clock.runFor(10_000);
       await expect(page.getByRole("region", { name: "Briefing summary" })).toBeVisible();
-      expect(findings).toEqual(clean);
     });
   }
 }
 
 for (const { kind, id, make } of FLIGHTS) {
-  test(`says what a failed and a canceled change run of a ${kind} mean`, async ({
-    page,
-    findings,
-  }) => {
+  test(`says what a failed and a canceled change run of a ${kind} mean`, async ({ page }) => {
     await page.setViewportSize(PHONE);
     const old = make();
     const server = await serve(page, id, changedFlight(old, "failed"), () => {});
@@ -193,10 +179,13 @@ for (const { kind, id, make } of FLIGHTS) {
     await expect(page.getByText("Check canceled")).toBeVisible();
     await expect(page.getByText(NO_BRIEFING)).toBeVisible();
     await expect(retry).toBeEnabled();
-    expect(findings).toEqual(clean);
   });
 
-  test(`keeps the entries while the queue is full for a ${kind}`, async ({ page, findings }) => {
+  test(`keeps the entries while the queue is full for a ${kind}`, async ({
+    page,
+    expectedErrors,
+  }) => {
+    expectedErrors.push(/status of 503/, /failed to save the flight/);
     await page.setViewportSize(PHONE);
     await serve(page, id, make(), (current) => {
       current.refusal = {
@@ -214,7 +203,6 @@ for (const { kind, id, make } of FLIGHTS) {
     );
     await expect(dialog.getByLabel("ETD (UTC)")).toHaveValue("13:00");
     await expectUsableDialog(page);
-    expectOnlyRefusals(findings);
   });
 }
 
@@ -246,8 +234,9 @@ for (const { kind, id, list, nav, green, named } of VIEWS) {
   test(`says why a save of a ${kind} is not possible or not sure`, async ({
     page,
     context,
-    findings,
+    expectedErrors,
   }) => {
+    expectedErrors.push(/status of (401|50[02])/, /failed to (save|load) the flight/);
     const server = await serve(page, id, green(), () => {});
     const greens = page.locator('[data-rating="green"]');
     const dialog = await openDialog(page, id);
@@ -273,13 +262,13 @@ for (const { kind, id, list, nav, green, named } of VIEWS) {
     await expect(dialog.getByRole("alert")).toContainText("nothing was saved");
     await expect(save).toBeDisabled();
     expect(server.patches).toHaveLength(2);
-    expectOnlyRefusals(findings);
   });
 
   test(`shows the new name of a ${kind}, and a change elsewhere without the old rating`, async ({
     page,
-    findings,
+    expectedErrors,
   }) => {
+    expectedErrors.push(/status of 500/, /failed to load (the flight briefing|flights)/);
     const server = await serve(page, id, named(), (current) => {
       current.flight = { ...current.flight, title: "Evening hop" };
     });
@@ -337,15 +326,11 @@ for (const { kind, id, list, nav, green, named } of VIEWS) {
     await changedRow.click();
     await expect(page.getByText(CHANGED)).toBeVisible();
     await expect(page.locator("[data-rating]")).toHaveCount(0);
-    expectOnlyRefusals(findings);
   });
 }
 
 // the aircraft and alternate changes of each kind in one page, so that the file stays as fast
-test("changes the aircraft, and changes and removes the alternate of a route", async ({
-  page,
-  findings,
-}) => {
+test("changes the aircraft, and changes and removes the alternate of a route", async ({ page }) => {
   const old = makeRouteFlight();
   const server = await serve(page, ROUTE_FLIGHT_ID, old, () => {});
   const dialog = await openDialog(page, ROUTE_FLIGHT_ID);
@@ -366,12 +351,10 @@ test("changes the aircraft, and changes and removes the alternate of a route", a
     { registration_id: "00000000-0000-4000-8000-000000000011", alternate_icao: "LZA1" },
     { alternate_icao: null },
   ]);
-  expect(findings).toEqual(clean);
 });
 
 test("changes and removes the aircraft of a quick check, which has no alternate", async ({
   page,
-  findings,
 }) => {
   const old = makeStubFlightDetail({ staleAt: "2099-01-01T00:00:00Z" });
   const server = await serve(page, STUB_FLIGHT_ID, old, () => {});
@@ -393,5 +376,4 @@ test("changes and removes the aircraft of a quick check, which has no alternate"
   expect(server.patches).toHaveLength(2);
   expect(server.patches[0]).toHaveProperty("registration_id", expect.any(String));
   expect(server.patches[1]).toEqual({ registration_id: null });
-  expect(findings).toEqual(clean);
 });

@@ -11,7 +11,7 @@ import { overflow } from "./layout.ts";
 const PHONE = { width: 375, height: 812 };
 const NAME = "Christmas flight to the synthetic alpha airfield";
 
-test("shows a new name on the page, the list and the activity view", async ({ page, findings }) => {
+test("shows a new name on the page, the list and the activity view", async ({ page }) => {
   // the stubbed runs belong to other flights
   const [run] = makeStubActivity().slice(-1);
   let title = "Quick check: LZA1";
@@ -38,7 +38,6 @@ test("shows a new name on the page, the list and the activity view", async ({ pa
   await expect(page.getByRole("link", { name: /Evening hop/ })).toBeVisible();
   await navigation.getByRole("link", { name: "Activity" }).click();
   await expect(page.getByRole("link", { name: /Evening hop/ })).toBeVisible();
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
 test("drops the draft when it is opened again while closing", async ({ page }) => {
@@ -70,7 +69,7 @@ for (const [name, direction, hasExceedsRed] of [
   ["PURPLE · incomplete", { rating: "purple", sub_type: "incomplete" }, false],
   ["the exceeds-red mark", { rating: "purple", sub_type: "judgement" }, true],
 ] as const) {
-  test(`fits the header of a phone next to ${name}`, async ({ page, findings }) => {
+  test(`fits the header of a phone next to ${name}`, async ({ page }) => {
     await page.setViewportSize(PHONE);
     const flight = makeStubFlightDetail({ staleAt: "2099-01-01T00:00:00Z" });
     const fetchedAt = new Date(Date.now() - 60_000).toISOString();
@@ -121,6 +120,5 @@ for (const [name, direction, hasExceedsRed] of [
 
     await header.getByRole("button", { name: /^Edit / }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
-    expect(findings).toEqual({ violations: [], styles: [], errors: [] });
   });
 }

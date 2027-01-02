@@ -33,7 +33,12 @@ for (const [name, viewport] of [
   ["phone", PHONE],
   ["desktop", DESKTOP],
 ] as const) {
-  test(`lists the runs and retries one on a ${name}`, async ({ page, findings }) => {
+  test(`lists the runs and retries one on a ${name}`, async ({
+    page,
+    findings,
+    expectedErrors,
+  }) => {
+    expectedErrors.push(/status of 503/, /failed to refresh the flight briefing/);
     await page.setViewportSize(viewport);
     await page.route("**/api/flights/*/refresh", (route) =>
       route.fulfill({
@@ -65,8 +70,6 @@ for (const [name, viewport] of [
       expect.stringContaining("503"),
       expect.stringContaining("failed to refresh the flight briefing:"),
     ]);
-    expect(findings.violations).toEqual([]);
-    expect(findings.styles).toEqual([]);
   });
 }
 
@@ -80,7 +83,7 @@ test("puts Details next to the count on a desktop", async ({ page }) => {
   expect((details?.x ?? 0) - ((count?.x ?? 0) + (count?.width ?? 0))).toBeLessThan(24);
 });
 
-test("fits a narrow phone with local time, dates and durations", async ({ page, findings }) => {
+test("fits a narrow phone with local time, dates and durations", async ({ page }) => {
   await page.setViewportSize(NARROW);
   await useLocalTime(page);
   await page.goto("/activity");
@@ -94,5 +97,4 @@ test("fits a narrow phone with local time, dates and durations", async ({ page, 
   await page.getByRole("button", { name: "Retry" }).first().click();
   const dialog = await page.getByRole("dialog").boundingBox();
   expect((dialog?.x ?? 0) + (dialog?.width ?? 0)).toBeLessThanOrEqual(NARROW.width);
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });

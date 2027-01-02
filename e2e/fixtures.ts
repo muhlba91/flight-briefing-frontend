@@ -1,11 +1,44 @@
 import { test as base, expect, type Page } from "@playwright/test";
 
-import type { BriefingStationStatus, ChangedProfile } from "../src/api/types.gen.ts";
+import type {
+  About,
+  AerodromeDetail,
+  AerodromeList,
+  AircraftTypeDetail,
+  AircraftTypeList,
+  BriefingJob,
+  BriefingJobList,
+  BriefingJobListItem,
+  BriefingJobState,
+  BriefingRunAccepted,
+  BriefingSnapshotDetail,
+  BriefingStationStatus,
+  BriefingStatus,
+  DataSource,
+  Finding,
+  FlightDetail,
+  FlightList,
+  FlightSummary,
+  Health,
+  ImportResponse,
+  MeResponse,
+  PersonalMinimaResponse,
+  PilotProfileResponse,
+  QuickCheckDefaults,
+  RegistrationDetail,
+  RegistrationList,
+  Settings,
+  StationPinList,
+  Theme,
+  TimeDisplay,
+} from "../src/api/types.gen.ts";
 
 export type Findings = {
   violations: string[];
   styles: string[];
   errors: string[];
+  // thrown and not caught, which no test may expect
+  pageErrors: string[];
 };
 
 export const STUB_CSRF_TOKEN = "stub-e2e-csrf-token";
@@ -15,6 +48,27 @@ let stubNowMs: number | null = null;
 
 function nowMs() {
   return stubNowMs ?? Date.now();
+}
+
+// minutes from the time of the stubs, on a full minute
+function stubTime(minutes: number) {
+  const minute = Math.floor(nowMs() / 60_000) + minutes;
+  return new Date(minute * 60_000).toISOString().replace(".000Z", "Z");
+}
+
+// as in a report and in a sentence of the backend, such as 0900Z
+function zulu(time: string) {
+  return `${time.slice(11, 13)}${time.slice(14, 16)}Z`;
+}
+
+// the backend's end of the GREEN of a briefing: its earliest green check
+export function earliestGreenStaleAt(findings: Finding[]) {
+  const ends = findings.flatMap((finding) =>
+    finding.kind === "check" && finding.rating === "green" && finding.stale_at
+      ? [finding.stale_at]
+      : [],
+  );
+  return ends.sort()[0] ?? null;
 }
 
 const UPCOMING_ETD_AHEAD_MS = 3 * 3_600_000;
@@ -29,23 +83,7 @@ export function summaryRating(page: Page) {
   return page.getByRole("region", { name: "Briefing summary" }).locator("[data-rating]").first();
 }
 
-export const STUB_SETTINGS: {
-  display_name: string | null;
-  units: {
-    distance: string;
-    altitude: string;
-    wind: string;
-    mass: string;
-    fuel: string;
-    temperature: string;
-  };
-  time_display: string;
-  theme: string;
-  preferred_registration_id: string | null;
-  etd_before_min_default: number | null;
-  etd_after_min_default: number | null;
-  official_briefing_url: string | null;
-} = {
+export const STUB_SETTINGS: Settings = {
   display_name: "Test Pilot",
   units: {
     distance: "nm",
@@ -74,7 +112,7 @@ export const STUB_ME = {
   default_seed_valid_from: "2026-12-01",
   default_seed_valid_to: "2999-12-31",
   default_seed_status: "ok",
-};
+} satisfies MeResponse;
 
 export const STUB_AIRCRAFT_TYPES = {
   items: [
@@ -100,7 +138,7 @@ export const STUB_AIRCRAFT_TYPES = {
       messages: [],
     },
   ],
-};
+} satisfies AircraftTypeList;
 
 export function makeStubRegistrations(status: "unverified" | "confirmed" = "unverified") {
   return {
@@ -128,6 +166,7 @@ export function makeStubRegistrations(status: "unverified" | "confirmed" = "unve
         diff_from_previous: [],
         diff_from_last_confirmed: [],
         messages: [],
+        preferred_perf_options: null,
       },
       {
         id: "00000000-0000-4000-8000-000000000011",
@@ -152,13 +191,14 @@ export function makeStubRegistrations(status: "unverified" | "confirmed" = "unve
         diff_from_previous: [],
         diff_from_last_confirmed: [],
         messages: [],
+        preferred_perf_options: null,
       },
     ],
     preferred_registration_id: "00000000-0000-4000-8000-000000000010",
     resolved_registration_id: "00000000-0000-4000-8000-000000000010",
     resolution_source: "preferred",
     preferred_inactive: false,
-  };
+  } satisfies RegistrationList;
 }
 
 export const STUB_MINIMA = {
@@ -186,7 +226,7 @@ export const STUB_MINIMA = {
   },
   diff_from_previous: [],
   messages: [],
-};
+} satisfies PersonalMinimaResponse;
 
 export const STUB_PILOT = {
   id: "00000000-0000-4000-8000-000000000401",
@@ -195,7 +235,7 @@ export const STUB_PILOT = {
   data_hash: "pilot-stub-hash-1",
   created_at: "2026-12-18T09:00:00Z",
   messages: [],
-};
+} satisfies PilotProfileResponse;
 
 export const STUB_STATION_PINS = {
   items: [
@@ -207,7 +247,7 @@ export const STUB_STATION_PINS = {
       note: "Valley reference station",
     },
   ],
-};
+} satisfies StationPinList;
 
 export const STUB_FLIGHT_ID = "00000000-0000-4000-8000-000000000701";
 
@@ -248,7 +288,7 @@ export const STUB_AERODROMES = {
     expired: false,
     default_seed_status: "ok",
   },
-};
+} satisfies AerodromeList;
 
 // computed per request, so that no run of the tests passes the hour of its departure
 export function makeStubQuickCheckDefaults() {
@@ -256,7 +296,7 @@ export function makeStubQuickCheckDefaults() {
     ...QUICK_CHECK_DEFAULTS,
     // the next full hour, as from the backend: a departure which is over cannot be created
     etd_utc: new Date(Math.ceil(nowMs() / 3_600_000) * 3_600_000).toISOString(),
-  };
+  } satisfies QuickCheckDefaults;
 }
 
 const QUICK_CHECK_DEFAULTS = {
@@ -268,21 +308,21 @@ const QUICK_CHECK_DEFAULTS = {
   resolution_source: "last_used",
   preferred_registration_id: "00000000-0000-4000-8000-000000000010",
   preferred_inactive: false,
-};
+} satisfies Omit<QuickCheckDefaults, "etd_utc">;
 
 let stubRunSeq = 0;
 
 export function makeStubRun(
-  state: "queued" | "running" | "succeeded" | "failed" | "canceled" | "expired",
+  state: BriefingJobState,
   stations: Array<{ icao: string; status: BriefingStationStatus }> = [],
-) {
+): BriefingJob {
   // the clock of the stubs, so that the run is new and ends in 6 min
   const now = new Date(nowMs()).toISOString();
   return {
     id: `00000000-0000-4000-8000-000000000a${String(stubRunSeq++).padStart(2, "0")}`,
     trigger: "refresh",
     state,
-    error_code: null as string | null,
+    error_code: null,
     enqueued_at: now,
     started_at: null,
     finished_at: state === "queued" || state === "running" ? null : now,
@@ -292,11 +332,11 @@ export function makeStubRun(
 }
 
 export function makeStubStatus(
-  job: ReturnType<typeof makeStubRun>,
+  job: BriefingJob,
   latestSnapshotId: string | null,
   refreshFailed = false,
   sequence = 1,
-) {
+): BriefingStatus {
   return {
     flight_id: STUB_FLIGHT_ID,
     latest_snapshot_id: latestSnapshotId,
@@ -321,13 +361,15 @@ export function makeStubActivity() {
     state: Parameters<typeof makeStubRun>[0],
     title: string,
     index: number,
-    job?: Partial<ReturnType<typeof makeStubRun>>,
-  ) => ({
+    job?: Partial<BriefingJob>,
+  ): BriefingJobListItem => ({
     flight: {
       id: `00000000-0000-4000-8000-00000000071${index}`,
       title,
       target_aerodrome: "LZA1",
-      etd_utc: "2026-12-26T10:00:00Z",
+      departure: null,
+      destination: null,
+      etd_utc: stubTime(45),
       version_floor: 0,
     },
     job: { ...makeStubRun(state), ...job },
@@ -356,6 +398,8 @@ export function makeStubActivity() {
   ];
 }
 
+type StubFlight = FlightDetail & { title: string; latest_snapshot: BriefingSnapshotDetail };
+
 export function makeStubFlightDetail(options?: {
   id?: string;
   icao?: string;
@@ -364,7 +408,7 @@ export function makeStubFlightDetail(options?: {
   unverified?: boolean;
   rating?: "green" | "amber" | "unknown";
   staleAt?: string;
-}) {
+}): StubFlight {
   const id = options?.id ?? STUB_FLIGHT_ID;
   const icao = options?.icao ?? "LZA1";
   const registration = options?.registration === undefined ? "ZZ-TST1" : options.registration;
@@ -374,15 +418,17 @@ export function makeStubFlightDetail(options?: {
       : options.registrationId;
   const rating = options?.rating ?? "amber";
   const unverified = options?.unverified ?? false;
-  const staleAt = options?.staleAt ?? "2026-12-26T09:45:00Z";
+  const staleAt = options?.staleAt ?? stubTime(30);
+  const fetchedAt = stubTime(-10);
+  const issuedAt = stubTime(-15);
 
   return {
     id,
     title: `Quick check: ${icao}`,
-    description: null as string | null,
+    description: null,
     route_id: null,
     target_aerodrome: icao,
-    etd_utc: "2026-12-26T10:00:00Z",
+    etd_utc: stubTime(45),
     etd_before_min: 15,
     etd_after_min: 60,
     alternate_icao: null,
@@ -390,27 +436,21 @@ export function makeStubFlightDetail(options?: {
     registration,
     keep: false,
     keep_until: null,
-    briefed_snapshot_id: null as string | null,
-    briefed_at: null as string | null,
-    created_at: "2026-12-26T09:10:00Z",
-    updated_at: "2026-12-26T09:10:00Z",
-    briefing_job: null as ReturnType<typeof makeStubRun> | null,
+    briefed_snapshot_id: null,
+    briefed_at: null,
+    created_at: stubTime(-5),
+    updated_at: stubTime(-5),
+    briefing_job: null,
     refreshing: false,
     refresh_failed: false,
-    refresh_failure: null as { failed_at: string; error_code: string | null } | null,
-    changed_profiles: [] as ChangedProfile[],
+    refresh_failure: null,
+    changed_profiles: [],
     briefing_sequence: 1,
     version_floor: 0,
-    change_since_mark: [] as Array<{
-      subject: string;
-      check_code?: string | null;
-      label: string;
-      from: string;
-      to: string;
-    }>,
+    change_since_mark: [],
     latest_snapshot: {
       id: "00000000-0000-4000-8000-000000000801",
-      created_at: "2026-12-26T09:10:00Z",
+      created_at: stubTime(-5),
       trigger: "create",
       overall: { rating },
       auto_direction: { rating },
@@ -432,7 +472,7 @@ export function makeStubFlightDetail(options?: {
         seed_valid_from: "2026-12-01",
         seed_valid_to: "2999-12-31",
       },
-      oldest_input_at: "2026-12-26T09:05:00Z",
+      oldest_input_at: fetchedAt,
       inputs: [
         {
           id: "in-metar-lza2",
@@ -441,13 +481,15 @@ export function makeStubFlightDetail(options?: {
           station_icao: "LZA2",
           station_category: "reference",
           status: rating === "unknown" ? "failed" : "ok",
-          issued_at: "2026-12-26T09:00:00Z",
-          fetched_at: "2026-12-26T09:05:00Z",
+          issued_at: issuedAt,
+          fetched_at: fetchedAt,
           distance_nm: 6.8,
           bearing_deg: 62,
           elev_diff_ft: -63,
           payload:
-            rating === "unknown" ? null : "METAR LZA2 260900Z 04011G18KT 9999 BKN020 04/M02 Q1022",
+            rating === "unknown"
+              ? null
+              : `METAR LZA2 ${issuedAt.slice(8, 10)}${zulu(issuedAt)} 04011G18KT 9999 BKN020 04/M02 Q1022`,
         },
       ],
       findings:
@@ -568,10 +610,10 @@ export function makeStubFlightDetail(options?: {
                 stale_at: staleAt,
                 input_ids: [],
                 values: {
-                  bcmt_utc: "2026-12-26T06:08:00Z",
-                  sunrise_utc: "2026-12-26T06:44:00Z",
-                  sunset_utc: "2026-12-26T15:07:00Z",
-                  ecet_utc: "2026-12-26T15:43:00Z",
+                  bcmt_utc: stubTime(-187),
+                  sunrise_utc: stubTime(-151),
+                  sunset_utc: stubTime(352),
+                  ecet_utc: stubTime(388),
                   margin_before_sunset_min: 240,
                 },
               },
@@ -592,12 +634,11 @@ export function makeStubFlightDetail(options?: {
                 subject: icao,
                 subject_role: "quick_check",
                 exceeds_red: false,
-                reason:
-                  "Report of LZB2 (8 NM), 0850Z: fog, ceiling 600 ft, temp/dewpoint spread 0.0 C, surface wind over your limit. Not part of the rating.",
+                reason: `Report of LZB2 (8 NM), ${zulu(stubTime(-25))}: fog, ceiling 600 ft, temp/dewpoint spread 0.0 C, surface wind over your limit. Not part of the rating.`,
                 values: {
                   station_icao: "LZB2",
                   distance_nm: 8,
-                  issued_at_utc: "2026-12-26T08:50:00Z",
+                  issued_at_utc: stubTime(-25),
                   closing: "not_rated",
                   conditions: [
                     "Fog",
@@ -615,12 +656,11 @@ export function makeStubFlightDetail(options?: {
                 subject: icao,
                 subject_role: "quick_check",
                 exceeds_red: false,
-                reason:
-                  "Latest report from LZD4 (12 NM), 0750Z. Thunderstorm, +TSRA, BKN030CB. Not part of the rating.",
+                reason: `Latest report from LZD4 (12 NM), ${zulu(stubTime(-85))}. Thunderstorm, +TSRA, BKN030CB. Not part of the rating.`,
                 values: {
                   station_icao: "LZD4",
                   distance_nm: 12,
-                  issued_at_utc: "2026-12-26T07:50:00Z",
+                  issued_at_utc: stubTime(-85),
                 },
                 input_ids: [],
               },
@@ -658,9 +698,9 @@ export function makeStubFlightDetail(options?: {
                 name: "NOAA Aviation Weather Center",
                 url: "https://aviationweather.gov/",
                 products: ["metar"],
-                fetched_at: "2026-12-26T09:05:00Z",
+                fetched_at: fetchedAt,
                 edition: null,
-              },
+              } satisfies DataSource,
             ]),
         {
           kind: "aerodromes",
@@ -677,16 +717,14 @@ export function makeStubFlightDetail(options?: {
 
 export async function installDefaultApiStubs(page: Page) {
   const activity = makeStubActivity();
-  let settings = structuredClone(STUB_SETTINGS);
+  let settings: Settings = structuredClone(STUB_SETTINGS);
   let regStatus: "unverified" | "confirmed" = "unverified";
-  const flightStore = new Map<string, ReturnType<typeof makeStubFlightDetail>>([
-    [STUB_FLIGHT_ID, makeStubFlightDetail()],
-  ]);
+  const flightStore = new Map<string, StubFlight>([[STUB_FLIGHT_ID, makeStubFlightDetail()]]);
   let nextFlightSeq = 2;
   // results which the next status poll publishes
-  const pending = new Map<string, ReturnType<typeof makeStubFlightDetail>>();
+  const pending = new Map<string, StubFlight>();
 
-  const toSummary = (detail: ReturnType<typeof makeStubFlightDetail>) => ({
+  const toSummary = (detail: StubFlight): FlightSummary => ({
     id: detail.id,
     title: detail.title,
     route_id: detail.route_id,
@@ -715,13 +753,17 @@ export async function installDefaultApiStubs(page: Page) {
     overall: detail.latest_snapshot?.overall,
     auto_direction: detail.latest_snapshot?.auto_direction,
     oldest_input_at: detail.latest_snapshot?.oldest_input_at ?? null,
-    earliest_green_stale_at: null,
+    earliest_green_stale_at: earliestGreenStaleAt(detail.latest_snapshot?.findings ?? []),
     has_exceeds_red:
       detail.latest_snapshot?.findings.some((finding) => finding.exceeds_red) ?? false,
   });
 
-  await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok" } }));
-  await page.route("**/api/about", (route) => route.fulfill({ json: { operator_text: null } }));
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { status: "ok" } satisfies Health }),
+  );
+  await page.route("**/api/about", (route) =>
+    route.fulfill({ json: { operator_text: null } satisfies About }),
+  );
   await page.route("**/api/me", (route) =>
     route.fulfill({
       json: {
@@ -729,7 +771,7 @@ export async function installDefaultApiStubs(page: Page) {
         settings,
         preferred_registration_id: settings.preferred_registration_id,
         has_unverified_aircraft: regStatus === "unverified",
-      },
+      } satisfies MeResponse,
     }),
   );
   await page.route("**/api/settings", async (route) => {
@@ -745,10 +787,10 @@ export async function installDefaultApiStubs(page: Page) {
         next.display_name = patch.display_name === "" ? null : patch.display_name;
       }
       if ("theme" in patch && typeof patch.theme === "string") {
-        next.theme = patch.theme;
+        next.theme = patch.theme as Theme;
       }
       if ("time_display" in patch && typeof patch.time_display === "string") {
-        next.time_display = patch.time_display;
+        next.time_display = patch.time_display as TimeDisplay;
       }
       if (
         "preferred_registration_id" in patch &&
@@ -793,7 +835,7 @@ export async function installDefaultApiStubs(page: Page) {
         ],
         stations: [],
         reference: STUB_AERODROMES.reference,
-      },
+      } satisfies AerodromeDetail,
     });
   });
   await page.route("**/api/aerodromes", (route) => route.fulfill({ json: STUB_AERODROMES }));
@@ -808,7 +850,7 @@ export async function installDefaultApiStubs(page: Page) {
     if (!existing) {
       return route.fulfill({ status: 404, json: { message: "flight not found" } });
     }
-    const nextSnap = {
+    const nextSnap: BriefingSnapshotDetail = {
       ...existing.latest_snapshot,
       id: `00000000-0000-4000-8000-0000000008${String(nextFlightSeq++).padStart(2, "0")}`,
       trigger: "refresh",
@@ -836,7 +878,10 @@ export async function installDefaultApiStubs(page: Page) {
     };
     flightStore.set(id, queued);
     pending.set(id, updated);
-    return route.fulfill({ status: 202, json: { flight: queued, already_running: false } });
+    return route.fulfill({
+      status: 202,
+      json: { flight: queued, already_running: false } satisfies BriefingRunAccepted,
+    });
   });
   await page.route("**/api/flights/*/briefing-status", (route) => {
     const parts = route.request().url().split("/");
@@ -856,7 +901,7 @@ export async function installDefaultApiStubs(page: Page) {
         ...makeStubStatus(job, result.latest_snapshot?.id ?? null),
         briefing_sequence: result.briefing_sequence,
         flight_id: id,
-      },
+      } satisfies BriefingStatus,
     });
   });
   await page.route("**/api/flights/*/mark", (route) => {
@@ -924,11 +969,17 @@ export async function installDefaultApiStubs(page: Page) {
       flightStore.set(id, queued);
       // past the sequences of the run, as the backend raises it on every change
       pending.set(id, { ...created, briefing_sequence: created.briefing_sequence + 2 });
-      await route.fulfill({ status: 202, json: { flight: queued, already_running: false } });
+      await route.fulfill({
+        status: 202,
+        json: { flight: queued, already_running: false } satisfies BriefingRunAccepted,
+      });
       return;
     }
     await route.fulfill({
-      json: { items: Array.from(flightStore.values()).map(toSummary) },
+      json: {
+        items: Array.from(flightStore.values()).map(toSummary),
+        has_more: false,
+      } satisfies FlightList,
     });
   });
   await page.route("**/api/profiles/pilot", async (route) => {
@@ -939,7 +990,7 @@ export async function installDefaultApiStubs(page: Page) {
           ...STUB_PILOT,
           rev_no: 2,
           data: { home_base: body.home_base, night_vfr_privilege: body.night_vfr_privilege },
-        },
+        } satisfies PilotProfileResponse,
       });
       return;
     }
@@ -958,7 +1009,7 @@ export async function installDefaultApiStubs(page: Page) {
           previous: STUB_MINIMA.current,
           diff_from_previous: [],
           messages: [],
-        },
+        } satisfies PersonalMinimaResponse,
       });
       return;
     }
@@ -968,14 +1019,16 @@ export async function installDefaultApiStubs(page: Page) {
     route.fulfill({ json: STUB_AIRCRAFT_TYPES }),
   );
   await page.route("**/api/aircraft/types/*/revisions/*/confirm", (route) =>
-    route.fulfill({ json: STUB_AIRCRAFT_TYPES.items[0] }),
+    route.fulfill({ json: STUB_AIRCRAFT_TYPES.items[0] satisfies AircraftTypeDetail }),
   );
   await page.route("**/api/aircraft/registrations", (route) =>
     route.fulfill({ json: makeStubRegistrations(regStatus) }),
   );
   await page.route("**/api/aircraft/registrations/*/revisions/*/confirm", (route) => {
     regStatus = "confirmed";
-    return route.fulfill({ json: makeStubRegistrations("confirmed").items[0] });
+    return route.fulfill({
+      json: makeStubRegistrations("confirmed").items[0] satisfies RegistrationDetail,
+    });
   });
   await page.route("**/api/imports", (route) =>
     route.fulfill({
@@ -999,30 +1052,41 @@ export async function installDefaultApiStubs(page: Page) {
             new_value: 18,
           },
         ],
-      },
+      } satisfies ImportResponse,
     }),
   );
   await page.route("**/api/briefing-jobs**", (route) =>
-    route.fulfill({ json: { items: activity } }),
+    route.fulfill({ json: { items: activity, has_more: false } satisfies BriefingJobList }),
   );
   await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 204 }));
 }
 
-export const test = base.extend<{ findings: Findings; stubNow: string | null }>({
+export const test = base.extend<{
+  findings: Findings;
+  expectedErrors: RegExp[];
+  stubNow: string | null;
+}>({
   stubNow: [null, { option: true }],
+  // a test which provokes errors names them here
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured first parameter
+  expectedErrors: async ({}, use) => use([]),
   findings: [
-    async ({ page, stubNow }, use) => {
+    async ({ context, page, stubNow, expectedErrors }, use) => {
       stubNowMs = stubNow === null ? null : Date.parse(stubNow);
-      const findings: Findings = { violations: [], styles: [], errors: [] };
-      await page.exposeFunction("reportViolation", (text: string) =>
+      const findings: Findings = { violations: [], styles: [], errors: [], pageErrors: [] };
+      await context.exposeFunction("reportViolation", (text: string) =>
         findings.violations.push(text),
       );
-      await page.exposeFunction("reportStyle", (text: string) => findings.styles.push(text));
-      page.on("pageerror", (error) => findings.errors.push(error.message));
-      page.on("console", (message) => {
-        if (message.type() === "error") findings.errors.push(message.text());
-      });
-      await page.addInitScript(() => {
+      await context.exposeFunction("reportStyle", (text: string) => findings.styles.push(text));
+      const listen = (opened: Page) => {
+        opened.on("pageerror", (error) => findings.pageErrors.push(error.message));
+        opened.on("console", (message) => {
+          if (message.type() === "error") findings.errors.push(message.text());
+        });
+      };
+      listen(page);
+      context.on("page", listen);
+      await context.addInitScript(() => {
         const report = window as unknown as {
           reportViolation: (text: string) => void;
           reportStyle: (text: string) => void;
@@ -1041,8 +1105,19 @@ export const test = base.extend<{ findings: Findings; stubNow: string | null }>(
       });
       await installDefaultApiStubs(page);
       await use(findings);
+      // Chromium logs requests of a test which takes the browser offline, depending on their timing
+      const allowed = [/net::ERR_INTERNET_DISCONNECTED/, ...expectedErrors];
+      const errors = findings.errors.filter(
+        (text) => !allowed.some((expected) => expected.test(text)),
+      );
+      expect({ ...findings, errors }, "policy findings and errors of the test").toEqual({
+        violations: [],
+        styles: [],
+        errors: [],
+        pageErrors: [],
+      });
     },
-    // every test gets the mocked api, also one that reads no findings
+    // every test gets the mocked api and these checks, also one that reads no findings
     { auto: true },
   ],
 });

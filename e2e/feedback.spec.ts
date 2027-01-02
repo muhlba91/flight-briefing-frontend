@@ -45,7 +45,9 @@ async function expectOnScreen(page: Page, targets: Locator[]) {
 
 test("keeps the message of a failed save after a tab change until it is closed", async ({
   page,
+  expectedErrors,
 }) => {
+  expectedErrors.push(/status of 500/);
   await page.clock.install();
   const fail = await holdMinimaSave(page);
   await openMinima(page);
@@ -64,7 +66,8 @@ test("keeps the message of a failed save after a tab change until it is closed",
   await expect(message).toHaveCount(0);
 });
 
-test("gives the focus back to the field after a failed save", async ({ page }) => {
+test("gives the focus back to the field after a failed save", async ({ page, expectedErrors }) => {
+  expectedErrors.push(/status of 500/);
   const fail = await holdMinimaSave(page);
   const field = await openMinima(page);
 
@@ -84,7 +87,8 @@ test.describe("on a phone", () => {
   // the service worker would answer for the chunk which is made to fail
   test.use({ viewport: PHONE, serviceWorkers: "block" });
 
-  test("keeps the navigation usable below a message", async ({ page }) => {
+  test("keeps the navigation usable below a message", async ({ page, expectedErrors }) => {
+    expectedErrors.push(/status of 500/);
     const fail = await holdMinimaSave(page);
     await openMinima(page);
     const save = page.waitForRequest((request) => request.method() === "PUT");
@@ -112,7 +116,9 @@ test.describe("on a phone", () => {
 
   test("offers the official briefing and says at its field why a link is refused", async ({
     page,
+    expectedErrors,
   }) => {
+    expectedErrors.push(/status of 422/);
     await page.route("**/api/settings", (route) =>
       route.request().method() === "PATCH"
         ? route.fulfill({
@@ -149,7 +155,8 @@ test.describe("on a phone", () => {
     expect(await overflow(page)).toBe(0);
   });
 
-  test("fits the page which could not be loaded", async ({ page }) => {
+  test("fits the page which could not be loaded", async ({ page, expectedErrors }) => {
+    expectedErrors.push(/net::ERR_FAILED/, /dynamically imported module/);
     await page.route("**/assets/profiles-*.js", (route) => route.abort());
 
     await page.goto("/profiles");
@@ -161,7 +168,8 @@ test.describe("on a phone", () => {
     ]);
   });
 
-  test("fits the login page of an unreachable server", async ({ page }) => {
+  test("fits the login page of an unreachable server", async ({ page, expectedErrors }) => {
+    expectedErrors.push(/status of 503/);
     await page.route("**/api/me", (route) =>
       route.fulfill({ status: 503, json: { message: "Service Unavailable" } }),
     );

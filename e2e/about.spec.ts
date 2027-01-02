@@ -20,7 +20,8 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("reaches the privacy section from the sign-in card", async ({ page }) => {
+test("reaches the privacy section from the sign-in card", async ({ page, expectedErrors }) => {
+  expectedErrors.push(/status of 401/);
   await page.route("**/api/me", (route) =>
     route.fulfill({ status: 401, json: { message: "unauthorized" } }),
   );

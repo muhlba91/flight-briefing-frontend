@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 
 import { expect, test } from "./fixtures.ts";
 
-test("the app shell, the fonts and the map work offline", async ({ page, context, findings }) => {
+test("the app shell, the fonts and the map work offline", async ({ page, context }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Flights", exact: true })).toBeVisible();
   await page.evaluate(async () => {
@@ -27,11 +27,9 @@ test("the app shell, the fonts and the map work offline", async ({ page, context
   expect(loaded).toEqual([true, true]);
   await page.goto("/map");
   await expect(page.getByText("Map: ready")).toBeVisible({ timeout: 15_000 });
-  expect(findings.violations).toEqual([]);
-  expect(findings.styles).toEqual([]);
 });
 
-test("a save made offline says so and is not sent later", async ({ page, context, findings }) => {
+test("a save made offline says so and is not sent later", async ({ page, context }) => {
   let saves = 0;
   page.on("request", (request) => {
     if (request.method() === "PATCH") saves += 1;
@@ -50,7 +48,6 @@ test("a save made offline says so and is not sent later", async ({ page, context
   await context.setOffline(false);
   await reread;
   expect(saves).toBe(0);
-  expect(findings.violations).toEqual([]);
 });
 
 test("an answer whose body stalls ends at the 30 s limit", async ({ page }) => {

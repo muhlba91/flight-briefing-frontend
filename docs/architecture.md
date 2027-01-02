@@ -172,7 +172,7 @@ The policy shapes the code:
 - the service worker is registered from the bundle, not by an inline script
 - libraries that inject styles at runtime are banned in `biome.json`
 
-Lint does not see what a dependency does at runtime, so `e2e/csp.spec.ts` opens the overlays, comboboxes, a form, a toast and the map with [Playwright](https://playwright.dev) and fails on a violation of the document, a `<style>` element or a console error. Violations inside the map worker are not caught.
+Lint does not see what a dependency does at runtime, so every [Playwright](https://playwright.dev) test fails on a violation of the document, a `<style>` element, an uncaught error or a console error which it does not list in `expectedErrors`, and `e2e/csp.spec.ts` opens the overlays, comboboxes, a form, a toast and the map. Violations inside the map worker are not caught.
 
 The service worker serves cached responses with the headers they arrived with. `vite.config.ts` therefore adds a hash of the policy to every precache entry, so a change of `csp.ts` alone reaches installed clients. An open app looks for a new version every hour and when it becomes visible.
 

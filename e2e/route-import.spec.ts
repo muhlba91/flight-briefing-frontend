@@ -5,7 +5,9 @@ import { makePreview, makeRouteFlight, ROUTE_FLIGHT_ID } from "../src/test/route
 import { expect, test } from "./fixtures.ts";
 import { cutTexts, overflow } from "./layout.ts";
 
-const clean = { violations: [], styles: [], errors: [] };
+// the clock of the page and of the stubs
+const NOW = "2026-12-26T09:15:00Z";
+test.use({ stubNow: NOW });
 
 const VIEWPORTS = [
   { name: "phone", viewport: { width: 375, height: 812 } },
@@ -21,7 +23,7 @@ const upload = (name: string) => ({
 });
 
 async function choose(page: Page, answer: RoutePreview) {
-  await page.clock.setFixedTime(new Date("2026-12-26T09:15:00Z"));
+  await page.clock.setFixedTime(new Date(NOW));
   await page.route("**/api/routes/preview", (request) => request.fulfill({ json: answer }));
   await page.goto("/new-route");
   await page.getByLabel("Route file (.gpx)").setInputFiles(upload("route.gpx"));
@@ -42,10 +44,7 @@ async function expectTouchTargets(page: Page, names: string[]) {
 
 for (const { name, viewport } of VIEWPORTS) {
   for (const colorScheme of ["light", "dark"] as const) {
-    test(`imports a route on the ${name} in the ${colorScheme} theme`, async ({
-      page,
-      findings,
-    }) => {
+    test(`imports a route on the ${name} in the ${colorScheme} theme`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
       await page.route("**/api/flights", (request) =>
@@ -80,12 +79,11 @@ for (const { name, viewport } of VIEWPORTS) {
 
       await page.getByRole("button", { name: "Create briefing" }).click();
       await expect(page).toHaveURL(new RegExp(`/flights/${ROUTE_FLIGHT_ID}$`));
-      expect(findings).toEqual(clean);
     });
   }
 }
 
-test("previews a route with missing data on the phone", async ({ page, findings }) => {
+test("previews a route with missing data on the phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await choose(page, {
     ...preview,
@@ -102,10 +100,9 @@ test("previews a route with missing data on the phone", async ({ page, findings 
   await expect(page.getByText("No data for the destination")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create briefing" })).toBeDisabled();
   expect(await overflow(page)).toBe(0);
-  expect(findings).toEqual(clean);
 });
 
-test("previews a round trip on the phone", async ({ page, findings }) => {
+test("previews a round trip on the phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const home = { ...preview.departure, seq: 2 };
   await choose(page, {
@@ -118,10 +115,9 @@ test("previews a round trip on the phone", async ({ page, findings }) => {
   await expect(page.getByRole("region", { name: "Route" })).toContainText("LZA1 to LZA1 · 2 legs");
   await expect(page.getByRole("region", { name: "Route" })).toContainText("Alternate none");
   expect(await overflow(page)).toBe(0);
-  expect(findings).toEqual(clean);
 });
 
-test("shows a lone .flightplan file and both fields on the phone", async ({ page, findings }) => {
+test("shows a lone .flightplan file and both fields on the phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
   await page.getByRole("link", { name: "New route" }).click();
@@ -130,10 +126,9 @@ test("shows a lone .flightplan file and both fields on the phone", async ({ page
   await expect(page.getByRole("alert")).toContainText("Choose the .gpx file of this route.");
   await expect(page.getByRole("button", { name: "Choose the .gpx file" })).toBeVisible();
   expect(await overflow(page)).toBe(0);
-  expect(findings).toEqual(clean);
 });
 
-test("wraps long names of the import on the phone", async ({ page, findings }) => {
+test("wraps long names of the import on the phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const long = "Ynventedaerodromewithoutasinglespaceinitsveryverylongname";
   await page.route("**/api/aerodromes?*", (request) =>
@@ -156,12 +151,11 @@ test("wraps long names of the import on the phone", async ({ page, findings }) =
   await expect(option).toBeVisible();
   expect(await cutTexts(page, '[role="listbox"]'), "alternate options").toEqual([]);
   expect(await overflow(page)).toBe(0);
-  expect(findings).toEqual(clean);
 });
 
-test("asks for the last point and an altitude on a narrow phone", async ({ page, findings }) => {
+test("asks for the last point and an altitude on a narrow phone", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  await page.clock.setFixedTime(new Date("2026-12-26T09:15:00Z"));
+  await page.clock.setFixedTime(new Date(NOW));
   const [first, second] = preview.legs;
   await page.route("**/api/routes/preview", (request) => {
     const { last_point } = request.request().postDataJSON();
@@ -191,5 +185,4 @@ test("asks for the last point and an altitude on a narrow phone", async ({ page,
   await expect(create).toHaveAccessibleDescription("Still missing: the altitude.");
   await expect(page.getByLabel("Altitude for legs without one (ft)")).toBeVisible();
   expect(await overflow(page)).toBe(0);
-  expect(findings).toEqual(clean);
 });

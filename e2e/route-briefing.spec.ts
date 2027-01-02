@@ -12,7 +12,9 @@ import {
 import { expect, test } from "./fixtures.ts";
 import { cutTexts, overflow } from "./layout.ts";
 
-const clean = { violations: [], styles: [], errors: [] };
+// the clock of the page and of the stubs
+const NOW = "2026-12-26T09:15:00Z";
+test.use({ stubNow: NOW });
 
 const VIEWPORTS = [
   { name: "phone", viewport: { width: 375, height: 812 } },
@@ -20,7 +22,7 @@ const VIEWPORTS = [
 ];
 
 async function open(page: Page, flight: ReturnType<typeof makeRouteFlight>) {
-  await page.clock.setFixedTime(new Date("2026-12-26T09:15:00Z"));
+  await page.clock.setFixedTime(new Date(NOW));
   await page.route(`**/api/flights/${ROUTE_FLIGHT_ID}`, (route) => route.fulfill({ json: flight }));
   await page.goto(`/flights/${ROUTE_FLIGHT_ID}`);
   await expect(page.getByRole("heading", { level: 1, name: "Alpha - Bravo" })).toBeVisible();
@@ -51,10 +53,7 @@ function rated(direction: Direction) {
 
 for (const { name, viewport } of VIEWPORTS) {
   for (const colorScheme of ["light", "dark"] as const) {
-    test(`shows a route briefing on the ${name} in the ${colorScheme} theme`, async ({
-      page,
-      findings,
-    }) => {
+    test(`shows a route briefing on the ${name} in the ${colorScheme} theme`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
       await open(page, rated({ rating: "amber" }));
@@ -86,7 +85,6 @@ for (const { name, viewport } of VIEWPORTS) {
       const route = await page.getByRole("region", { name: "Route" }).boundingBox();
       const isBeside = (route?.x ?? 0) >= (summary?.x ?? 0) + (summary?.width ?? 0);
       expect(isBeside).toBe(name === "desktop");
-      expect(findings).toEqual(clean);
     });
   }
 }
@@ -100,7 +98,7 @@ const RATINGS: [Direction, string][] = [
 ];
 
 for (const [direction, label] of RATINGS) {
-  test(`shows a destination rated ${label}`, async ({ page, findings }) => {
+  test(`shows a destination rated ${label}`, async ({ page }) => {
     await open(page, rated(direction));
 
     await expect(page.getByRole("button", { name: /^Destination LZB2 0945Z/ })).toContainText(
@@ -109,11 +107,10 @@ for (const [direction, label] of RATINGS) {
     await expect(page.getByRole("button", { name: "Destination LZB2 Bravo" })).toContainText(
       label.slice(2),
     );
-    expect(findings).toEqual(clean);
   });
 }
 
-test("opens the last block below the sticky header on the phone", async ({ page, findings }) => {
+test("opens the last block below the sticky header on the phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await open(page, rated({ rating: "amber" }));
   const last = page.getByRole("button", { name: "Alternate LZC3 Charlie" });
@@ -128,7 +125,6 @@ test("opens the last block below the sticky header on the phone", async ({ page,
   const below = (block?.y ?? 0) - ((header?.y ?? 0) + (header?.height ?? 0));
   expect(below).toBeGreaterThanOrEqual(4);
   await expect(last).toBeInViewport();
-  expect(findings).toEqual(clean);
 });
 
 const PHONE_STATES = [
@@ -137,7 +133,7 @@ const PHONE_STATES = [
 ];
 
 for (const { name, label, exceedsRed } of PHONE_STATES) {
-  test(`shows ${name} on the phone`, async ({ page, findings }) => {
+  test(`shows ${name} on the phone`, async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     const flight = rated({ rating: "amber" });
     const snapshot = flight.latest_snapshot;
@@ -157,11 +153,10 @@ for (const { name, label, exceedsRed } of PHONE_STATES) {
       .locator('[data-split="judgement"]');
     await expect(split).toHaveCount(exceedsRed ? 1 : 0);
     expect(await overflow(page)).toBe(0);
-    expect(findings).toEqual(clean);
   });
 }
 
-test("shows an aerodrome without data on the phone", async ({ page, findings }) => {
+test("shows an aerodrome without data on the phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const flight = makeRouteFlight();
   flight.latest_snapshot = makeRouteSnapshot({
@@ -196,10 +191,9 @@ test("shows an aerodrome without data on the phone", async ({ page, findings }) 
   );
   await expect(page.locator('[data-slot="aerodrome-block"]')).toHaveCount(1);
   expect(await overflow(page)).toBe(0);
-  expect(findings).toEqual(clean);
 });
 
-test("shows both ends of a round trip", async ({ page, findings }) => {
+test("shows both ends of a round trip", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const flight = makeRouteFlight();
   if (flight.route) {
@@ -216,10 +210,9 @@ test("shows both ends of a round trip", async ({ page, findings }) => {
     "Alternate nonenot set",
   );
   expect(await overflow(page)).toBe(0);
-  expect(findings).toEqual(clean);
 });
 
-test("wraps long names without spaces on the phone", async ({ page, findings }) => {
+test("wraps long names without spaces on the phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const long = "Ynventedaerodromewithoutasinglespaceinitsveryverylongname";
   const route = makeRoute();
@@ -235,7 +228,7 @@ test("wraps long names without spaces on the phone", async ({ page, findings }) 
       not_checked: [{ item: `Weather at ${long}`, reason: "missing" }],
     }),
   });
-  await page.clock.setFixedTime(new Date("2026-12-26T09:15:00Z"));
+  await page.clock.setFixedTime(new Date(NOW));
   await page.route("**/api/flights", (request) =>
     request.fulfill({ json: { has_more: false, items: [flight] } }),
   );
@@ -279,13 +272,9 @@ test("wraps long names without spaces on the phone", async ({ page, findings }) 
   await expect(page.getByRole("region", { name: "Not checked" })).toContainText(long);
   expect(await cutTexts(page, "main"), "briefing").toEqual([]);
   expect(await overflow(page)).toBe(0);
-  expect(findings).toEqual(clean);
 });
 
-test("shows long texts of what was not checked in full on the phone", async ({
-  page,
-  findings,
-}) => {
+test("shows long texts of what was not checked in full on the phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const report =
     "TAF LZA1 260500Z 2606/2712 31006KT 9999 SCT030 BKN045 TEMPO 2610/2614 31012G24KT 4000 SHRA BKN014CB PROB40 2614/2618 TSRA=";
@@ -311,5 +300,4 @@ test("shows long texts of what was not checked in full on the phone", async ({
   expect(text?.width).toBeGreaterThan(width * 0.8);
   expect(await overflow(page)).toBe(0);
   expect(await cutTexts(page, "#not-checked")).toEqual([]);
-  expect(findings).toEqual(clean);
 });
