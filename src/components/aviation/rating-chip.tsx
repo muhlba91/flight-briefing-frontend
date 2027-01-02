@@ -137,6 +137,7 @@ export function RatingChip({
           {`${symbol} `}
           <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
           {` ${text}`}
+          <span className="sr-only">, exceeds RED limit</span>
         </>
       ) : (
         `${symbol} ${text}`
@@ -158,7 +159,7 @@ export function DirectionChip({
 
   if (isSplitJudgement) {
     const leftText = rating === "amber" ? "▲ AMBER" : "◆ PURPLE";
-    const ariaLabel = rating === "amber" ? "AMBER, judgement needed" : "PURPLE, judgement needed";
+    const ariaLabel = `${rating === "amber" ? "AMBER" : "PURPLE"}, judgement needed, exceeds RED limit`;
     const leftTone =
       rating === "amber"
         ? "bg-rating-amber-tint text-rating-amber-text"

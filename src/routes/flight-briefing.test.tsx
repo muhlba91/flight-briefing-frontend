@@ -396,10 +396,16 @@ describe("FlightBriefingPage", () => {
       '[data-slot="direction-chip"][data-split="judgement"]',
     );
     expect(splitChips).toHaveLength(2);
-    expect(splitChips[0]).toHaveAttribute("aria-label", "AMBER, judgement needed");
+    expect(splitChips[0]).toHaveAttribute(
+      "aria-label",
+      "AMBER, judgement needed, exceeds RED limit",
+    );
     expect(splitChips[0]).toHaveTextContent("▲ AMBER");
     expect(splitChips[0].querySelector("svg")).not.toBeNull();
-    expect(splitChips[1]).toHaveAttribute("aria-label", "AMBER, judgement needed");
+    expect(splitChips[1]).toHaveAttribute(
+      "aria-label",
+      "AMBER, judgement needed, exceeds RED limit",
+    );
     expect(splitChips[1]).toHaveTextContent("▲ AMBERjudgement");
     expect(splitChips[1].querySelector("svg")).not.toBeNull();
     expect(document.body.textContent).not.toContain("\u26a0");

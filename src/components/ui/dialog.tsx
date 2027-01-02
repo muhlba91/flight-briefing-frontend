@@ -240,7 +240,7 @@ function DialogContent({
           <DialogPrimitive.Close
             data-slot="dialog-close"
             render={
-              <Button variant="ghost" className="absolute top-2.5 right-2.5" size="icon-sm" />
+              <Button variant="ghost" className="absolute top-1 right-1 size-11" size="icon-sm" />
             }
           >
             <XIcon />
@@ -256,7 +256,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex shrink-0 flex-col gap-2 px-4 py-4 pr-12", className)}
+      className={cn("flex shrink-0 flex-col gap-2 px-4 py-4 pr-13", className)}
       {...props}
     />
   );

@@ -120,5 +120,13 @@ for (const [name, direction, hasExceedsRed] of [
 
     await header.getByRole("button", { name: /^Edit / }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
+    // measured once the dialog has stopped growing in
+    await expect
+      .poll(async () => {
+        const close = page.getByRole("dialog").getByRole("button", { name: "Close" });
+        const box = await close.boundingBox();
+        return Math.min(box?.width ?? 0, box?.height ?? 0);
+      })
+      .toBeGreaterThanOrEqual(44);
   });
 }

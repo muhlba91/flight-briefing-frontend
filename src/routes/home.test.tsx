@@ -274,7 +274,7 @@ describe("HomePage", () => {
     const splitChip = container.querySelector(
       '[data-slot="direction-chip"][data-split="judgement"]',
     );
-    expect(splitChip).toHaveAttribute("aria-label", "AMBER, judgement needed");
+    expect(splitChip).toHaveAttribute("aria-label", "AMBER, judgement needed, exceeds RED limit");
     expect(splitChip).toHaveTextContent("▲ AMBER");
     expect(splitChip?.querySelector("svg")).not.toBeNull();
     expect(container.textContent).not.toContain("\u26a0");

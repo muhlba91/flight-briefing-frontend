@@ -62,7 +62,11 @@ test("keeps the message of a failed save after a tab change until it is closed",
   await expect(message).toBeVisible();
   await page.clock.runFor(30_000);
   await expect(message).toBeVisible();
-  await page.getByRole("button", { name: "Close toast" }).click();
+  const close = page.getByRole("button", { name: "Close toast" });
+  const box = await close.boundingBox();
+  expect(box?.width).toBeGreaterThanOrEqual(44);
+  expect(box?.height).toBeGreaterThanOrEqual(44);
+  await close.click();
   await expect(message).toHaveCount(0);
 });
 
