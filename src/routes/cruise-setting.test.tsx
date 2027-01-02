@@ -931,7 +931,7 @@ describe("the aircraft", () => {
     await view.user.click(within(dialog).getByRole("button", { name: "Save" }));
 
     const alert = await within(dialog).findByRole("alert");
-    expect(alert).toHaveTextContent("unknown_cruise_setting");
+    expect(alert).toHaveTextContent("Cruise settings: the aircraft type has no cruise setting");
     expect(alert.closest('[data-slot="dialog-body"]')).toBeNull();
     const [first] = within(dialog).getAllByRole("checkbox");
     await waitFor(() => expect(first).toHaveFocus());

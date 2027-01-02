@@ -49,6 +49,7 @@ import { Input } from "@/components/ui/input";
 import { NumberField } from "@/components/ui/number-field";
 import { describeLoadFailure, serverNow, serverNowMs, unwrapApiResult } from "@/lib/api-client";
 import { isolate } from "@/lib/bidi";
+import { describeMessage } from "@/lib/field-labels";
 import {
   hasSubmitBanner,
   quickCheckSubmit,
@@ -331,7 +332,7 @@ export function QuickCheckForm({
       for (const { severity, field, message } of quickCheckSubmit.getState().refusals) {
         if (severity === "error" && typeof field === "string" && field in FIELD_NAMES) {
           const name = FIELD_NAMES[field as keyof typeof FIELD_NAMES];
-          reasons.set(name, [...(reasons.get(name) ?? []), message]);
+          reasons.set(name, [...(reasons.get(name) ?? []), describeMessage({ field, message })]);
         }
       }
       for (const [name, messages] of reasons) {

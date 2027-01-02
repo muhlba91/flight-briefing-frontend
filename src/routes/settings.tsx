@@ -58,6 +58,7 @@ import {
 import { useAuth, useIsSessionExpired } from "@/lib/auth";
 import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
+import { describeMessage } from "@/lib/field-labels";
 import { DEFAULT_AFTER_MIN, DEFAULT_BEFORE_MIN } from "@/lib/flight-fields";
 import { isSafeToMoveFocus } from "@/lib/focus";
 import { parseStrictInteger } from "@/lib/numbers";
@@ -204,7 +205,9 @@ function lateFailureMessage(error: unknown): string {
   const messages = extractValidationMessages(error);
   // the message of the backend names the field as the contract does
   const rejected = messages.some(isLinkMessage)
-    ? messages.map((item) => (isLinkMessage(item) ? LINK_REFUSED : `${item.message}.`)).join(" ")
+    ? messages
+        .map((item) => (isLinkMessage(item) ? LINK_REFUSED : `${describeMessage(item)}.`))
+        .join(" ")
     : rejectionReason(error);
   if (rejected) {
     return `Your settings were not saved. ${rejected} Correct them and save again.`;
@@ -882,10 +885,7 @@ export function SettingsPage() {
               {listedMessages.length > 0 ? (
                 <ul className="list-disc pl-6 text-xs">
                   {listedMessages.map((msg, index) => (
-                    <li key={`${msg.code}-${msg.field ?? index}`}>
-                      {msg.field ? `${msg.field}: ` : ""}
-                      {msg.message}
-                    </li>
+                    <li key={`${msg.code}-${msg.field ?? index}`}>{describeMessage(msg)}</li>
                   ))}
                 </ul>
               ) : null}

@@ -483,7 +483,7 @@ describe("SettingsPage", () => {
 
     expect(field).toHaveAttribute("aria-invalid", "false");
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Could not save settings.display_name: display_name is too long",
+      "Could not save settings.Display name: is too long",
     );
     expect(screen.queryByText(LINK_REFUSED)).not.toBeInTheDocument();
   });

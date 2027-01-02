@@ -1192,7 +1192,9 @@ describe("what Home says without flights", () => {
 
     renderHome();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Offline. Reconnect to load your flights.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Offline. Reconnect to load your flights.",
+    );
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });
@@ -1221,7 +1223,7 @@ describe("the reference seed on Home", () => {
 
     renderHome();
 
-    const seed = await screen.findByRole("region", { name: "Reference aerodrome seed" });
+    const seed = await screen.findByRole("region", { name: "Reference data" });
     await within(seed).findByText("2026-12-25 to 2027-01-20 UTC");
     expect(seed).not.toHaveTextContent("Ends");
 

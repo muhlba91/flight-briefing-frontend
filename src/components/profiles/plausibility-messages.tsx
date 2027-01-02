@@ -2,6 +2,7 @@ import { AlertCircle, X } from "lucide-react";
 
 import type { PlausibilityMessage } from "@/api";
 import { Button } from "@/components/ui/button";
+import { describeMessage } from "@/lib/field-labels";
 
 export function MessageList({ messages }: { messages: readonly PlausibilityMessage[] }) {
   if (messages.length === 0) {
@@ -23,9 +24,7 @@ export function MessageList({ messages }: { messages: readonly PlausibilityMessa
           >
             {msg.severity}
           </span>
-          <span className="font-mono font-semibold text-foreground">{msg.code}</span>
-          {msg.field ? <span className="font-mono text-muted-foreground">{msg.field}</span> : null}
-          <span className="text-foreground">{msg.message}</span>
+          <span className="min-w-0 wrap-anywhere text-foreground">{describeMessage(msg)}</span>
         </li>
       ))}
     </ul>

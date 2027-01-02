@@ -29,7 +29,7 @@ test("the app shell, the fonts and the map work offline", async ({ page, context
   await expect(page.getByText("Map: ready")).toBeVisible({ timeout: 15_000 });
 });
 
-test("a save made offline says so and is not sent later", async ({ page, context }) => {
+test("a save is not offered offline and nothing is sent later", async ({ page, context }) => {
   let saves = 0;
   page.on("request", (request) => {
     if (request.method() === "PATCH") saves += 1;
@@ -39,10 +39,8 @@ test("a save made offline says so and is not sent later", async ({ page, context
   await expect(save).toBeVisible();
 
   await context.setOffline(true);
-  await save.click();
-  await expect(page.getByRole("alert")).toContainText(
-    "The app is offline, so nothing was changed.",
-  );
+  await expect(save).toBeDisabled();
+  await expect(page.getByText("Reconnect to save.", { exact: true })).toBeVisible();
 
   const reread = page.waitForResponse("**/api/me");
   await context.setOffline(false);

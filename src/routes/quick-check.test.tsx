@@ -512,7 +512,7 @@ describe("QuickCheckPage", () => {
 
     renderQuickCheck();
 
-    const seed = await screen.findByRole("region", { name: "Seed metadata" });
+    const seed = await screen.findByRole("region", { name: "Reference data" });
     expect(within(seed).getByText("Ends tomorrow")).toBeInTheDocument();
     expect(within(seed).getByText("2026-12-25 to 2027-01-20 UTC")).toBeInTheDocument();
 
@@ -983,7 +983,7 @@ describe("QuickCheckPage", () => {
     const field = screen.getByLabelText("Before ETD (min)");
     await waitFor(() => expect(field).toHaveFocus());
     expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(field).toHaveAccessibleDescription("of the backend");
+    expect(field).toHaveAccessibleDescription("Window before ETD (minutes): of the backend");
 
     await user.type(field, "5");
 
@@ -1033,7 +1033,7 @@ describe("QuickCheckPage", () => {
 
     await waitFor(() =>
       expect(screen.getByLabelText("Before ETD (min)")).toHaveAccessibleDescription(
-        "of the backend",
+        "Window before ETD (minutes): of the backend",
       ),
     );
     expect(other).toHaveFocus();
@@ -1056,7 +1056,7 @@ describe("QuickCheckPage", () => {
 
     await waitFor(() =>
       expect(screen.getByLabelText("Before ETD (min)")).toHaveAccessibleDescription(
-        "of the backend",
+        "Window before ETD (minutes): of the backend",
       ),
     );
     expect(typed).toHaveFocus();
@@ -1085,7 +1085,7 @@ describe("QuickCheckPage", () => {
     const user = await filledForm(() => refusalOf("registration_id"));
     await user.click(run());
     const aircraft = screen.getByRole("group", { name: "Aircraft" });
-    await waitFor(() => expect(aircraft).toHaveAccessibleDescription("of the backend"));
+    await waitFor(() => expect(aircraft).toHaveAccessibleDescription("Aircraft: of the backend"));
     const other = within(aircraft)
       .getAllByRole("button", { pressed: false })
       .find((button) => button.textContent !== "No aircraft");
@@ -1105,7 +1105,7 @@ describe("QuickCheckPage", () => {
     const aircraft = screen.getByRole("group", { name: "Aircraft" });
     await waitFor(() => expect(aircraft).toHaveFocus());
     expect(aircraft).toHaveAttribute("aria-invalid", "true");
-    expect(aircraft).toHaveAccessibleDescription("of the backend");
+    expect(aircraft).toHaveAccessibleDescription("Aircraft: of the backend");
 
     await user.click(screen.getByRole("button", { name: "No aircraft" }));
 

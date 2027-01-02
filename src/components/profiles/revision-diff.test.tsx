@@ -186,31 +186,33 @@ describe("RevisionDiff", () => {
     expect(screen.getByText("1 changed")).toBeInTheDocument();
     expect(screen.getByText("1 removed")).toBeInTheDocument();
 
-    const rows = screen.getAllByRole("row").slice(1);
+    const rows = screen.getAllByRole("listitem");
     expect(rows).toHaveLength(3);
 
     const addedRow = requireHtmlElement(
       rows.find((r) => r.getAttribute("data-diff-kind") === "added"),
       "added row",
     );
-    expect(within(addedRow).getByText("fuel.taxi_fuel_l")).toBeInTheDocument();
+    expect(within(addedRow).getByText("Taxi fuel (l)")).toBeInTheDocument();
     expect(within(addedRow).getByText("5")).toBeInTheDocument();
 
     const changedRow = requireHtmlElement(
       rows.find((r) => r.getAttribute("data-diff-kind") === "changed"),
       "changed row",
     );
-    expect(
-      within(changedRow).getByText("limitations.max_demonstrated_crosswind_kt"),
-    ).toBeInTheDocument();
+    expect(within(changedRow).getByText("Max crosswind (kt)")).toBeInTheDocument();
     expect(within(changedRow).getByText("15")).toBeInTheDocument();
     expect(within(changedRow).getByText("17")).toBeInTheDocument();
+    // for a screen reader, which sees neither the line through the old value nor the arrow
+    expect(changedRow).toHaveTextContent("was 15 → now 17");
+    expect(within(changedRow).getByText("was")).toHaveClass("sr-only");
+    expect(within(changedRow).getByText("now")).toHaveClass("sr-only");
 
     const removedRow = requireHtmlElement(
       rows.find((r) => r.getAttribute("data-diff-kind") === "removed"),
       "removed row",
     );
-    expect(within(removedRow).getByText("legacy_note")).toBeInTheDocument();
+    expect(within(removedRow).getByText("Legacy note")).toBeInTheDocument();
     expect(within(removedRow).getByText("draft")).toBeInTheDocument();
 
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
