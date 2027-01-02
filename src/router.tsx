@@ -26,11 +26,13 @@ import { loadFlightPage } from "@/lib/flight-page";
 import { useIsOffline } from "@/lib/online";
 import type { ThemePreference } from "@/lib/theme";
 import { saveTheme } from "@/lib/theme-save";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { AboutPage } from "@/routes/about";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 
 export function NotFoundPage() {
+  useDocumentTitle("Page not found");
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-8 text-foreground">
       <main className="flex w-full max-w-md flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-card focus:outline-none">
@@ -400,7 +402,11 @@ const routeTree = rootRoute.addChildren([
     createRoute({
       getParentRoute: () => authenticatedRoute,
       path: "/profiles",
-      component: lazyRouteComponent(() => import("@/routes/profiles"), "ProfilesPage"),
+      // the aircraft which a Review button means
+      validateSearch: (search: Record<string, unknown>): { review?: string } => ({
+        review: typeof search.review === "string" ? search.review : undefined,
+      }),
+      component: lazyRouteComponent(() => import("@/routes/profiles"), "ProfilesRoutePage"),
     }),
     createRoute({
       getParentRoute: () => authenticatedRoute,

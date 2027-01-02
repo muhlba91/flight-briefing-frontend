@@ -277,7 +277,14 @@ export function QuickCheckForm({
       activeDefaults !== undefined
         ? (activeDefaults.resolved_registration_id ?? null)
         : (registrations.resolved_registration_id ?? null);
-    setLatchedRegistrationId(candidate && activeIds.has(candidate) ? candidate : null);
+    // the only active aircraft stands in when nothing else chooses one, not for a chosen one which
+    // the list lacks
+    const [only] = activeIds.size === 1 ? activeIds : [];
+    const chosen = candidate && activeIds.has(candidate) ? candidate : null;
+    // a list which is being read again can hold more than this one
+    if (candidate || !only || !isRegistrationsFetching) {
+      setLatchedRegistrationId(candidate ? chosen : (only ?? null));
+    }
   }
 
   const hydratedFormValues = useMemo<QuickCheckFormValues | undefined>(() => {
@@ -881,10 +888,25 @@ export function QuickCheckForm({
             </button>
           </div>
 
+          {registrations && activeRegistrations.length === 0 ? (
+            <p className="text-xs text-foreground">
+              No active aircraft, so no aircraft limits are checked.{" "}
+              <Link to="/profiles" className="font-semibold text-primary underline">
+                Add one in Aircraft & Profiles
+              </Link>
+              .
+            </p>
+          ) : null}
+
           {selectedRegistration && selectedRegistrationUnverified ? (
             <UnverifiedBanner
               registration={selectedRegistration.registration}
-              onReview={() => void navigate({ to: "/profiles" })}
+              onReview={() =>
+                void navigate({
+                  to: "/profiles",
+                  search: { review: selectedRegistration.id },
+                })
+              }
               reviewLabel="Review"
             />
           ) : null}

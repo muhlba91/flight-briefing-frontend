@@ -1032,7 +1032,7 @@ describe("FlightBriefingPage", () => {
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
   });
 
-  test("shows clear offline unavailable view with official link, Retry and Not checked when offline with no cache", async () => {
+  test("shows clear offline unavailable view with official link and Not checked, without a Retry, when offline with no cache", async () => {
     setOnline(false);
 
     client.setConfig({
@@ -1055,7 +1055,7 @@ describe("FlightBriefingPage", () => {
       "href",
       "https://briefing.example.org",
     );
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Not checked")).toBeInTheDocument();
     expect(screen.getByText(ADVISORY_NOTICE)).toBeInTheDocument();
   });
@@ -3169,5 +3169,111 @@ describe("reports carried over from an earlier briefing", () => {
 
     expect(screen.queryByText(/not fetched\./)).toBeNull();
     expect(screen.queryByRole("region", { name: "Latest refresh" })).toBeNull();
+  });
+});
+
+describe("no Retry which cannot help", () => {
+  const GONE = "The aerodrome is no longer in the reference data, so no new briefing is possible.";
+  const retry = () => screen.queryByRole("button", { name: /^(Retry|Load again)/ });
+
+  function serve(
+    answer: (path: string, method: string) => Response | undefined,
+    detail = makeFlightDetail(),
+  ) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-26T09:20:00Z") });
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const { pathname } = new URL(req.url, window.location.origin);
+        if (pathname === "/api/me") return jsonResponse(makeMe());
+        const answered = answer(pathname, req.method);
+        if (answered) return answered;
+        return pathname === `/api/flights/${FLIGHT_ID}`
+          ? jsonResponse(detail)
+          : jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+  }
+
+  test("says offline to reconnect, with no button but the way back", async () => {
+    serve(() => undefined);
+    setOnline(false);
+
+    renderBriefingRoute();
+
+    await screen.findByRole("heading", { name: "Briefing unavailable" });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Offline. Reconnect to load this briefing.",
+    );
+    expect(retry()).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Flights" })).toBeInTheDocument();
+  });
+
+  test("is offered to an account which was refused, beside a shown briefing", async () => {
+    let isRefused = false;
+    serve((path) =>
+      isRefused && path === `/api/flights/${FLIGHT_ID}`
+        ? jsonResponse({ message: "no", code: "account_not_allowed" }, 403)
+        : undefined,
+    );
+    const { queryClient } = renderBriefingRoute();
+    await screen.findByRole("heading", { name: "Quick check: LZA1" });
+    isRefused = true;
+
+    await act(() => queryClient.refetchQueries({ queryKey: ["flights", FLIGHT_ID] }));
+
+    // with the age of the data, as the notice of another failure has it
+    await screen.findByText(
+      /^Could not update the briefing\. This account is not allowed to use the app\. The data shown was loaded earlier, from .+ ago\.$/,
+    );
+    expect(retry()).not.toBeInTheDocument();
+  });
+
+  test("follows a refresh refused for an aerodrome which is gone", async () => {
+    serve((path) =>
+      path === `/api/flights/${FLIGHT_ID}/refresh`
+        ? jsonResponse({ message: "no", code: "aerodrome_not_found" }, 404)
+        : undefined,
+    );
+    renderBriefingRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+
+    await screen.findByText(GONE);
+    expect(retry()).not.toBeInTheDocument();
+  });
+
+  test("keeps the check of a flight without a briefing after that refusal", async () => {
+    serve(
+      (path) =>
+        path === `/api/flights/${FLIGHT_ID}/refresh`
+          ? jsonResponse({ message: "no", code: "aerodrome_not_found" }, 404)
+          : undefined,
+      makeFlightDetail({ latest_snapshot: undefined }),
+    );
+    renderBriefingRoute();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Check weather" }));
+
+    await screen.findByText(GONE);
+    expect(retry()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check weather" })).toBeEnabled();
+  });
+
+  test("follows a refused refresh once the device goes offline", async () => {
+    serve((path) =>
+      path === `/api/flights/${FLIGHT_ID}/refresh`
+        ? jsonResponse({ message: "boom" }, 500)
+        : undefined,
+    );
+    renderBriefingRoute();
+    await userEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: /^Retry/ })).toBeEnabled();
+
+    act(() => setOnline(false));
+
+    expect(retry()).not.toBeInTheDocument();
   });
 });

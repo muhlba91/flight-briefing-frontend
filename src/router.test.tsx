@@ -296,7 +296,7 @@ describe("Router and AuthenticatedLayout", () => {
       expect(screen.getByRole("heading", { name: "Unable to verify session" })).toBeInTheDocument();
     });
     expect(screen.queryByText("Checking session...")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Official briefing" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Not checked")).toBeInTheDocument();
     expect(screen.getByText(/live weather, aerodrome data/i)).toBeInTheDocument();
@@ -858,5 +858,82 @@ describe("screen state of the previous user", () => {
     expect(await screen.findByText(/account is no longer allowed/i)).toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     window.history.replaceState(null, "", "/");
+  });
+});
+
+describe("page state", () => {
+  beforeEach(() => {
+    setCsrfToken(null);
+  });
+
+  afterEach(() => {
+    setOnline(true);
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  function serve() {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL((input as Request).url);
+        return pathname === "/api/me"
+          ? jsonResponse(TEST_ME)
+          : jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+  }
+
+  test.each([
+    ["/", "Flights"],
+    ["/quick-check", "Quick Check"],
+    ["/new-route", "New Route"],
+    ["/activity", "Activity"],
+    ["/profiles", "Aircraft & Profiles"],
+    ["/settings", "Settings"],
+    ["/map", "Map"],
+    ["/about", "About"],
+    ["/flights/00000000-0000-4000-8000-000000000999", "Flight not found"],
+    ["/does-not-exist", "Page not found"],
+  ])("names the tab of %s", async (path, title) => {
+    serve();
+
+    const { unmount } = renderAtPath(path);
+
+    await waitFor(() => expect(document.title).toBe(`${title} · Flight Briefing`), {
+      timeout: 5000,
+    });
+    unmount();
+    expect(document.title).toBe("Flight Briefing");
+  });
+
+  test("names the tab of the sign-in", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async () => jsonResponse({ message: "unauthorized" }, 401)),
+    });
+
+    renderAtPath("/login");
+
+    await waitFor(() => expect(document.title).toBe("Sign in · Flight Briefing"));
+  });
+
+  test("keeps a link to review an aircraft until the lists are read, then drops it", async () => {
+    serve();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const { pathname } = new URL((input as Request).url);
+        if (pathname === "/api/me") return jsonResponse(TEST_ME);
+        return pathname.startsWith("/api/aircraft/")
+          ? jsonResponse({ items: [] })
+          : jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+
+    const { testRouter } = renderAtPath("/profiles?review=no-such-id");
+
+    await waitFor(() => expect(testRouter.state.location.search).toEqual({}), { timeout: 5000 });
+    expect(testRouter.state.location.pathname).toBe("/profiles");
   });
 });

@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { WriteBlockReason } from "@/components/write-block-reason";
 import {
   explainErrorCode,
   extractValidationMessages,
@@ -43,6 +44,7 @@ import { closeErrorToast, showSessionToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useRefusedField } from "@/lib/use-refused-field";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 const TOAST_ID = "save:cruise";
 
@@ -117,6 +119,7 @@ function CruiseDialogBody({
   // undefined while unchanged
   const [choice, setChoice] = useState<PerfOptions | null>();
   const reportLateFailure = useLateFailure();
+  const writeBlock = useWriteBlock("save");
   const mutation = useSessionMutation<unknown, PerfOptions | null>({
     mutationFn: async (value) =>
       unwrapApiResult(
@@ -196,6 +199,7 @@ function CruiseDialogBody({
               <MessageList messages={extractValidationMessages(mutation.error)} />
             </DialogError>
           ) : null}
+          <WriteBlockReason id="cruise-save-block" reason={writeBlock} inDialog />
           <DialogFooter>
             <Button
               type="button"
@@ -208,8 +212,9 @@ function CruiseDialogBody({
             </Button>
             <Button
               type="submit"
+              aria-describedby={writeBlock ? "cruise-save-block" : undefined}
               // without a change the cached value could replace one saved elsewhere
-              disabled={choice === undefined || mutation.isPending}
+              disabled={writeBlock !== null || choice === undefined || mutation.isPending}
               className="min-h-11 font-semibold"
             >
               {mutation.isPending ? "Saving..." : "Save"}

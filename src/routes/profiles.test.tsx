@@ -31,6 +31,7 @@ import {
   REGISTRATIONS_QUERY_KEY,
 } from "@/lib/query-keys";
 import { ProfilesPage } from "@/routes/profiles";
+import { makeCruiseType } from "@/test/cruise";
 import { setOnline } from "@/test/online";
 
 const ME_FIXTURE: MeResponse = {
@@ -220,12 +221,13 @@ function renderProfiles(
       mutations: { retry: false },
     },
   }),
+  props: Parameters<typeof ProfilesPage>[0] = {},
 ) {
   const view = render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <Toaster>
-          <ProfilesPage />
+          <ProfilesPage {...props} />
         </Toaster>
       </AuthProvider>
     </QueryClientProvider>,
@@ -1949,7 +1951,7 @@ describe("ProfilesPage progress and times", () => {
   ] as const;
 
   test.each(neverRead)(
-    "says on the tab %s why it cannot be retried offline",
+    "says on the tab %s why it offers no Retry offline",
     async (tab, failing, subject) => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       serve((_request, path) =>
@@ -1961,10 +1963,7 @@ describe("ProfilesPage progress and times", () => {
       act(() => setOnline(false));
 
       expect(screen.getByText(`Offline. Reconnect to load the ${subject}.`)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute(
-        "aria-disabled",
-        "true",
-      );
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
       act(() => setOnline(true));
     },
   );
@@ -2154,4 +2153,324 @@ describe("ProfilesPage progress and times", () => {
 
     expect(await screen.findAllByText(/^\d{2} [A-Z][a-z]{2} \d{4}Z$/)).not.toHaveLength(0);
   });
+});
+
+describe("ProfilesPage which cannot send anything", () => {
+  const types = makeTypesFixture("confirmed");
+  const TYPES_WITH_CRUISE: AircraftTypeList = {
+    items: types.items.map((type) => ({
+      ...type,
+      current_revision: {
+        ...type.current_revision,
+        data: {
+          ...type.current_revision.data,
+          cruise_profiles: makeCruiseType().current_revision.data.cruise_profiles,
+        },
+      },
+    })),
+  };
+
+  afterEach(() => {
+    setOnline(true);
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+    vi.restoreAllMocks();
+  });
+
+  function serve() {
+    const state = { isExpired: false };
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL((input as Request).url).pathname;
+        return state.isExpired
+          ? jsonResponse({ message: "expired" }, 401)
+          : jsonResponse(path === "/api/aircraft/types" ? TYPES_WITH_CRUISE : READS[path]?.());
+      }),
+    });
+    return state;
+  }
+
+  const OFFLINE = "Offline. Reconnect to change aircraft, minima or the pilot profile.";
+  const ACTIONS = [
+    "Import YAML / JSON",
+    "Add registration",
+    "Add aircraft type",
+    "Set OE-TST1 as preferred aircraft",
+    /^Cruise/,
+    /^Edit/,
+    /^Delete/,
+    "Review",
+  ];
+
+  function expectActions(isEnabled: boolean) {
+    for (const name of ACTIONS) {
+      const buttons = screen.getAllByRole("button", { name });
+      for (const button of buttons) {
+        expect(button, String(name))[isEnabled ? "toBeEnabled" : "toBeDisabled"]();
+      }
+    }
+  }
+
+  test("says offline that nothing can be changed, and disables every action", async () => {
+    serve();
+    const user = userEvent.setup();
+    renderProfiles();
+    await screen.findByRole("button", { name: "Add registration" });
+    await waitFor(() => expectActions(true));
+
+    act(() => setOnline(false));
+
+    expect(screen.getByText(OFFLINE)).toBeInTheDocument();
+    expect(screen.getByText("The data shown was loaded earlier.")).toBeInTheDocument();
+    expectActions(false);
+
+    for (const [tab, save] of [
+      ["Personal Minima", /^Save minima/],
+      ["Pilot Profile", "Save pilot profile"],
+    ] as const) {
+      await openTab(user, tab);
+      const button = await screen.findByRole("button", { name: save });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription("Reconnect to save.");
+    }
+
+    act(() => setOnline(true));
+
+    expect(screen.queryByText(OFFLINE)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save pilot profile" })).toBeEnabled();
+  });
+
+  test("disables a dialog which is open when the device goes offline", async () => {
+    serve();
+    const user = userEvent.setup();
+    renderProfiles();
+    await user.click(await screen.findByRole("button", { name: "Add registration" }));
+    const dialog = await screen.findByRole("dialog");
+
+    act(() => setOnline(false));
+
+    const save = within(dialog).getByRole("button", { name: /^(Save|Add|Create)/ });
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription("Reconnect to save.");
+  });
+
+  // each one is opened, and its values changed, while something can still be sent
+  test.each<[string, (user: User) => Promise<void>, string]>([
+    ["the registration form", (user) => clickButton(user, "Edit OE-TST1"), "Save registration"],
+    ["the aircraft type form", (user) => clickButton(user, "Edit PA-28-TST"), "Save aircraft type"],
+    [
+      "the deletion of a registration",
+      (user) => clickButton(user, "Delete OE-TST1"),
+      "Delete registration",
+    ],
+    [
+      "the confirmation",
+      async (user) => {
+        const [first] = screen.getAllByRole("button", { name: "Review" });
+        if (first) await user.click(first);
+      },
+      "Confirm against POH",
+    ],
+    [
+      "the import",
+      async (user) => {
+        await clickButton(user, "Import YAML / JSON");
+        fireEvent.change(await screen.findByLabelText("Document text"), {
+          target: { value: "kind: aircraft_type\n" },
+        });
+      },
+      "Validate and import",
+    ],
+    [
+      "the cruise setting",
+      async (user) => {
+        await clickButton(user, "Cruise settings of OE-TST1");
+        const [first] = within(await screen.findByRole("dialog")).getAllByRole("checkbox");
+        if (first) await user.click(first);
+      },
+      "Save",
+    ],
+    [
+      "the minima",
+      async (user) => {
+        await openTab(user, "Personal Minima");
+        await typeInto(user, "Crosswind max (kt)", "9");
+      },
+      "Save minima revision",
+    ],
+    [
+      "the pilot profile",
+      async (user) => {
+        await openTab(user, "Pilot Profile");
+        await typeInto(user, "Home base (ICAO)", "LZZ9");
+      },
+      "Save pilot profile",
+    ],
+  ])("disables %s when nothing can be sent any more", async (_name, openIt, button) => {
+    const state = serve();
+    const user = userEvent.setup();
+    const { queryClient } = renderProfiles();
+    await screen.findByRole("button", { name: "Add registration" });
+    await openIt(user);
+    const save = await screen.findByRole("button", { name: button });
+    await waitFor(() => expect(save).toBeEnabled());
+
+    act(() => setOnline(false));
+
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription(/^Reconnect to \w+\.$/);
+    // in a dialog the reason has the padding of its parts, and stays when the values scroll
+    const dialog = screen.queryByRole("dialog");
+    if (dialog) {
+      expect(within(dialog).getByText(/^Reconnect to \w+\.$/)).toHaveClass("shrink-0", "px-4");
+    }
+
+    act(() => setOnline(true));
+    await waitFor(() => expect(save).toBeEnabled());
+    state.isExpired = true;
+    await act(() => queryClient.invalidateQueries());
+
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(save).toHaveAccessibleDescription(/^Sign in again to \w+\.$/);
+  });
+
+  test.each<[string, (user: User) => Promise<void>, string, string]>([
+    [
+      "the registration form",
+      (user) => clickButton(user, "Edit OE-TST1"),
+      "Save registration",
+      "stale_revision",
+    ],
+    [
+      "the aircraft type form",
+      (user) => clickButton(user, "Edit PA-28-TST"),
+      "Save aircraft type",
+      "stale_revision",
+    ],
+    [
+      "the confirmation",
+      async (user) => {
+        const [first] = screen.getAllByRole("button", { name: "Review" });
+        if (first) await user.click(first);
+      },
+      "Confirm against POH",
+      "revision_not_confirmable",
+    ],
+  ])("offers no reload of %s while nothing can be sent", async (_name, openIt, button, code) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input as Request;
+        const path = new URL(request.url).pathname;
+        return request.method === "GET"
+          ? jsonResponse(path === "/api/aircraft/types" ? TYPES_WITH_CRUISE : READS[path]?.())
+          : jsonResponse({ message: "no", code }, 409);
+      }),
+    });
+    const user = userEvent.setup();
+    renderProfiles();
+    await screen.findByRole("button", { name: "Add registration" });
+    await openIt(user);
+    await user.click(await screen.findByRole("button", { name: button }));
+    const reload = await screen.findByRole("button", { name: "Reload latest" });
+
+    act(() => setOnline(false));
+
+    expect(reload).toBeDisabled();
+  });
+
+  test("says no reason at a dialog whose aircraft is deleted already", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const request = input as Request;
+        const path = new URL(request.url).pathname;
+        return request.method === "DELETE"
+          ? jsonResponse({ message: "no" }, 404)
+          : jsonResponse(READS[path]?.());
+      }),
+    });
+    const user = userEvent.setup();
+    renderProfiles();
+    await user.click(await screen.findByRole("button", { name: "Delete OE-TST1" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete registration" }));
+    await within(dialog).findAllByRole("button", { name: "Close" });
+
+    act(() => setOnline(false));
+
+    expect(within(dialog).queryByText("Reconnect to delete.")).not.toBeInTheDocument();
+  });
+
+  test("disables every action after the session expired, without an offline notice", async () => {
+    const state = serve();
+    const user = userEvent.setup();
+    const { queryClient } = renderProfiles();
+    await screen.findByRole("button", { name: "Add registration" });
+    await openTab(user, "Pilot Profile");
+    await screen.findByRole("button", { name: "Save pilot profile" });
+    state.isExpired = true;
+
+    await act(() => queryClient.invalidateQueries());
+
+    const save = screen.getByRole("button", { name: "Save pilot profile" });
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(save).toHaveAccessibleDescription("Sign in again to save.");
+    expect(screen.queryByText(OFFLINE)).not.toBeInTheDocument();
+    await openTab(user, "Aircraft");
+    expectActions(false);
+  });
+
+  test.each([
+    ["an unverified registration", "reg-1", /Review & confirm OE-TST1/i],
+    ["the first unverified aircraft", "unverified", /Review & confirm OE-TST1/i],
+  ])("opens the confirm dialog of %s named by the link", async (_, review, name) => {
+    serve();
+    const onReviewHandled = vi.fn();
+    renderProfiles(undefined, { review, onReviewHandled });
+
+    expect(await screen.findByRole("dialog", { name })).toBeInTheDocument();
+    expect(onReviewHandled).toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a confirmed type", "type-1"],
+    ["an unknown aircraft", "no-such-id"],
+  ])("shows the list for a link to %s", async (_, review) => {
+    serve();
+    const onReviewHandled = vi.fn();
+    renderProfiles(undefined, { review, onReviewHandled });
+
+    await waitFor(() => expect(onReviewHandled).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add registration" })).toBeInTheDocument();
+  });
+
+  test.each(["without", "with"])(
+    "drops the link after a failed read, %s a cached list",
+    async (state) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      client.setConfig({
+        baseUrl: window.location.origin,
+        fetch: vi.fn(async (input: RequestInfo | URL) => {
+          const path = new URL((input as Request).url).pathname;
+          return path === "/api/aircraft/registrations"
+            ? jsonResponse({ message: "x" }, 500)
+            : jsonResponse(READS[path]?.());
+        }),
+      });
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      if (state === "with") {
+        queryClient.setQueryData(["registrations"], makeRegistrationsFixture("unverified"));
+      }
+      const onReviewHandled = vi.fn();
+
+      renderProfiles(queryClient, { review: "reg-1", onReviewHandled });
+
+      await waitFor(() => expect(onReviewHandled).toHaveBeenCalled());
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    },
+  );
 });

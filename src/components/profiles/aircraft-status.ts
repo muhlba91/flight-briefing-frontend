@@ -6,6 +6,9 @@ export type ConfirmTarget =
 export type DeleteTarget =
   { kind: "type"; item: AircraftTypeDetail } | { kind: "registration"; item: RegistrationDetail };
 
+// the link of a Review button which does not know the aircraft
+export const REVIEW_ANY = "unverified";
+
 export function isRevisionUnverified(status: string | null | undefined): boolean {
   return status !== "confirmed";
 }

@@ -24,6 +24,7 @@ import { closeErrorToast, showSessionToast } from "@/lib/error-toast";
 import { saveSettings } from "@/lib/queries";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 interface RegistrationsPanelProps {
   types: readonly AircraftTypeDetail[];
@@ -96,6 +97,7 @@ export function RegistrationsPanel({
   const [cruiseTarget, setCruiseTarget] = useState<RegistrationDetail | null>(null);
 
   const queryClient = useQueryClient();
+  const isBlocked = useWriteBlock("save") !== null;
   const reportLateFailure = useLateFailure(isHidden);
   const preferredMutation = useSessionMutation<unknown, RegistrationDetail>({
     mutationFn: (reg) =>
@@ -149,7 +151,7 @@ export function RegistrationsPanel({
         <Button
           type="button"
           variant="outline"
-          disabled={types.length === 0}
+          disabled={isBlocked || types.length === 0}
           onClick={onCreateRegistration}
           className="min-h-11 gap-1.5"
         >
@@ -250,7 +252,11 @@ export function RegistrationsPanel({
                     <Button
                       type="button"
                       variant={reg.is_preferred ? "secondary" : "outline"}
-                      disabled={(!reg.active && !reg.is_preferred) || preferredMutation.isPending}
+                      disabled={
+                        isBlocked ||
+                        (!reg.active && !reg.is_preferred) ||
+                        preferredMutation.isPending
+                      }
                       aria-pressed={reg.is_preferred}
                       // while saving, the visible text names the button
                       aria-label={
@@ -281,6 +287,7 @@ export function RegistrationsPanel({
                         type="button"
                         variant="outline"
                         aria-label={`Cruise settings of ${reg.registration}`}
+                        disabled={isBlocked}
                         onClick={() => setCruiseTarget(reg)}
                         className="min-h-11 px-3"
                       >
@@ -292,6 +299,7 @@ export function RegistrationsPanel({
                       type="button"
                       variant="outline"
                       aria-label={`Edit ${reg.registration}`}
+                      disabled={isBlocked}
                       onClick={() => onEditRegistration(reg)}
                       className="min-h-11 gap-1.5 px-3"
                     >
@@ -303,6 +311,7 @@ export function RegistrationsPanel({
                       type="button"
                       variant="destructive"
                       aria-label={`Delete ${reg.registration}`}
+                      disabled={isBlocked}
                       onClick={() => onDeleteRegistration({ kind: "registration", item: reg })}
                       className="min-h-11 min-w-11 px-3"
                     >
@@ -317,6 +326,7 @@ export function RegistrationsPanel({
                     registration={reg.registration}
                     onReview={() => onReview({ kind: "registration", item: reg })}
                     reviewLabel="Review"
+                    isReviewDisabled={isBlocked}
                   />
                 ) : typeOwnUnverified ? (
                   <UnverifiedBanner
@@ -330,6 +340,7 @@ export function RegistrationsPanel({
                       matchedType ? () => onReview({ kind: "type", item: matchedType }) : undefined
                     }
                     reviewLabel="Review type"
+                    isReviewDisabled={isBlocked}
                   />
                 ) : null}
               </li>

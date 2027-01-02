@@ -22,6 +22,7 @@ import {
   type WindUnit,
 } from "@/api";
 import { LockedFields } from "@/components/locked-fields";
+import { OfflineNotice } from "@/components/offline-notice";
 import { isRegistrationEffectiveUnverified } from "@/components/profiles/aircraft-status";
 import { ReadFailedNotice } from "@/components/read-failed-notice";
 import { WRAPPING_ITEM, WRAPPING_TRIGGER } from "@/components/route/route-select";
@@ -44,6 +45,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
+import { WriteBlockReason } from "@/components/write-block-reason";
 import {
   explainErrorCode,
   extractValidationMessages,
@@ -53,11 +55,13 @@ import {
   saveFailureMessage,
   unwrapApiResult,
 } from "@/lib/api-client";
+import { useAuth, useIsSessionExpired } from "@/lib/auth";
 import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { DEFAULT_AFTER_MIN, DEFAULT_BEFORE_MIN } from "@/lib/flight-fields";
 import { isSafeToMoveFocus } from "@/lib/focus";
 import { parseStrictInteger } from "@/lib/numbers";
+import { useIsOffline } from "@/lib/online";
 import { aircraftTypesQueryOptions, registrationsQueryOptions, saveSettings } from "@/lib/queries";
 import {
   ME_QUERY_KEY,
@@ -69,8 +73,10 @@ import { useOptionalTheme } from "@/lib/theme";
 import { countThemeChoices, keepDeviceTheme, subscribeThemeChoice } from "@/lib/theme-save";
 import { formatAviationTime } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 import { useShownLoadError } from "@/lib/use-shown-load-error";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 const NONE_AIRCRAFT_VALUE = "__none__";
 const TIME_PREVIEW_INSTANT = new Date("2026-12-19T12:00:00Z");
@@ -208,6 +214,11 @@ function lateFailureMessage(error: unknown): string {
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
+  const auth = useAuth();
+  const isOffline = useIsOffline();
+  const isSessionExpired = useIsSessionExpired();
+  const writeBlock = useWriteBlock("save");
+  useDocumentTitle("Settings");
   const themeController = useOptionalTheme();
 
   const settingsQuery = useQuery<Settings>({
@@ -307,18 +318,11 @@ export function SettingsPage() {
     }
   }, [isLinkRefused]);
 
-  if (settingsQuery.isPending || !settingsQuery.data) {
-    if (settingsError !== null) {
-      return (
-        <ReadFailedNotice
-          subject="settings"
-          hasData={false}
-          error={settingsError}
-          isRetrying={settingsQuery.isFetching}
-          onRetry={() => void settingsQuery.refetch()}
-        />
-      );
-    }
+  // settings which cannot be read are shown as of sign-in, and nothing of them can be changed
+  const isReadOnly = !settingsQuery.data && (settingsError !== null || isOffline);
+  const shownSettings = settingsQuery.data ?? (isReadOnly ? auth.settings : null);
+
+  if (!shownSettings) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
         Loading settings...
@@ -326,7 +330,7 @@ export function SettingsPage() {
     );
   }
 
-  const baseDraft = toDraft(settingsQuery.data);
+  const baseDraft = toDraft(shownSettings);
   const draft = { ...baseDraft, ...edits, units: { ...baseDraft.units, ...edits.units } };
   const updateDraft = (change: SettingsEdits) => {
     setSavedNotice(false);
@@ -449,17 +453,26 @@ export function SettingsPage() {
         </p>
       </header>
 
-      {settingsError !== null ? (
+      {isReadOnly || settingsError !== null ? (
         <ReadFailedNotice
           error={settingsError}
+          hasData={!isReadOnly}
+          shownInstead={
+            isReadOnly ? "Shown read only, as of sign-in. Nothing can be changed." : undefined
+          }
           isRetrying={settingsQuery.isFetching}
           subject="settings"
           onRetry={() => void settingsQuery.refetch()}
         />
+      ) : isOffline && !isSessionExpired ? (
+        <OfflineNotice
+          title="Offline. Reconnect to save settings."
+          detail="The settings shown were loaded earlier."
+        />
       ) : null}
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
-        <LockedFields isLocked={saveMutation.isPending}>
+        <LockedFields isLocked={saveMutation.isPending || isReadOnly}>
           <section
             aria-label="Profile and appearance"
             className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card"
@@ -882,12 +895,14 @@ export function SettingsPage() {
           <div className="flex flex-wrap items-center gap-3">
             <Button
               type="submit"
-              disabled={saveMutation.isPending}
+              disabled={saveMutation.isPending || writeBlock !== null}
+              aria-describedby={writeBlock ? "settings-save-block" : undefined}
               className="min-h-11 gap-2 px-5 font-semibold"
             >
               <Save className="size-4" aria-hidden="true" />
               <span>{saveMutation.isPending ? "Saving..." : "Save settings"}</span>
             </Button>
+            <WriteBlockReason id="settings-save-block" reason={writeBlock} />
             {savedNotice ? (
               <span
                 role="status"

@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+import { WriteBlockReason } from "@/components/write-block-reason";
 import {
   explainErrorCode,
   extractValidationMessages,
@@ -37,6 +38,7 @@ import { tryFormatAviationDateTime } from "@/lib/time";
 import { useLateFailure } from "@/lib/use-dialog-request";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 import { useShownLoadError } from "@/lib/use-shown-load-error";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 interface MinimaDraftStrings {
   ceiling_aal_green_min_ft: string;
@@ -293,6 +295,7 @@ export function PersonalMinimaPanel({
   );
 
   const reportLateFailure = useLateFailure(isHidden);
+  const writeBlock = useWriteBlock("save");
   const saveMutation = useSessionMutation<PersonalMinimaResponse, PersonalMinimaUpdate>({
     changesBriefings: true,
     mutationFn: async (body) => unwrapApiResult(await putPersonalMinima({ body })),
@@ -693,6 +696,7 @@ export function PersonalMinimaPanel({
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={writeBlock !== null}
                   onClick={handleReloadLatest}
                   className="min-h-11 gap-1.5"
                 >
@@ -707,12 +711,19 @@ export function PersonalMinimaPanel({
         <div className="flex flex-wrap items-center gap-3">
           <Button
             type="submit"
-            disabled={saveMutation.isPending || pendingDiffEntries.length === 0 || !parsedDraft}
+            aria-describedby={writeBlock ? "minima-save-block" : undefined}
+            disabled={
+              writeBlock !== null ||
+              saveMutation.isPending ||
+              pendingDiffEntries.length === 0 ||
+              !parsedDraft
+            }
             className="min-h-11 gap-2 px-5 font-semibold"
           >
             <Save className="size-4" aria-hidden="true" />
             <span>{saveMutation.isPending ? "Saving..." : "Save minima revision"}</span>
           </Button>
+          <WriteBlockReason id="minima-save-block" reason={writeBlock} />
           {savedNotice ? (
             <span role="status" className="inline-flex items-center gap-1.5 text-sm font-medium">
               <Check className="size-4 text-primary" aria-hidden="true" />

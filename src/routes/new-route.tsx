@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { AlertCircle, RefreshCw, WifiOff } from "lucide-react";
-import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type {
   AircraftTypeDetail,
@@ -29,6 +29,14 @@ import { RoutePreviewNotes } from "@/components/route/route-preview-notes";
 import { RouteSelect } from "@/components/route/route-select";
 import { SkyDemonFiles } from "@/components/route/sky-demon-files";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -85,6 +93,7 @@ import {
   tryFormatAviationDateTime,
 } from "@/lib/time";
 import { useAircraftCruise } from "@/lib/use-aircraft-cruise";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { useRoutePreview } from "@/lib/use-route-preview";
 import { useShownLoadError } from "@/lib/use-shown-load-error";
 
@@ -135,7 +144,12 @@ function hasGpx(files: RouteFiles): files is GpxFiles {
   return files.gpx !== undefined;
 }
 
-function buildPreviewBody(files: GpxFiles, entries: Entries): RoutePreviewRequest {
+function buildPreviewBody(
+  files: GpxFiles,
+  entries: Entries,
+  // the aircraft which stands in, which the pilot has not picked
+  standIn: string | null = null,
+): RoutePreviewRequest {
   const etd = entries.isEtdEntered ? combineUtcDateAndTime(entries.date, entries.time) : null;
   const altitude = parseAltitudeFt(entries.altitude);
   return {
@@ -148,7 +162,9 @@ function buildPreviewBody(files: GpxFiles, entries: Entries): RoutePreviewReques
       ? { registration_id: entries.registrationId }
       : entries.cruise && entries.cruiseAircraft
         ? { registration_id: entries.cruiseAircraft }
-        : {}),
+        : standIn
+          ? { registration_id: standIn }
+          : {}),
     ...(etd ? { etd_utc: etd.toISOString() } : {}),
     ...(entries.cruise ? { perf_options: entries.cruise } : {}),
     // left out while unchanged, as then the one of the files counts
@@ -363,6 +379,7 @@ function describeBlocked({
   failure,
   isAsking,
   altitude,
+  hasNoAircraft,
   missing,
   passedFileEtd,
   hasNoTimes,
@@ -375,6 +392,8 @@ function describeBlocked({
   failure: string | null;
   isAsking: boolean;
   altitude: "missing" | "invalid" | null;
+  // no active aircraft in the list
+  hasNoAircraft: boolean;
   missing: string[];
   passedFileEtd: string | null;
   hasNoTimes: boolean;
@@ -394,6 +413,9 @@ function describeBlocked({
   }
   if (failure) {
     return failure;
+  }
+  if (hasNoAircraft) {
+    return "Add an aircraft to create the briefing.";
   }
   if (isAsking) {
     return "Still missing: what the last point is.";
@@ -452,7 +474,37 @@ function ProblemCard({
   );
 }
 
+function LeaveDialog({
+  isOpen,
+  onStay,
+  onLeave,
+}: {
+  isOpen: boolean;
+  onStay: () => void;
+  onLeave: () => void;
+}) {
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => (open ? undefined : onStay())}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Leave New Route?</DialogTitle>
+          <DialogDescription>The loaded file and your entries are lost.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onStay} className="min-h-11">
+            Stay
+          </Button>
+          <Button type="button" variant="destructive" onClick={onLeave} className="min-h-11">
+            Leave
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function NewRoutePage() {
+  useDocumentTitle("New Route");
   const auth = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -476,6 +528,7 @@ export function NewRoutePage() {
   const errorRef = useRef<HTMLDivElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const wasPendingRef = useRef(false);
+  const isCreatedRef = useRef(false);
 
   const submit = useRouteSubmitState();
   const isPending = submit.status === "pending";
@@ -508,6 +561,9 @@ export function NewRoutePage() {
   // nothing is sent again for an aircraft which is gone or inactive
   const [refusedAircraft, setRefusedAircraft] = useState<{ id: string; listedAt: number }[]>([]);
   const readListedAt = () => queryClient.getQueryState(REGISTRATIONS_QUERY_KEY)?.dataUpdatedAt ?? 0;
+  // the aircraft which stands in, none after it was given up; set while rendering, a new object for
+  // each time, so that each one is previewed
+  const [standIn, setStandIn] = useState<{ id: string | null; gone?: string } | null>(null);
   const dropRefusedAircraft = (failure: unknown, id: string | null | undefined): boolean => {
     const isRefused =
       hasCode(failure, "registration_not_found") || hasCode(failure, "inactive_registration");
@@ -515,7 +571,13 @@ export function NewRoutePage() {
       // the refusal has the list read already
       isListReadDueRef.current = false;
       setCruiseChange(entries.cruise ? "dropped" : null);
-      setEntries((current) => ({ ...current, registrationId: null, cruise: null }));
+      setEntries((current) => ({
+        ...current,
+        registrationId: null,
+        cruise: null,
+        cruiseAircraft: null,
+      }));
+      setStandIn((current) => (current?.id === id ? null : current));
       if (id) {
         setRefusedAircraft((current) => [...current, { id, listedAt: readListedAt() }]);
       }
@@ -669,9 +731,10 @@ export function NewRoutePage() {
   useEffect(() => {
     // a failure said as a toast belongs to files which are gone
     routeSubmit.clearError();
-    return routeSubmit.registerView((flightId) =>
-      navigate({ to: "/flights/$flightId", params: { flightId } }),
-    );
+    return routeSubmit.registerView((flightId) => {
+      isCreatedRef.current = true;
+      return navigate({ to: "/flights/$flightId", params: { flightId } });
+    });
   }, [navigate]);
 
   useEffect(() => {
@@ -720,13 +783,13 @@ export function NewRoutePage() {
     }
     dropAltitudeTimer();
     if (!("altitude" in patch)) {
-      void request(buildPreviewBody(files, next));
+      void request(buildPreviewBody(files, next, standIn?.id));
     } else if (!next.altitude.trim() || parseAltitudeFt(next.altitude) !== null) {
       // not for each digit
       setIsAltitudeDue(true);
       altitudeTimerRef.current = setTimeout(() => {
         setIsAltitudeDue(false);
-        void request(buildPreviewBody(files, next));
+        void request(buildPreviewBody(files, next, standIn?.id));
       }, ALTITUDE_DELAY_MS);
     }
   };
@@ -767,14 +830,25 @@ export function NewRoutePage() {
     // a new .gpx file replaces the route, so a .flightplan file is held only while there was none
     const chosenFiles: RouteFiles = files.gpx && result.gpx ? result : { ...files, ...result };
     changeFiles(chosenFiles);
+    // settings which were chosen for the aircraft which stands in must not make it that of the files
+    const isStandInCruise =
+      !entries.registrationId && standIn?.id && entries.cruiseAircraft === standIn.id;
+    const held: Entries = isStandInCruise
+      ? { ...entries, cruise: null, cruiseAircraft: null }
+      : entries;
+    setStandIn(null);
     // the .flightplan file of a route which is shown: typed entries stay
     // also while the route is still read
     if (!result.gpx && hasGpx(chosenFiles)) {
       setFileAnswer(null);
       setIsQuestionOpen(false);
       const isReplacement = acceptedPlanRef.current !== undefined;
-      setAdded(preview && { entries, before: preview, answer: null, isReplacement });
-      void request(buildPreviewBody(chosenFiles, entries));
+      setEntries(held);
+      if (isStandInCruise) {
+        setCruiseChange("dropped");
+      }
+      setAdded(preview && { entries: held, before: preview, answer: null, isReplacement });
+      void request(buildPreviewBody(chosenFiles, held));
       return;
     }
     reset();
@@ -790,7 +864,7 @@ export function NewRoutePage() {
     // that of another route
     acceptedPlanRef.current = undefined;
     const next: Entries = {
-      ...entries,
+      ...held,
       alternate: null,
       // those of the route before
       lastPoint: null,
@@ -808,6 +882,7 @@ export function NewRoutePage() {
   // the route is read anew from the .gpx file alone, so that nothing of the other one stays
   const removePlan = () => {
     const remaining: RouteFiles = { gpx: files.gpx };
+    setStandIn(null);
     routeSubmit.clearError();
     closeErrorToast(ROUTE_TOAST_ID);
     dropAltitudeTimer();
@@ -858,8 +933,16 @@ export function NewRoutePage() {
   // after a refused pick the preview still names the aircraft of before; none is selected, so that
   // every one can be picked, that one too
   const isPickDropped = error !== null && droppedPickBy === error;
+  // a preview can still name an aircraft which stood in and was given up since
+  const isGivenUp =
+    standIn?.gone !== undefined &&
+    answered?.registration_id === standIn.gone &&
+    !entries.registrationId;
   const wantedRegistrationId =
-    entries.registrationId ?? (isPickDropped ? null : previewed?.registration_id) ?? null;
+    entries.registrationId ??
+    (isPickDropped || isGivenUp ? null : previewed?.registration_id) ??
+    standIn?.id ??
+    null;
   // the list which offered a refused aircraft still does until it is read again
   const isRefusedAircraft = (id: string) =>
     refusedAircraft.some((refused) => refused.id === id && refused.listedAt === readListedAt());
@@ -892,6 +975,68 @@ export function NewRoutePage() {
           last_used: "Your last used aircraft.",
           requested: undefined,
         }[aircraftSource];
+
+  // the files and entries are not saved, so leaving the page is asked about, unless they are on
+  // their way to a flight
+  const isLoaded = Boolean(files.gpx || files.plan) && !isPending;
+  const leaving = useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      isLoaded && !isCreatedRef.current && next.pathname !== current.pathname,
+    enableBeforeUnload: false,
+    withResolver: true,
+  });
+  useEffect(() => {
+    if (!isLoaded) {
+      return;
+    }
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [isLoaded]);
+
+  // the only active aircraft stands in when the files and the preferences choose none, not for
+  // another one which the file names, nor from a list which is being read again
+  const [firstActive, ...otherActive] = activeRegistrations;
+  const fileName = preview?.file_registration;
+  // it stands in only as long as it is the only one
+  if (
+    standIn?.id &&
+    registrationsQuery.data &&
+    (firstActive?.id !== standIn.id || otherActive.length > 0)
+  ) {
+    setStandIn({ id: null, gone: standIn.id });
+    // settings which were chosen for it go with it
+    if (!entries.registrationId && entries.cruiseAircraft === standIn.id) {
+      setEntries({ ...entries, cruise: null, cruiseAircraft: null });
+      setCruiseChange("dropped");
+    }
+  }
+  if (
+    firstActive &&
+    otherActive.length === 0 &&
+    ended &&
+    !previewed &&
+    !entries.registrationId &&
+    !standIn?.id &&
+    !isUpdating &&
+    !error &&
+    !registrationsQuery.isFetching &&
+    !isRefusedAircraft(firstActive.id) &&
+    (!fileName || sameRegistration(fileName, firstActive.registration))
+  ) {
+    setStandIn({ id: firstActive.id });
+  }
+  const previewStandIn = useEffectEvent((id: string | null) => {
+    // a pick of the pilot has its own preview
+    if (hasGpx(files) && (id || !entries.registrationId)) {
+      void request(buildPreviewBody(files, entries, id));
+    }
+  });
+  useEffect(() => {
+    if (standIn) {
+      previewStandIn(standIn.id);
+    }
+  }, [standIn]);
 
   const chosenCruise = cruise.of(registrationId);
   // the preview holds the settings of the entries only when it was asked for this aircraft without a
@@ -978,6 +1123,7 @@ export function NewRoutePage() {
     failure: previewProblem && `${previewProblem.title}. ${previewProblem.text}${advice}`,
     isAsking: preview !== null && !ended,
     altitude: isAltitudeInvalid ? "invalid" : isAltitudeMissing ? "missing" : null,
+    hasNoAircraft: Boolean(registrationsQuery.data) && activeRegistrations.length === 0,
     missing,
     passedFileEtd,
     hasNoTimes,
@@ -1027,7 +1173,7 @@ export function NewRoutePage() {
           void queryClient.invalidateQueries({ queryKey: AIRCRAFT_TYPES_QUERY_KEY });
           // nothing is created before a preview without the choice; none once the page was left
           if (selectionRef.current === selection) {
-            void request(buildPreviewBody(files, next));
+            void request(buildPreviewBody(files, next, standIn?.id));
           }
         }
         return describeCreateRefusal(refusal);
@@ -1045,7 +1191,7 @@ export function NewRoutePage() {
     setFileProblem(null);
     if (hasGpx(files)) {
       dropAltitudeTimer();
-      void request(buildPreviewBody(files, entries), { isRetry: true });
+      void request(buildPreviewBody(files, entries, standIn?.id), { isRetry: true });
     }
   };
   const isPickerDisabled = isOffline || isSessionExpired || isPending;
@@ -1443,6 +1589,12 @@ export function NewRoutePage() {
           </form>
         ) : null}
       </div>
+
+      <LeaveDialog
+        isOpen={leaving.status === "blocked"}
+        onStay={() => leaving.reset?.()}
+        onLeave={() => leaving.proceed?.()}
+      />
 
       {/* outside the form, which is gone when the page was left and opened again meanwhile */}
       {submit.errorMessage ? (

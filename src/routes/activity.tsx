@@ -55,6 +55,7 @@ import { ACTIVITY_QUERY_KEY } from "@/lib/query-keys";
 import type { TimeDisplay } from "@/lib/time";
 import { useCooldown } from "@/lib/use-cooldown";
 import { useLateFailure } from "@/lib/use-dialog-request";
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { useLoadError } from "@/lib/use-load-error";
 
 const LIMIT = 50;
@@ -154,6 +155,7 @@ function RetryDialog({
 }
 
 export function ActivityPage() {
+  useDocumentTitle("Activity");
   const auth = useAuth();
   const queryClient = useQueryClient();
   const isOffline = useIsOffline();

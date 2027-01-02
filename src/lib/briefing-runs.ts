@@ -1534,9 +1534,15 @@ export function cancelFailureMessage(error: unknown, name: string): string {
   return `Could not cancel the check of ${subject}. ${explainErrorCode(error) ?? "It may still be running."}`;
 }
 
-// whether asking for a refresh again can help
-export function canRetryRefresh(error: unknown): boolean {
+// whether the check stays offered after a refused refresh
+export function canCheckAgain(error: unknown): boolean {
   return !(isGone(error) || isApiErrorCode(error, "account_not_allowed"));
+}
+
+// whether trying the same again can help. New reference data can bring an aerodrome back, which the
+// check finds, not a retry of this failure
+export function canRetryRefresh(error: unknown): boolean {
+  return canCheckAgain(error) && !isApiErrorCode(error, "aerodrome_not_found");
 }
 
 // the error of a run whose aerodrome left the reference data. New reference data can bring it back, so
@@ -1570,6 +1576,9 @@ export function goneAerodromeMessage(aerodrome: string | null | undefined): stri
 }
 
 export function refreshFailureMessage(error: unknown): string {
+  if (isApiErrorCode(error, "aerodrome_not_found")) {
+    return "The aerodrome is no longer in the reference data, so no new briefing is possible.";
+  }
   const queueFull = describeQueueFull(error, "the refresh was not started");
   if (queueFull) {
     return queueFull;

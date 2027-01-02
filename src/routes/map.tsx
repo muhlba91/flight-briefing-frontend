@@ -2,6 +2,7 @@ import { Map as MapLibreMap, NavigationControl, setWorkerUrl } from "maplibre-gl
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useCallback, useState } from "react";
 
+import { useDocumentTitle } from "@/lib/use-document-title";
 import { mapStyle } from "@/map/style";
 
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -26,6 +27,7 @@ function createMap(container: HTMLElement): MapLibreMap | null {
 }
 
 export function MapPage() {
+  useDocumentTitle("Map");
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
 
   const attach = useCallback((container: HTMLDivElement) => {

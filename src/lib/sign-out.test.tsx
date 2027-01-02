@@ -218,10 +218,7 @@ describe("a sign-out which the server was not told of", () => {
     await waitFor(() => expect(server.logouts).toHaveLength(1));
 
     act(() => setOnline(false));
-    expect(screen.getByRole("button", { name: "Try again" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     expect(signInButton()).toBeDisabled();
 
     server.logout = revoked;

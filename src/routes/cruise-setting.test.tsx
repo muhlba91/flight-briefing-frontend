@@ -282,6 +282,50 @@ describe("New Route", () => {
     ).toBeInTheDocument();
   });
 
+  test("does not take the aircraft which stood in to a file which names another one", async () => {
+    let previews = 0;
+    const view = await open("/new-route", {
+      aircraft: AIRCRAFT.slice(0, 1),
+      preview: (body) => {
+        previews += 1;
+        const answer = preview(body);
+        return body.registration_id
+          ? answer
+          : {
+              ...answer,
+              aircraft: undefined,
+              perf_options: null,
+              ...(body.flightplan_xml ? { file_registration: "ZZ-UNK" } : {}),
+            };
+      },
+    });
+    await view.user.upload(
+      await screen.findByLabelText<HTMLInputElement>("Route file (.gpx)"),
+      new File(["<invented/>"], "route.gpx"),
+    );
+    await waitFor(() => expect(cruise()).toHaveTextContent("Economy 55 %"));
+    await change(view);
+    await view.user.click(box(/fast/));
+    await waitFor(() => expect(view.sent.previews.at(-1)).toHaveProperty("perf_options"));
+    await waitFor(() => expect(create()).toBeEnabled());
+    const sent = previews;
+
+    await view.user.upload(
+      screen.getByLabelText<HTMLInputElement>("Pre-fill file (.flightplan)"),
+      new File(["<plan/>"], "route.flightplan"),
+    );
+
+    await waitFor(() => expect(previews).toBeGreaterThan(sent));
+    expect(view.sent.previews.at(-1)).not.toHaveProperty("registration_id");
+    expect(view.sent.previews.at(-1)).not.toHaveProperty("perf_options");
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Aircraft" })).toHaveTextContent(
+        "Choose an aircraft",
+      ),
+    );
+    expect(create()).toBeDisabled();
+  });
+
   test("keeps what it says of the aircraft of the file with a choice", async () => {
     const view = await imported();
     expect(screen.getByText("From the .flightplan file.")).toBeInTheDocument();

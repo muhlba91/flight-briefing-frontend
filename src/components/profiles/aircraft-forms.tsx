@@ -38,6 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { WriteBlockReason } from "@/components/write-block-reason";
 import {
   explainErrorCode,
   extractValidationMessages,
@@ -57,6 +58,7 @@ import { parseFiniteNumber } from "@/lib/numbers";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
 import { useRefusedField } from "@/lib/use-refused-field";
 import { useSessionMutation } from "@/lib/use-session-mutation";
+import { useWriteBlock } from "@/lib/use-write-block";
 
 function numberToInputString(value: number | null | undefined): string {
   return typeof value === "number" && Number.isFinite(value) ? String(value) : "";
@@ -315,6 +317,7 @@ function AircraftTypeEditorForm({
 
   const reportLateFailure = useLateFailure();
   const toastId = `save-type:${editing?.id ?? "new"}`;
+  const writeBlock = useWriteBlock("save");
   const mutation = useSessionMutation<AircraftTypeDetail, AircraftTypeUpsert | AircraftTypeUpdate>({
     changesBriefings: true,
     mutationFn: async (body) => {
@@ -606,6 +609,7 @@ function AircraftTypeEditorForm({
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={writeBlock !== null}
                   onClick={() => {
                     onReload();
                     onClose();
@@ -620,6 +624,7 @@ function AircraftTypeEditorForm({
           </DialogError>
         ) : null}
 
+        <WriteBlockReason id="type-save-block" reason={writeBlock} inDialog />
         <DialogFooter>
           <Button
             type="button"
@@ -632,7 +637,8 @@ function AircraftTypeEditorForm({
           </Button>
           <Button
             type="submit"
-            disabled={mutation.isPending || isConflict || isRemoved}
+            aria-describedby={writeBlock ? "type-save-block" : undefined}
+            disabled={writeBlock !== null || mutation.isPending || isConflict || isRemoved}
             className="min-h-11 font-semibold"
           >
             {mutation.isPending ? "Saving..." : "Save aircraft type"}
@@ -796,6 +802,7 @@ function RegistrationEditorForm({
 
   const reportLateFailure = useLateFailure();
   const toastId = `save-registration:${editing?.id ?? "new"}`;
+  const writeBlock = useWriteBlock("save");
   const mutation = useSessionMutation<RegistrationDetail, RegistrationUpsert | RegistrationUpdate>({
     changesBriefings: true,
     mutationFn: async (body) => {
@@ -1081,6 +1088,7 @@ function RegistrationEditorForm({
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={writeBlock !== null}
                   onClick={() => {
                     onReload();
                     onClose();
@@ -1095,6 +1103,7 @@ function RegistrationEditorForm({
           </DialogError>
         ) : null}
 
+        <WriteBlockReason id="registration-save-block" reason={writeBlock} inDialog />
         <DialogFooter>
           <Button
             type="button"
@@ -1107,7 +1116,14 @@ function RegistrationEditorForm({
           </Button>
           <Button
             type="submit"
-            disabled={mutation.isPending || types.length === 0 || isConflict || isRemoved}
+            aria-describedby={writeBlock ? "registration-save-block" : undefined}
+            disabled={
+              writeBlock !== null ||
+              mutation.isPending ||
+              types.length === 0 ||
+              isConflict ||
+              isRemoved
+            }
             className="min-h-11 font-semibold"
           >
             {mutation.isPending ? "Saving..." : "Save registration"}

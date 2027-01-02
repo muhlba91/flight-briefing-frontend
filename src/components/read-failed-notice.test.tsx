@@ -27,7 +27,13 @@ test("offers no read offline", () => {
     <ReadFailedNotice subject="settings" error={null} isRetrying={false} onRetry={() => {}} />,
   );
 
-  expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not update the settings.");
+  expect(
+    screen.getByText(
+      "Offline. Reconnect to update the settings. The data shown was loaded earlier.",
+    ),
+  ).toBeInTheDocument();
 });
 
 const refused = new ApiRequestError("Forbidden", 403, { code: "account_not_allowed" });
