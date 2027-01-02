@@ -119,8 +119,9 @@ function summaryOf(flight: FlightDetail): FlightSummary {
     overall: snapshot?.overall,
     auto_direction: snapshot?.auto_direction,
     oldest_input_at: snapshot?.oldest_input_at ?? null,
-    earliest_green_stale_at: snapshot ? "2026-12-26T10:20:00Z" : null,
+    earliest_stale_at: snapshot ? "2026-12-26T10:20:00Z" : null,
     has_exceeds_red: false,
+    checked_in_time: false,
   };
 }
 

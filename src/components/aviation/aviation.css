@@ -1,10 +1,37 @@
 @layer components {
-  .rating-chip-stale {
+  /* expired: stripes in the rating color and a dashed border, under which the fill runs */
+  .rating-chip-expired,
+  .rating-half-expired-amber,
+  .rating-half-expired-purple {
     background-image: repeating-linear-gradient(
       135deg,
-      transparent 0 5px,
-      var(--rating-stale-stripe) 5px 7px
+      transparent 0 4px,
+      color-mix(in srgb, var(--expired-tone) var(--expired-stripe, 30%), transparent) 4px 7px
     );
+    background-origin: border-box;
+  }
+
+  .rating-chip-expired[data-rating="green"] {
+    --expired-tone: var(--rating-green-border);
+  }
+
+  .rating-chip-expired[data-rating="amber"],
+  .rating-half-expired-amber {
+    --expired-tone: var(--rating-amber-border);
+  }
+
+  .rating-chip-expired[data-rating="red"] {
+    --expired-tone: var(--rating-red-border);
+  }
+
+  .rating-chip-expired[data-rating="purple"],
+  .rating-half-expired-purple {
+    --expired-tone: var(--rating-purple-border);
+  }
+
+  .rating-chip-expired[data-rating="unknown"] {
+    --expired-tone: var(--rating-unknown-border);
+    --expired-stripe: var(--rating-unknown-expired-stripe);
   }
 
   .rating-chip-judgement {
@@ -41,6 +68,11 @@
 
   .rating-rail[data-rating="unknown"] {
     background-color: var(--rating-unknown-rail);
+  }
+
+  /* was GREEN is gray */
+  .rating-rail[data-sub-type="stale"] {
+    background-color: var(--muted-foreground);
   }
 
   /* SVG instrument typography without ligatures on monospace readings */
@@ -162,6 +194,10 @@
 
   .aviation-svg-pill-purple {
     fill: var(--rating-purple-text);
+  }
+
+  .aviation-svg-pill-ended {
+    fill: var(--muted-foreground);
   }
 
   .aviation-svg-pill-unknown {

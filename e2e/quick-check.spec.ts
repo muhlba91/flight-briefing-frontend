@@ -122,7 +122,7 @@ test("degrades all-GREEN briefing to PURPLE stale and auto-expands block as devi
   await page.clock.fastForward(40 * 60 * 1000);
 
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
-  await expect(summary).toContainText("◆ PURPLE · stale");
+  await expect(summary).toContainText("was GREEN");
 });
 
 test("shows Connection dropped wording when connection drops mid-Mark and mid-Unmark", async ({

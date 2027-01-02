@@ -1,6 +1,6 @@
 import type { ChangedProfile, FlightList } from "../src/api/types.gen.ts";
 import {
-  earliestGreenStaleAt,
+  earliestStaleAt,
   expect,
   makeStubFlightDetail,
   makeStubRun,
@@ -50,8 +50,9 @@ test("shows a GREEN as stale after the minima changed, until a refresh", async (
             overall: snapshot.overall,
             auto_direction: snapshot.auto_direction,
             oldest_input_at: snapshot.oldest_input_at,
-            earliest_green_stale_at: earliestGreenStaleAt(snapshot.findings),
+            earliest_stale_at: earliestStaleAt(snapshot.findings),
             has_exceeds_red: false,
+            checked_in_time: false,
           },
         ],
         has_more: false,
@@ -94,11 +95,11 @@ test("shows a GREEN as stale after the minima changed, until a refresh", async (
   await page.getByRole("button", { name: "Save minima revision" }).click();
   await navigation.getByRole("link", { name: "Flights" }).click();
 
-  await expect(row).toContainText("PURPLE · stale");
+  await expect(row).toContainText("was GREEN");
   await row.click();
   await expect(page.getByText(HINT)).toBeVisible();
   await expect(page.getByText("Refresh to rate it again.")).toBeVisible();
-  await expect(summary).toContainText("PURPLE · stale");
+  await expect(summary).toContainText("was GREEN");
   await expect(page.getByText("● GREEN")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Refresh", exact: true }).click();

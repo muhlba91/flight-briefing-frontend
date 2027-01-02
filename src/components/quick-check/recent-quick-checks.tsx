@@ -5,6 +5,7 @@ import type { FlightDetail, FlightSummary } from "@/api";
 import { FlightListRow } from "@/components/aviation/flight-list-row";
 import { RetryButton } from "@/components/retry-button";
 import { describeLoadFailure, isApiErrorCode, serverNow, toServerTimeMs } from "@/lib/api-client";
+import { useAuth } from "@/lib/auth";
 import { type OnlineFailureState, resolveListState, resolveListTrust } from "@/lib/briefing-trust";
 import { focusAlertIfSafe, focusMain } from "@/lib/focus";
 import { formatDataAge, type TimeDisplay } from "@/lib/time";
@@ -57,6 +58,7 @@ export function RecentQuickChecks({
   lastUpdatedAt,
   onRetry,
 }: RecentQuickChecksProps) {
+  const auth = useAuth();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const errorBannerRef = useRef<HTMLDivElement | null>(null);
   const offlineBannerRef = useRef<HTMLDivElement | null>(null);
@@ -164,8 +166,8 @@ export function RecentQuickChecks({
               <p className="font-semibold">
                 {flights.length > 0
                   ? cachedAge && cachedAge !== "device clock behind server"
-                    ? `${failure} Showing cached data from ${cachedAge}; cached GREEN ratings are shown as stale.`
-                    : `${failure} Showing cached data; cached GREEN ratings are shown as stale.`
+                    ? `${failure} Showing cached data from ${cachedAge}; cached GREEN ratings read "was GREEN".`
+                    : `${failure} Showing cached data; cached GREEN ratings read "was GREEN".`
                   : failure}
               </p>
             </div>
@@ -193,8 +195,8 @@ export function RecentQuickChecks({
               ? `Offline${listTrust.asOfLabel ? `, as of ${listTrust.asOfLabel}` : ""}. Reconnect to update the list.`
               : listTrust.hasPriorOnlineFailure
                 ? listTrust.asOfLabel
-                  ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached quick checks are shown as stale until you reconnect.`
-                  : "Offline. The last load of the list failed, so cached quick checks are shown as stale until you reconnect."
+                  ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached GREEN ratings read "was GREEN" until you reconnect.`
+                  : 'Offline. The last load of the list failed, so cached GREEN ratings read "was GREEN" until you reconnect.'
                 : listTrust.asOfLabel
                   ? `Offline, as of ${listTrust.asOfLabel}. Showing cached quick checks with live device clock.`
                   : "Offline. Showing cached quick checks with live device clock."}
@@ -211,6 +213,7 @@ export function RecentQuickChecks({
               deviceNow={deviceNow}
               timeDisplay={timeDisplay}
               cachedDetail={getCachedDetail(flight.id)}
+              defaultAfterMin={auth.settings?.etd_after_min_default}
               forceStale={listTrust.forceStale}
               isSessionExpired={isSessionExpired}
               deleteDisabled={deleteDisabled}

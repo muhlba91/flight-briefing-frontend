@@ -28,6 +28,7 @@ import type { TimeDisplay } from "@/lib/time";
 import { FindingDetailSources } from "./finding-detail-sources";
 import { buildStationGaps, buildValuePairs } from "./finding-detail-values";
 import { RatingChip } from "./rating-chip";
+import { isExpiredCheck } from "./staleness";
 import {
   type Finding,
   getCheckLabel,
@@ -49,6 +50,7 @@ interface FindingDetailDrawerProps {
   deviceNow: Date;
   isClockBehind?: boolean;
   forceStale?: boolean;
+  isCheckedInTime?: boolean;
   timeDisplay?: TimeDisplay;
   aircraftRegistration?: string | null;
   unverifiedAircraft?: boolean;
@@ -62,6 +64,7 @@ interface FindingDetailBodyProps {
   deviceNow: Date;
   isClockBehind: boolean;
   forceStale: boolean;
+  isCheckedInTime: boolean;
   timeDisplay: TimeDisplay;
   aircraftRegistration?: string | null;
   unverifiedAircraft?: boolean;
@@ -75,12 +78,18 @@ function FindingDetailBody({
   deviceNow,
   isClockBehind,
   forceStale,
+  isCheckedInTime,
   timeDisplay,
   aircraftRegistration,
   unverifiedAircraft,
   onReviewAircraft,
 }: FindingDetailBodyProps) {
-  const effective = resolveEffectiveFindingRating(finding, deviceNow, isClockBehind || forceStale);
+  const effective = resolveEffectiveFindingRating(
+    finding,
+    deviceNow,
+    isClockBehind || forceStale,
+    isCheckedInTime,
+  );
   const isAircraftDependent =
     finding.check_code === "crosswind" ||
     readBoolean(finding.values, "unverified_aircraft") === true;
@@ -108,17 +117,13 @@ function FindingDetailBody({
             rating={effective.rating}
             subType={effective.subType}
             exceedsRed={Boolean(finding.exceeds_red)}
+            expired={isExpiredCheck(finding, effective)}
           />
         ) : null}
         {finding.exceeds_red ? (
           <span className="inline-flex h-6 items-center gap-1 rounded-full border border-rating-purple-border bg-rating-purple-tint px-2.5 text-[11px] font-bold text-rating-purple-text">
             <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
             <span>exceeds RED</span>
-          </span>
-        ) : null}
-        {effective.isStale ? (
-          <span className="inline-flex h-6 items-center rounded-full border border-border-strong bg-surface-subtle px-2.5 font-mono text-[11px] font-semibold text-muted-foreground">
-            stale
           </span>
         ) : null}
         {finding.basis ? (
@@ -196,6 +201,7 @@ export function FindingDetailDrawer({
   deviceNow,
   isClockBehind = false,
   forceStale = false,
+  isCheckedInTime = false,
   timeDisplay = "utc",
   aircraftRegistration = null,
   unverifiedAircraft = false,
@@ -297,6 +303,7 @@ export function FindingDetailDrawer({
               deviceNow={deviceNow}
               isClockBehind={isClockBehind}
               forceStale={forceStale}
+              isCheckedInTime={isCheckedInTime}
               timeDisplay={timeDisplay}
               aircraftRegistration={aircraftRegistration}
               unverifiedAircraft={unverifiedAircraft}
@@ -335,6 +342,7 @@ export function FindingDetailDrawer({
             deviceNow={deviceNow}
             isClockBehind={isClockBehind}
             forceStale={forceStale}
+            isCheckedInTime={isCheckedInTime}
             timeDisplay={timeDisplay}
             aircraftRegistration={aircraftRegistration}
             unverifiedAircraft={unverifiedAircraft}

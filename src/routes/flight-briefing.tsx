@@ -28,8 +28,8 @@ import {
   deleteFailureMessage,
   describeProgress,
   EditFlightDialog,
+  earliestWeatherEnd,
   FindingDetailDrawer,
-  getEndedDepartureWindowMin,
   LATEST_REPORT_NOTE_ID,
   LatestReportsCard,
   lateDeleteFailureMessage,
@@ -40,8 +40,10 @@ import {
   StationProgress,
   sortFindingsForDisplay,
   useDeviceClock,
+  type WeatherEnd,
   YourMarkCard,
 } from "@/components/aviation";
+import { ExpiryMarkContext } from "@/components/aviation/rating-chip";
 import { RefreshFailureNotice } from "@/components/aviation/refresh-failure-note";
 import { SourcesBlock } from "@/components/aviation/sources-block";
 import { UnverifiedBanner } from "@/components/profiles/unverified-banner";
@@ -124,7 +126,7 @@ import {
 } from "@/lib/error-toast";
 import { DEFAULT_AFTER_MIN } from "@/lib/flight-fields";
 import { markFlightOpened } from "@/lib/flight-submit";
-import { formatCheckedWindow, formatFlightTitle, placeLabel } from "@/lib/flights";
+import { formatCheckedWindow, formatFlightTitle, placeLabel, windowEndMs } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
 import { useIsOffline } from "@/lib/online";
 import { flightDetailQueryKey } from "@/lib/query-keys";
@@ -150,11 +152,10 @@ import {
 import { resolveSeedStatus, seedStatusBadgeLabel } from "@/lib/seed-status";
 import {
   formatDataAge,
-  formatDurationMinutes,
   type TimeDisplay,
   tryFormatAviationDateTime,
   tryFormatAviationTime,
-  tryFormatSinceToday,
+  tryFormatFlightTime,
 } from "@/lib/time";
 import { useAircraftCruise } from "@/lib/use-aircraft-cruise";
 import { useCooldown } from "@/lib/use-cooldown";
@@ -276,6 +277,17 @@ function tryFormatFetchAge(
   return age === "device clock behind server" ? age : `fetched ${age}`;
 }
 
+// what the Expired line says after its time
+function describeExpiry(end: WeatherEnd, isCheckedInTime: boolean, isForced: boolean): string {
+  if (!isCheckedInTime || isForced) {
+    return "Refresh before departure.";
+  }
+  return end.isForecastDue ? "A newer forecast is due." : "Checked in time.";
+}
+
+// the sentence of the server which no longer holds once the data has expired
+const ALL_CURRENT = /^All active weather inputs current(; |$)/;
+
 function formatChangeLabel(change: SnapshotChangeItem): string {
   if (change.subject !== "flight" && !change.label.startsWith(change.subject)) {
     return `${isolate(change.subject)} ${change.label}`;
@@ -337,7 +349,7 @@ function RefetchErrorBanner({
           <p className="font-semibold">{heading}</p>
           {refusal ? <p className="text-foreground/80">{refusal}</p> : null}
           <p className="text-foreground/80">
-            {`Cached GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`}
+            {`Cached GREEN ratings read "was GREEN" until ${describeRecovery(isFetchFailure)}.`}
           </p>
         </div>
       </div>
@@ -449,11 +461,11 @@ const UNKNOWN_REFRESH = {
   overdue: "The refresh should have ended by now, but the server has not reported a result.",
 } as const satisfies Record<UnknownReason, string>;
 
-// what ends the stale GREEN of a doubted run; after an unconfirmed failed refresh only a successful
+// what ends the "was GREEN" of a doubted run; after an unconfirmed failed refresh only a successful
 // one does
 const STALE_UNTIL = {
-  silent: "GREEN ratings are shown as stale until the server answers.",
-  overdue: "GREEN ratings are shown as stale until the check ends.",
+  silent: 'GREEN ratings read "was GREEN" until the server answers.',
+  overdue: 'GREEN ratings read "was GREEN" until the check ends.',
 } as const satisfies Record<UnknownReason, string>;
 
 // what `Check status` brought, where the result stays unknown
@@ -490,12 +502,12 @@ function OfflineBriefingBanner({
     : isCauseSaid
       ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}.`
       : isResultUnknown
-        ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. Showing cached briefing as stale.`
+        ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. Cached GREEN ratings read "was GREEN".`
         : hasPriorOnlineFailure
           ? `Offline${asOfLabel ? `, as of ${asOfLabel}` : ""}. ${
               isFetchFailure
-                ? "The briefing could not be loaded from the server; showing the cached one as stale until it is loaded again."
-                : "Last refresh failed; showing cached briefing as stale until you reconnect and refresh."
+                ? 'The briefing could not be loaded from the server; GREEN ratings of the cached one read "was GREEN" until it is loaded again.'
+                : 'Last refresh failed; cached GREEN ratings read "was GREEN" until you reconnect and refresh.'
             }`
           : asOfLabel
             ? `Offline, as of ${asOfLabel}. Showing cached briefing with live device clock.`
@@ -1166,8 +1178,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
   const flightTitle = formatFlightTitle(flight);
   const etdDateTimeLabel = tryFormatAviationDateTime(flight.etd_utc, timeDisplay);
-  const beforeMin = flight.etd_before_min ?? DEFAULT_BEFORE_MIN;
-  const afterMin = flight.etd_after_min ?? DEFAULT_AFTER_MIN;
+  const beforeMin =
+    flight.etd_before_min ?? auth.settings?.etd_before_min_default ?? DEFAULT_BEFORE_MIN;
+  const afterMin =
+    flight.etd_after_min ?? auth.settings?.etd_after_min_default ?? DEFAULT_AFTER_MIN;
   const windowLabel = tryFormatWindow(flight.etd_utc, beforeMin, afterMin, timeDisplay);
   const snapshot = flight.latest_snapshot ?? null;
 
@@ -1459,129 +1473,136 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     }
 
     return (
-      <div className="flex flex-col gap-4">
-        <header
-          data-slot="flight-header"
-          className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0"
-        >
-          <FlightBreadcrumb
-            title={flightTitle}
-            isRoute={Boolean(flight.route)}
-            headingRef={headingRef}
-          />
+      // the same root as with a briefing, so that an open dialog keeps its draft
+      <ExpiryMarkContext.Provider value>
+        <div className="flex flex-col gap-4">
+          <header
+            data-slot="flight-header"
+            className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0"
+          >
+            <FlightBreadcrumb
+              title={flightTitle}
+              isRoute={Boolean(flight.route)}
+              headingRef={headingRef}
+            />
 
-          <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
-            <span className="font-mono text-xs font-semibold text-muted-foreground">
-              {`ETD ${tryFormatAviationTime(flight.etd_utc, timeDisplay)}`}
-            </span>
-            {headerActions}
-          </div>
-        </header>
+            <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
+              <span className="font-mono text-xs font-semibold text-muted-foreground">
+                {`ETD ${tryFormatAviationTime(flight.etd_utc, timeDisplay)}`}
+              </span>
+              {headerActions}
+            </div>
+          </header>
 
-        {isReadFailed && !isRunActive && !isStarting && !awaitsRead ? (
+          {isReadFailed && !isRunActive && !isStarting && !awaitsRead ? (
+            <RunNotice
+              ref={errorBannerRef}
+              role="alert"
+              tone="error"
+              title="Could not load the flight."
+              detail="Try again in a moment."
+              actions={
+                <RetryButton
+                  isRetrying={isRefreshRetrying}
+                  onClick={handleRetryRefresh}
+                  className="bg-background px-4 font-semibold text-foreground"
+                />
+              }
+            />
+          ) : null}
+
+          {isRequestNoticeShown && !isRunActive && !isStarting ? (
+            <RunNotice
+              ref={requestNoticeRef}
+              role="alert"
+              tone="error"
+              title="Could not start the check."
+              detail={refusal ?? "Try again in a moment."}
+            />
+          ) : null}
+
+          {baseTrust.bannerMode === "offline" ? (
+            <OfflineBriefingBanner
+              bannerRef={offlineBannerRef}
+              hasBriefing={false}
+              asOfLabel={baseTrust.asOfLabel}
+              hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
+              isFetchFailure={isFetchFailure}
+              isResultUnknown={isLimitOnly}
+            />
+          ) : null}
+
+          {cooldownNotice}
+
           <RunNotice
-            ref={errorBannerRef}
-            role="alert"
-            tone="error"
-            title="Could not load the flight."
-            detail="Try again in a moment."
+            ref={runNoticeRef}
+            title={notice.title}
+            detail={[
+              followingNotice,
+              notice.detail,
+              isUnread ? UNREAD_DETAILS : null,
+              unreadFailure,
+              pausedNotice,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            tone={tone}
+            role={(isFailedRun(job) || isLoadError) && !isStarting ? "alert" : "status"}
+            busy={
+              isStarting ||
+              (isAwaitingRead && readState.isLoading) ||
+              (isRunActive && !isUnknown && !run.paused)
+            }
             actions={
-              <RetryButton
-                isRetrying={isRefreshRetrying}
-                onClick={handleRetryRefresh}
-                className="bg-background px-4 font-semibold text-foreground"
-              />
+              // the way to read the flight again stays next to what the run offers
+              isUnread && !isAwaitingRead ? (
+                <>
+                  {actions}
+                  {loadButton}
+                </>
+              ) : (
+                actions
+              )
             }
-          />
-        ) : null}
+          >
+            {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
+            {statusCheckResult}
+            <p className="font-mono text-xs text-muted-foreground">
+              {`ETD ${etdDateTimeLabel}${windowLabel ? ` · Window ${windowLabel}` : ""}`}
+            </p>
+          </RunNotice>
 
-        {isRequestNoticeShown && !isRunActive && !isStarting ? (
-          <RunNotice
-            ref={requestNoticeRef}
-            role="alert"
-            tone="error"
-            title="Could not start the check."
-            detail={refusal ?? "Try again in a moment."}
-          />
-        ) : null}
+          {cruiseNotes}
 
-        {baseTrust.bannerMode === "offline" ? (
-          <OfflineBriefingBanner
-            bannerRef={offlineBannerRef}
-            hasBriefing={false}
-            asOfLabel={baseTrust.asOfLabel}
-            hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
-            isFetchFailure={isFetchFailure}
-            isResultUnknown={isLimitOnly}
-          />
-        ) : null}
+          {descriptionCard}
 
-        {cooldownNotice}
+          {flight.route ? (
+            <RouteLegs
+              cruiseOptions={cruiseOptions}
+              route={isUnread ? withoutRouteTimes(flight.route) : flight.route}
+              timeDisplay={timeDisplay}
+              etdUtc={flight.etd_utc}
+              noTimes={
+                isUnread ? UNREAD_TIMES : flight.registration_id ? undefined : NO_AIRCRAFT_TIMES
+              }
+            />
+          ) : null}
 
-        <RunNotice
-          ref={runNoticeRef}
-          title={notice.title}
-          detail={[
-            followingNotice,
-            notice.detail,
-            isUnread ? UNREAD_DETAILS : null,
-            unreadFailure,
-            pausedNotice,
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          tone={tone}
-          role={(isFailedRun(job) || isLoadError) && !isStarting ? "alert" : "status"}
-          busy={
-            isStarting ||
-            (isAwaitingRead && readState.isLoading) ||
-            (isRunActive && !isUnknown && !run.paused)
-          }
-          actions={
-            // the way to read the flight again stays next to what the run offers
-            isUnread && !isAwaitingRead ? (
-              <>
-                {actions}
-                {loadButton}
-              </>
-            ) : (
-              actions
-            )
-          }
-        >
-          {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
-          {statusCheckResult}
-          <p className="font-mono text-xs text-muted-foreground">
-            {`ETD ${etdDateTimeLabel}${windowLabel ? ` · Window ${windowLabel}` : ""}`}
-          </p>
-        </RunNotice>
-
-        {cruiseNotes}
-
-        {descriptionCard}
-
-        {flight.route ? (
-          <RouteLegs
-            cruiseOptions={cruiseOptions}
-            route={isUnread ? withoutRouteTimes(flight.route) : flight.route}
+          <NotCheckedCard
+            items={notCheckedWithoutSnapshot}
             timeDisplay={timeDisplay}
-            etdUtc={flight.etd_utc}
-            noTimes={
-              isUnread ? UNREAD_TIMES : flight.registration_id ? undefined : NO_AIRCRAFT_TIMES
-            }
+            nowMs={nowMs}
           />
-        ) : null}
+          <BeforeYouGoCard
+            officialBriefingUrl={auth.settings?.official_briefing_url}
+            deviceNow={deviceNow}
+            isOffline={isOffline}
+            isSessionExpired={isSessionExpired}
+          />
 
-        <NotCheckedCard items={notCheckedWithoutSnapshot} timeDisplay={timeDisplay} nowMs={nowMs} />
-        <BeforeYouGoCard
-          officialBriefingUrl={auth.settings?.official_briefing_url}
-          deviceNow={deviceNow}
-          isOffline={isOffline}
-          isSessionExpired={isSessionExpired}
-        />
-
-        {dialogs}
-      </div>
+          {dialogs}
+        </div>
+      </ExpiryMarkContext.Provider>
     );
   }
 
@@ -1602,7 +1623,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       : null;
   // after an unconfirmed failed refresh or a failed read neither an answer nor the end of the run
   // brings GREEN back
-  const untilRecovery = `GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`;
+  const untilRecovery = `GREEN ratings read "was GREEN" until ${describeRecovery(isFetchFailure)}.`;
   const unknownNotice =
     isRunActive && !refreshMutation.isPending && unknownReason
       ? `${UNKNOWN_REFRESH[unknownReason]} ${isLimitOnly ? STALE_UNTIL[unknownReason] : untilRecovery}`
@@ -1624,9 +1645,10 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       ? endGreens(snapshot.findings)
       : endTrendGreens(snapshot.findings);
   const checkFindings = findings.filter((finding) => finding.kind === "check");
+  const isCheckedInTime = snapshot.checked_in_time;
   const evaluatedFindings = checkFindings.map((finding) => ({
     finding,
-    effective: resolveEffectiveFindingRating(finding, deviceNow, forceStale),
+    effective: resolveEffectiveFindingRating(finding, deviceNow, forceStale, isCheckedInTime),
   }));
   const effectiveDirection = resolveEffectiveAutoDirection(
     { ...snapshot, findings },
@@ -1634,9 +1656,19 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     baseTrust,
   );
   const hasExceedsRed = checkFindings.some((finding) => finding.exceeds_red);
-  const sortedChecks = sortFindingsForDisplay(checkFindings, deviceNow, forceStale);
-  const endedWindowMin = getEndedDepartureWindowMin(snapshot, flight.etd_utc, deviceNow);
-  const isEndedBeforeDeparture = endedWindowMin !== null;
+  const sortedChecks = sortFindingsForDisplay(
+    checkFindings,
+    deviceNow,
+    forceStale,
+    isCheckedInTime,
+  );
+  const isAfterWindow = nowMs >= windowEndMs(flight, auth.settings?.etd_after_min_default);
+  // of the findings as the server sent them, whatever has since ended a GREEN
+  const weatherEnd = earliestWeatherEnd(snapshot.findings);
+  const isDataExpired = weatherEnd !== null && latestNowMs(deviceNow.getTime()) >= weatherEnd.ms;
+  const inputsSummary = isDataExpired
+    ? snapshot.inputs_status.summary.replace(ALL_CURRENT, "")
+    : snapshot.inputs_status.summary;
   // only a passed end makes data old: other causes of a stale GREEN have their own notices
   const isWeatherStale = snapshot.findings.some(
     (finding) =>
@@ -1682,6 +1714,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         forceStale,
         timeDisplay,
         flight.etd_utc,
+        isCheckedInTime,
       )
     : null;
   // none may disappear, also one of a role which has no block here
@@ -1733,6 +1766,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     deviceNow,
     isClockBehind,
     forceStale,
+    isCheckedInTime,
     timeDisplay,
     unverifiedAircraft: hasUnverifiedRef,
     noAircraft: !flight.registration_id,
@@ -1753,6 +1787,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           rating={effectiveDirection.rating}
           subType={effectiveDirection.subType}
           hasExceedsRed={hasExceedsRed}
+          expired={effectiveDirection.isExpired}
           variant="hero"
         />
         <RatingCountChips
@@ -1760,10 +1795,18 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           deviceNow={deviceNow}
           isClockBehind={isClockBehind}
           forceStale={forceStale}
+          isCheckedInTime={isCheckedInTime}
           notCheckedCount={notCheckedItems.length}
           notCheckedHref="#not-checked"
         />
       </div>
+
+      {weatherEnd && isDataExpired && !isAfterWindow ? (
+        <p className="text-sm text-foreground">
+          <strong>{`Expired ${tryFormatFlightTime(weatherEnd.iso, flight.etd_utc, timeDisplay)}.`}</strong>{" "}
+          {describeExpiry(weatherEnd, isCheckedInTime, forceStale)}
+        </p>
+      ) : null}
 
       {summaryReason ? (
         <p className="text-sm font-medium text-foreground">{summaryReason}</p>
@@ -1781,10 +1824,8 @@ function FlightBriefing({ flightId }: { flightId: string }) {
         </>
       ) : null}
 
-      {snapshot.inputs_status.summary ? (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {snapshot.inputs_status.summary}
-        </p>
+      {inputsSummary ? (
+        <p className="text-xs leading-relaxed text-muted-foreground">{inputsSummary}</p>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-soft pt-2.5 font-mono text-xs text-muted-foreground">
@@ -1822,404 +1863,395 @@ function FlightBriefing({ flightId }: { flightId: string }) {
   );
 
   return (
-    <div className="flex flex-col gap-4">
-      <header
-        data-slot="flight-header"
-        className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0"
-      >
-        <FlightBreadcrumb
-          title={flightTitle}
-          isRoute={Boolean(flight.route)}
-          headingRef={headingRef}
-        />
-
-        <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
-          <DirectionChip
-            rating={effectiveDirection.rating}
-            subType={effectiveDirection.subType}
-            hasExceedsRed={hasExceedsRed}
-            variant="compact"
-          />
-          {headerActions}
-        </div>
-      </header>
-
-      {/* only when no other cause ends the GREEN. It appears with time and not after an action, so it takes no focus */}
-      {!forceStale && endedWindowMin !== null ? (
-        <RunNotice
-          tone="info"
-          title={`Was GREEN at ${tryFormatSinceToday(snapshot.created_at, nowMs, timeDisplay)}, based on the forecast.`}
-          detail={`Departure is within ${formatDurationMinutes(endedWindowMin)}: refresh for current observations.`}
-        />
-      ) : null}
-
-      {/* a briefing which is about to be replaced has nothing to say about it */}
-      {baseTrust.changedProfiles.length > 0 && !baseTrust.isOutdated ? (
-        <RunNotice
-          tone="info"
-          title={describeChangedProfiles(
-            baseTrust.changedProfiles,
-            !(snapshot.flight_params && "perf_options" in snapshot.flight_params),
-          )}
-          // a run which is under way rates it again already
-          detail={
-            refreshMutation.isPending || isRunActive
-              ? undefined
-              : isOffline
-                ? "Reconnect, then refresh to rate it again."
-                : "Refresh to rate it again."
-          }
-        />
-      ) : null}
-
-      {isProfileCheckSlow ? (
-        <RunNotice
-          tone="info"
-          busy
-          title="Checking whether your changes affect this briefing"
-          detail="GREEN ratings are shown as stale until then."
-        />
-      ) : null}
-
-      {baseTrust.isOutdated ? (
-        <RunNotice
-          tone={isOnlineReadFailure ? "error" : "info"}
-          role={isOnlineReadFailure ? "alert" : "status"}
-          busy={readState.isLoading}
-          title={stuckRead ? "Could not load the briefing" : "Loading the new briefing"}
-          detail={[
-            "The one shown is out of date.",
-            unnamedAge,
-            stuckRead,
-            "GREEN ratings are shown as stale until the new one is loaded.",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          actions={loadButton}
-        />
-      ) : null}
-
-      {/* one element from the start of a refresh to an unknown result, so that the focus stays and
-          a screen reader hears the new title */}
-      {refreshMutation.isPending || isRunActive ? (
-        <RunNotice
-          ref={runNoticeRef}
-          tone={unknownNotice ? "error" : "info"}
-          busy={isSpinning}
-          title={unknownNotice ? "Result unknown" : isSlowRun ? SLOW_RUN_TITLE : "Refreshing"}
-          detail={(unknownNotice
-            ? [unknownNotice, pausedNotice]
-            : [
-                followingNotice,
-                isRunActive && job ? describeProgress(job.progress) : null,
-                isSlowRun ? SLOW_RUN_DETAIL : null,
-                "Showing the previous briefing.",
-                staleSentence,
-                pausedNotice,
-              ]
-          )
-            .filter(Boolean)
-            .join(" ")}
-          actions={
-            isRunActive ? (
-              <>
-                {unknownNotice ? (
-                  checkStatusButton
-                ) : isSlowRun ? (
-                  <ActivityLink ref={keepFocusInNotice} />
-                ) : null}
-                {cancelButton}
-              </>
-            ) : null
-          }
+    <ExpiryMarkContext.Provider value={!isAfterWindow}>
+      <div className="flex flex-col gap-4">
+        <header
+          data-slot="flight-header"
+          className="sticky top-14 z-20 flex flex-col gap-2 rounded-xl border border-border-soft bg-card/95 px-3.5 py-2.5 shadow-card backdrop-blur-xs sm:flex-row sm:items-center sm:justify-between md:top-0"
         >
-          {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
-          {statusCheckResult}
-        </RunNotice>
-      ) : null}
+          <FlightBreadcrumb
+            title={flightTitle}
+            isRoute={Boolean(flight.route)}
+            headingRef={headingRef}
+          />
 
-      {isRefetchBannerShown ? (
-        <RefetchErrorBanner
-          bannerRef={errorBannerRef}
-          cachedTimestamp={snapshot.oldest_input_at ?? snapshot.created_at}
-          deviceNow={deviceNow}
-          isRetrying={isRefreshRetrying}
-          isFetchFailure={isFetchFailure}
-          isBlocked={
-            baseTrust.failureSource === "refresh" && (isCoolingDown || baseTrust.isOutdated)
-          }
-          refusal={bannerRefusal}
-          canRetry={isFetchFailure || canRefresh}
-          onRetry={handleRetryRefresh}
-        />
-      ) : null}
+          <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
+            <DirectionChip
+              rating={effectiveDirection.rating}
+              subType={effectiveDirection.subType}
+              hasExceedsRed={hasExceedsRed}
+              expired={effectiveDirection.isExpired}
+              variant="compact"
+            />
+            {headerActions}
+          </div>
+        </header>
 
-      {/* mounted before a failure appears, so that it is announced. A run which is under way and
-          followed has its own notice */}
-      <div role="status" data-slot="refresh-failure-region" className="empty:-mt-4">
-        {baseTrust.refreshFailure &&
-        !refreshMutation.isPending &&
-        !isRunFollowed(run, baseTrust.isRunInDoubt) ? (
-          <RefreshFailureNotice
-            ref={failureNoteRef}
-            failure={baseTrust.refreshFailure}
-            reportsAt={snapshot.oldest_input_at}
-            briefedAt={snapshot.created_at}
-            nowMs={nowMs}
-            timeDisplay={timeDisplay}
-            canRetry={
-              !mutationsBlocked &&
-              !isRunActive &&
-              baseTrust.refreshFailure.error_code !== "aerodrome_not_found"
+        {/* a briefing which is about to be replaced has nothing to say about it */}
+        {baseTrust.changedProfiles.length > 0 && !baseTrust.isOutdated ? (
+          <RunNotice
+            tone="info"
+            title={describeChangedProfiles(
+              baseTrust.changedProfiles,
+              !(snapshot.flight_params && "perf_options" in snapshot.flight_params),
+            )}
+            // a run which is under way rates it again already
+            detail={
+              refreshMutation.isPending || isRunActive
+                ? undefined
+                : isOffline
+                  ? "Reconnect, then refresh to rate it again."
+                  : "Refresh to rate it again."
             }
           />
         ) : null}
-      </div>
 
-      {isRequestNoticeShown && !isRunPending ? (
-        <RunNotice
-          ref={requestNoticeRef}
-          role="alert"
-          tone="error"
-          title={RUN_FAILED_MESSAGE}
-          detail={refusal}
-          actions={
-            canRetryRequest ? (
+        {isProfileCheckSlow ? (
+          <RunNotice
+            tone="info"
+            busy
+            title="Checking whether your changes affect this briefing"
+            detail={'GREEN ratings read "was GREEN" until then.'}
+          />
+        ) : null}
+
+        {baseTrust.isOutdated ? (
+          <RunNotice
+            tone={isOnlineReadFailure ? "error" : "info"}
+            role={isOnlineReadFailure ? "alert" : "status"}
+            busy={readState.isLoading}
+            title={stuckRead ? "Could not load the briefing" : "Loading the new briefing"}
+            detail={[
+              "The one shown is out of date.",
+              unnamedAge,
+              stuckRead,
+              'GREEN ratings read "was GREEN" until the new one is loaded.',
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            actions={loadButton}
+          />
+        ) : null}
+
+        {/* one element from the start of a refresh to an unknown result, so that the focus stays and
+          a screen reader hears the new title */}
+        {refreshMutation.isPending || isRunActive ? (
+          <RunNotice
+            ref={runNoticeRef}
+            tone={unknownNotice ? "error" : "info"}
+            busy={isSpinning}
+            title={unknownNotice ? "Result unknown" : isSlowRun ? SLOW_RUN_TITLE : "Refreshing"}
+            detail={(unknownNotice
+              ? [unknownNotice, pausedNotice]
+              : [
+                  followingNotice,
+                  isRunActive && job ? describeProgress(job.progress) : null,
+                  isSlowRun ? SLOW_RUN_DETAIL : null,
+                  "Showing the previous briefing.",
+                  staleSentence,
+                  pausedNotice,
+                ]
+            )
+              .filter(Boolean)
+              .join(" ")}
+            actions={
+              isRunActive ? (
+                <>
+                  {unknownNotice ? (
+                    checkStatusButton
+                  ) : isSlowRun ? (
+                    <ActivityLink ref={keepFocusInNotice} />
+                  ) : null}
+                  {cancelButton}
+                </>
+              ) : null
+            }
+          >
+            {isRunActive && job ? <StationProgress key={job.id} progress={job.progress} /> : null}
+            {statusCheckResult}
+          </RunNotice>
+        ) : null}
+
+        {isRefetchBannerShown ? (
+          <RefetchErrorBanner
+            bannerRef={errorBannerRef}
+            cachedTimestamp={snapshot.oldest_input_at ?? snapshot.created_at}
+            deviceNow={deviceNow}
+            isRetrying={isRefreshRetrying}
+            isFetchFailure={isFetchFailure}
+            isBlocked={
+              baseTrust.failureSource === "refresh" && (isCoolingDown || baseTrust.isOutdated)
+            }
+            refusal={bannerRefusal}
+            canRetry={isFetchFailure || canRefresh}
+            onRetry={handleRetryRefresh}
+          />
+        ) : null}
+
+        {/* mounted before a failure appears, so that it is announced. A run which is under way and
+          followed has its own notice */}
+        <div role="status" data-slot="refresh-failure-region" className="empty:-mt-4">
+          {baseTrust.refreshFailure &&
+          !refreshMutation.isPending &&
+          !isRunFollowed(run, baseTrust.isRunInDoubt) ? (
+            <RefreshFailureNotice
+              ref={failureNoteRef}
+              failure={baseTrust.refreshFailure}
+              reportsAt={snapshot.oldest_input_at}
+              briefedAt={snapshot.created_at}
+              nowMs={nowMs}
+              timeDisplay={timeDisplay}
+              canRetry={
+                !mutationsBlocked &&
+                !isRunActive &&
+                baseTrust.refreshFailure.error_code !== "aerodrome_not_found"
+              }
+            />
+          ) : null}
+        </div>
+
+        {isRequestNoticeShown && !isRunPending ? (
+          <RunNotice
+            ref={requestNoticeRef}
+            role="alert"
+            tone="error"
+            title={RUN_FAILED_MESSAGE}
+            detail={refusal}
+            actions={
+              canRetryRequest ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isRefreshBlocked}
+                  onClick={() => {
+                    userActionRef.current = "retry";
+                    refreshMutation.mutate(flightTitle);
+                  }}
+                  className="min-h-11 bg-background px-4 font-semibold text-foreground"
+                >
+                  Retry
+                </Button>
+              ) : null
+            }
+          />
+        ) : null}
+
+        {job?.state === "canceled" && dismissedJobId !== job.id && !isRunPending ? (
+          <RunNotice
+            ref={runNoticeRef}
+            tone="info"
+            title="Refresh canceled"
+            detail={
+              !baseTrust.hasPriorOnlineFailure
+                ? "Showing the previous briefing."
+                : baseTrust.bannerMode === "refresh_failed"
+                  ? // the failure banner already says what happens to GREEN
+                    "The previous briefing is not confirmed."
+                  : `The previous briefing is not confirmed. GREEN ratings read "was GREEN" until ${describeRecovery(isFetchFailure)}.`
+            }
+            actions={
               <Button
                 type="button"
                 variant="outline"
-                disabled={isRefreshBlocked}
                 onClick={() => {
-                  userActionRef.current = "retry";
-                  refreshMutation.mutate(flightTitle);
+                  setDismissedJobId(job.id);
+                  // the button has the focus and is about to go
+                  headingRef.current?.focus();
                 }}
                 className="min-h-11 bg-background px-4 font-semibold text-foreground"
               >
-                Retry
+                Close
               </Button>
-            ) : null
-          }
-        />
-      ) : null}
+            }
+          />
+        ) : null}
 
-      {job?.state === "canceled" && dismissedJobId !== job.id && !isRunPending ? (
-        <RunNotice
-          ref={runNoticeRef}
-          tone="info"
-          title="Refresh canceled"
-          detail={
-            !baseTrust.hasPriorOnlineFailure
-              ? "Showing the previous briefing."
-              : baseTrust.bannerMode === "refresh_failed"
-                ? // the failure banner already says what happens to GREEN
-                  "The previous briefing is not confirmed."
-                : `The previous briefing is not confirmed. GREEN ratings are shown as stale until ${describeRecovery(isFetchFailure)}.`
-          }
-          actions={
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setDismissedJobId(job.id);
-                // the button has the focus and is about to go
-                headingRef.current?.focus();
-              }}
-              className="min-h-11 bg-background px-4 font-semibold text-foreground"
-            >
-              Close
-            </Button>
-          }
-        />
-      ) : null}
+        {cooldownNotice}
 
-      {cooldownNotice}
+        {isClockBehind ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+          >
+            <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <p className="font-semibold">
+              Device clock appears behind server time. Weather freshness cannot be verified, so
+              GREEN ratings read "was GREEN". Check your device clock settings.
+            </p>
+          </div>
+        ) : null}
 
-      {isClockBehind ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive"
-        >
-          <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p className="font-semibold">
-            Device clock appears behind server time. Weather freshness cannot be verified, so GREEN
-            ratings are shown as stale. Check your device clock settings.
-          </p>
-        </div>
-      ) : null}
+        {baseTrust.bannerMode === "offline" ? (
+          <OfflineBriefingBanner
+            bannerRef={offlineBannerRef}
+            hasBriefing
+            asOfLabel={baseTrust.asOfLabel}
+            hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
+            isFetchFailure={isFetchFailure}
+            isResultUnknown={isLimitOnly}
+            isCauseSaid={baseTrust.isOutdated && stuckRead !== null}
+          />
+        ) : null}
 
-      {baseTrust.bannerMode === "offline" ? (
-        <OfflineBriefingBanner
-          bannerRef={offlineBannerRef}
-          hasBriefing
-          asOfLabel={baseTrust.asOfLabel}
-          hasPriorOnlineFailure={baseTrust.hasPriorOnlineFailure}
-          isFetchFailure={isFetchFailure}
-          isResultUnknown={isLimitOnly}
-          isCauseSaid={baseTrust.isOutdated && stuckRead !== null}
-        />
-      ) : null}
+        {hasUnverifiedRef ? (
+          <UnverifiedBanner
+            registration={flight.registration ?? undefined}
+            onReview={() => void navigate({ to: "/profiles" })}
+            reviewLabel="Review"
+          />
+        ) : null}
 
-      {hasUnverifiedRef ? (
-        <UnverifiedBanner
-          registration={flight.registration ?? undefined}
-          onReview={() => void navigate({ to: "/profiles" })}
-          reviewLabel="Review"
-        />
-      ) : null}
+        {flight.change_since_mark.length > 0 ? (
+          <section
+            aria-label="Change since your mark"
+            className="rounded-xl border border-l-4 border-border-soft border-l-info-border bg-info-bg px-4 py-3 text-sm text-foreground shadow-card"
+          >
+            <h2 className="text-[11px] font-bold tracking-[0.08em] text-note-heading uppercase">
+              Change since your mark
+            </h2>
+            <ul className="mt-1.5 space-y-1 text-xs">
+              {flight.change_since_mark.map((change) => {
+                const effectiveTo = resolveEffectiveChangeTo(
+                  change,
+                  effectiveDirection,
+                  evaluatedFindings,
+                  forceStale,
+                );
+                return (
+                  <li
+                    key={`${change.subject}-${change.subject_role}-${change.check_code ?? change.label}-${change.from}-${change.to}`}
+                    className="font-mono text-foreground"
+                  >
+                    {`${formatChangeLabel(change)}: ${isolate(change.from)} → ${isolate(effectiveTo)}`}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : null}
 
-      {flight.change_since_mark.length > 0 ? (
-        <section
-          aria-label="Change since your mark"
-          className="rounded-xl border border-l-4 border-border-soft border-l-info-border bg-info-bg px-4 py-3 text-sm text-foreground shadow-card"
-        >
-          <h2 className="text-[11px] font-bold tracking-[0.08em] text-note-heading uppercase">
-            Change since your mark
-          </h2>
-          <ul className="mt-1.5 space-y-1 text-xs">
-            {flight.change_since_mark.map((change) => {
-              const effectiveTo = resolveEffectiveChangeTo(
-                change,
-                effectiveDirection,
-                evaluatedFindings,
-                forceStale,
-              );
-              return (
-                <li
-                  key={`${change.subject}-${change.subject_role}-${change.check_code ?? change.label}-${change.from}-${change.to}`}
-                  className="font-mono text-foreground"
-                >
-                  {`${formatChangeLabel(change)}: ${isolate(change.from)} → ${isolate(effectiveTo)}`}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ) : null}
+        {cruiseNotes}
 
-      {cruiseNotes}
+        {descriptionCard}
 
-      {descriptionCard}
-
-      {routeViews ? (
-        // one column in this order on narrow screens: summary, blocks, route, not checked
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="flex min-w-0 flex-col gap-4">
-            {summary}
-            {latestReports}
-            {routeViews.map((view) =>
-              view.direction ? (
+        {routeViews ? (
+          // one column in this order on narrow screens: summary, blocks, route, not checked
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+            <div className="flex min-w-0 flex-col gap-4">
+              {summary}
+              {latestReports}
+              {routeViews.map((view) =>
+                view.direction ? (
+                  <AerodromeBlock
+                    key={view.aerodrome.role}
+                    id={view.blockId}
+                    roleLabel={ROLE_LABELS[view.aerodrome.role]}
+                    icao={view.subject}
+                    name={view.aerodrome.name}
+                    etaLabel={view.times}
+                    direction={view.direction}
+                    emptyReason={describeEmptyBlock(view, Boolean(flight.registration_id))}
+                    findings={view.findings}
+                    inputs={snapshot.inputs.filter(
+                      (input) => input.subject_role === view.aerodrome.role,
+                    )}
+                    {...blockProps}
+                  />
+                ) : null,
+              )}
+              {otherFindings.length > 0 ? (
                 <AerodromeBlock
-                  key={view.aerodrome.role}
-                  id={view.blockId}
-                  roleLabel={ROLE_LABELS[view.aerodrome.role]}
-                  icao={view.subject}
-                  name={view.aerodrome.name}
-                  etaLabel={view.times}
-                  direction={view.direction}
-                  emptyReason={describeEmptyBlock(view, Boolean(flight.registration_id))}
-                  findings={view.findings}
-                  inputs={snapshot.inputs.filter(
-                    (input) => input.subject_role === view.aerodrome.role,
-                  )}
+                  icao="Other checks"
+                  findings={otherFindings}
+                  inputs={snapshot.inputs}
                   {...blockProps}
                 />
-              ) : null,
-            )}
-            {otherFindings.length > 0 ? (
+              ) : null}
+            </div>
+            <div className="flex min-w-0 flex-col gap-4">
+              {flight.route ? (
+                <RouteLegs
+                  cruiseOptions={cruiseOptions}
+                  route={flight.route}
+                  timeDisplay={timeDisplay}
+                  etdUtc={flight.etd_utc}
+                  noTimes={flight.registration_id ? undefined : NO_AIRCRAFT_TIMES}
+                />
+              ) : null}
+              <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} nowMs={nowMs} />
+            </div>
+          </div>
+        ) : (
+          <>
+            {summary}
+            {latestReports}
+            {targetIcao ? (
               <AerodromeBlock
-                icao="Other checks"
-                findings={otherFindings}
+                icao={targetIcao}
+                name={aerodromeName}
+                etaLabel={windowLabel ? `Window ${windowLabel}` : `ETD ${etdDateTimeLabel}`}
+                findings={displayedBlockFindings}
                 inputs={snapshot.inputs}
                 {...blockProps}
               />
             ) : null}
-          </div>
-          <div className="flex min-w-0 flex-col gap-4">
-            {flight.route ? (
-              <RouteLegs
-                cruiseOptions={cruiseOptions}
-                route={flight.route}
-                timeDisplay={timeDisplay}
-                etdUtc={flight.etd_utc}
-                noTimes={flight.registration_id ? undefined : NO_AIRCRAFT_TIMES}
-              />
-            ) : null}
             <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} nowMs={nowMs} />
-          </div>
-        </div>
-      ) : (
-        <>
-          {summary}
-          {latestReports}
-          {targetIcao ? (
-            <AerodromeBlock
-              icao={targetIcao}
-              name={aerodromeName}
-              etaLabel={windowLabel ? `Window ${windowLabel}` : `ETD ${etdDateTimeLabel}`}
-              findings={displayedBlockFindings}
-              inputs={snapshot.inputs}
-              {...blockProps}
-            />
-          ) : null}
-          <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} nowMs={nowMs} />
-        </>
-      )}
+          </>
+        )}
 
-      <BeforeYouGoCard
-        officialBriefingUrl={auth.settings?.official_briefing_url}
-        oldestInputAt={snapshot.oldest_input_at}
-        etdUtc={flight.etd_utc}
-        deviceNow={deviceNow}
-        // the notices above say what is due, and the weather data may be recent
-        isStale={
-          isWeatherStale &&
-          !(isEndedBeforeDeparture && (!forceStale || baseTrust.isForcedByProfilesOnly))
-        }
-        isOffline={isOffline}
-        isSessionExpired={isSessionExpired}
-        isRefreshing={isSpinning}
-        isRefreshDisabled={isRefreshBlocked}
-        isRunActive={isRunActive}
-        cooldownSeconds={cooldown?.secondsLeft}
-        onRefresh={handleManualRefresh}
-      />
+        <BeforeYouGoCard
+          officialBriefingUrl={auth.settings?.official_briefing_url}
+          oldestInputAt={snapshot.oldest_input_at}
+          etdUtc={flight.etd_utc}
+          deviceNow={deviceNow}
+          isStale={isWeatherStale}
+          isOffline={isOffline}
+          isSessionExpired={isSessionExpired}
+          isRefreshing={isSpinning}
+          isRefreshDisabled={isRefreshBlocked}
+          isRunActive={isRunActive}
+          cooldownSeconds={cooldown?.secondsLeft}
+          onRefresh={handleManualRefresh}
+        />
 
-      <YourMarkCard
-        briefedAt={flight.briefed_at}
-        isMarkedForLatest={isMarkedForLatest}
-        isOffline={isOffline}
-        isSessionExpired={isSessionExpired}
-        isPending={markPendingAction !== null}
-        pendingAction={markPendingAction}
-        isSlowPending={isMarkSlow}
-        errorMessage={markError && !markErrorResolved ? markError.message : null}
-        timeDisplay={timeDisplay}
-        onMark={() => markMutation.mutate({ snapshotId: snapshot.id, name: flightTitle })}
-        onUnmark={() => unmarkMutation.mutate(flightTitle)}
-      />
+        <YourMarkCard
+          briefedAt={flight.briefed_at}
+          isMarkedForLatest={isMarkedForLatest}
+          isOffline={isOffline}
+          isSessionExpired={isSessionExpired}
+          isPending={markPendingAction !== null}
+          pendingAction={markPendingAction}
+          isSlowPending={isMarkSlow}
+          errorMessage={markError && !markErrorResolved ? markError.message : null}
+          timeDisplay={timeDisplay}
+          onMark={() => markMutation.mutate({ snapshotId: snapshot.id, name: flightTitle })}
+          onUnmark={() => unmarkMutation.mutate(flightTitle)}
+        />
 
-      <SourcesBlock sources={snapshot.sources} nowMs={nowMs} timeDisplay={timeDisplay} />
+        <SourcesBlock sources={snapshot.sources} nowMs={nowMs} timeDisplay={timeDisplay} />
 
-      <FindingDetailDrawer
-        finding={selectedFinding}
-        inputs={snapshot.inputs}
-        missingInputs={snapshot.inputs_status.missing_inputs}
-        open={selectedFinding !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setSelectedFindingId(null);
-          }
-        }}
-        deviceNow={deviceNow}
-        isClockBehind={isClockBehind}
-        forceStale={forceStale}
-        timeDisplay={timeDisplay}
-        aircraftRegistration={flight.registration ?? null}
-        unverifiedAircraft={hasUnverifiedRef}
-        onReviewAircraft={() => void navigate({ to: "/profiles" })}
-      />
+        <FindingDetailDrawer
+          finding={selectedFinding}
+          inputs={snapshot.inputs}
+          missingInputs={snapshot.inputs_status.missing_inputs}
+          open={selectedFinding !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setSelectedFindingId(null);
+            }
+          }}
+          deviceNow={deviceNow}
+          isClockBehind={isClockBehind}
+          forceStale={forceStale}
+          isCheckedInTime={isCheckedInTime}
+          timeDisplay={timeDisplay}
+          aircraftRegistration={flight.registration ?? null}
+          unverifiedAircraft={hasUnverifiedRef}
+          onReviewAircraft={() => void navigate({ to: "/profiles" })}
+        />
 
-      {dialogs}
-    </div>
+        {dialogs}
+      </div>
+    </ExpiryMarkContext.Provider>
   );
 }

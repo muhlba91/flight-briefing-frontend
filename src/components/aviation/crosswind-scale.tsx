@@ -184,13 +184,7 @@ export function CrosswindScale({
             y={BAR_Y}
             width={safeWidth.toFixed(1)}
             height={BAR_HEIGHT}
-            fill={
-              isUnrated
-                ? "var(--surface-subtle)"
-                : showStale
-                  ? "var(--rating-purple-tint)"
-                  : "var(--zone-safe)"
-            }
+            fill={isUnrated ? "var(--surface-subtle)" : showStale ? "none" : "var(--zone-safe)"}
           />
         ) : null}
         {safeWidth > 0 && showStale ? (
@@ -200,8 +194,9 @@ export function CrosswindScale({
             width={safeWidth.toFixed(1)}
             height={BAR_HEIGHT}
             fill="none"
-            stroke="var(--rating-purple-border)"
+            stroke="var(--muted-foreground)"
             strokeWidth="1.25"
+            strokeDasharray="4 3"
           />
         ) : null}
         {amberWidth > 0 ? (

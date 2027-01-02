@@ -1,5 +1,6 @@
 import type { FlightSummary, RouteEnd } from "@/api";
 import { isolate } from "@/lib/bidi";
+import { DEFAULT_AFTER_MIN } from "@/lib/flight-fields";
 import { formatAviationTime, formatUtcDate, type TimeDisplay } from "@/lib/time";
 
 interface GroupedFlights {
@@ -107,4 +108,13 @@ export function formatCheckedWindow(
   const start = new Date(etd.getTime() - beforeMin * 60_000);
   const end = new Date(etd.getTime() + afterMin * 60_000);
   return `${formatAviationTime(start, timeDisplay)} - ${formatAviationTime(end, timeDisplay)}`;
+}
+
+// the end of the departure window, from which a flight counts as past
+export function windowEndMs(
+  flight: { etd_utc: string; etd_after_min?: number | null },
+  defaultAfterMin: number | null | undefined,
+): number {
+  const afterMin = flight.etd_after_min ?? defaultAfterMin ?? DEFAULT_AFTER_MIN;
+  return Date.parse(flight.etd_utc) + afterMin * 60_000;
 }

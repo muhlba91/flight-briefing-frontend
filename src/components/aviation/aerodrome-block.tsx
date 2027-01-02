@@ -20,7 +20,7 @@ import {
 } from "./finding-detail-values";
 import { LATEST_REPORT_NOTE_ID } from "./latest-reports-card";
 import { RatingChip } from "./rating-chip";
-import { type EffectiveDirection, sortFindingsForDisplay } from "./staleness";
+import { type EffectiveDirection, isExpiredCheck, sortFindingsForDisplay } from "./staleness";
 import {
   type Finding,
   getCheckLabel,
@@ -47,6 +47,7 @@ interface AerodromeBlockProps {
   deviceNow: Date;
   isClockBehind?: boolean;
   forceStale?: boolean;
+  isCheckedInTime?: boolean;
   timeDisplay?: TimeDisplay;
   unverifiedAircraft?: boolean;
   noAircraft?: boolean;
@@ -105,6 +106,7 @@ export function AerodromeBlock({
   deviceNow,
   isClockBehind = false,
   forceStale = false,
+  isCheckedInTime = false,
   timeDisplay = "utc",
   unverifiedAircraft = false,
   noAircraft = false,
@@ -120,17 +122,38 @@ export function AerodromeBlock({
   const noteFindings = findings.filter(
     (finding) => finding.kind === "note" && finding.note_id !== LATEST_REPORT_NOTE_ID,
   );
-  const sortedChecks = sortFindingsForDisplay(checkFindings, deviceNow, degradeGreenToStale);
+  const sortedChecks = sortFindingsForDisplay(
+    checkFindings,
+    deviceNow,
+    degradeGreenToStale,
+    isCheckedInTime,
+  );
 
   const effectiveById = new Map(
     sortedChecks.map((finding) => [
       finding.id,
-      resolveEffectiveFindingRating(finding, deviceNow, degradeGreenToStale),
+      resolveEffectiveFindingRating(finding, deviceNow, degradeGreenToStale, isCheckedInTime),
     ]),
   );
+  // a drawing loses its green only where a GREEN rating of the same check would lose it
+  const isGreenLost = (finding: Finding) =>
+    resolveEffectiveFindingRating(
+      { ...finding, rating: "green" },
+      deviceNow,
+      degradeGreenToStale,
+      isCheckedInTime,
+    ).subType === "stale";
+  const isExpiredRow = (finding: Finding) => {
+    const effective = effectiveById.get(finding.id);
+    return effective !== undefined && isExpiredCheck(finding, effective);
+  };
+  // also over an UNKNOWN pill, when a rated check under it has expired
+  const isExpired =
+    direction?.isExpired ?? (degradeGreenToStale || sortedChecks.some(isExpiredRow));
 
   const hasNonGreen =
     (direction !== undefined && direction.rating !== "green") ||
+    isExpired ||
     sortedChecks.some((finding) => {
       const effective = effectiveById.get(finding.id);
       return effective?.rating !== null && effective?.rating !== "green";
@@ -227,6 +250,7 @@ export function AerodromeBlock({
           },
           deviceNow,
           degradeGreenToStale,
+          isCheckedInTime,
         )
       : null;
   const ceilingInputs = (ceilingFinding?.input_ids ?? [])
@@ -306,12 +330,14 @@ export function AerodromeBlock({
               rating={direction.rating}
               subType={direction.subType}
               exceedsRed={checkFindings.some((finding) => finding.exceeds_red)}
+              expired={isExpired}
             />
           ) : headerHighlightEffective?.rating ? (
             <RatingChip
               rating={headerHighlightEffective.rating}
               subType={headerHighlightEffective.subType}
               exceedsRed={Boolean(headerHighlightFinding?.exceeds_red)}
+              expired={isExpired}
             />
           ) : null}
           <ChevronDown
@@ -373,12 +399,8 @@ export function AerodromeBlock({
                         rating={endEffective?.rating ?? "unknown"}
                         subType={endEffective?.subType}
                         exceedsRed={Boolean(endEffective && activeRunwayEnd?.exceeds_red)}
+                        expired={endEffective?.isStale}
                       />
-                    ) : null}
-                    {endEffective?.isStale && endEffective.subType !== "stale" ? (
-                      <span className="rounded-full border border-border-strong bg-surface-subtle px-1.5 py-0 font-mono text-[11px] font-semibold text-muted-foreground">
-                        stale
-                      </span>
                     ) : null}
                   </div>
 
@@ -431,7 +453,7 @@ export function AerodromeBlock({
                       redLimitKt={effectiveRedCrosswind}
                       pohLimitKt={effectivePohCrosswind}
                       noAircraft={noAircraft}
-                      isStale={Boolean(crosswindEffective?.isStale)}
+                      isStale={isGreenLost(crosswindFinding)}
                       isUnrated={isCrosswindUnrated}
                       isEndRated={endEffective !== null}
                     />
@@ -484,6 +506,13 @@ export function AerodromeBlock({
                 </div>
                 <CeilingSkyLines
                   rating={ceilingEffective.rating}
+                  endedGreen={
+                    ceilingEffective.subType === "stale"
+                      ? "was GREEN"
+                      : ceilingEffective.isStale && ceilingEffective.rating === "green"
+                        ? "expired"
+                        : null
+                  }
                   ceilingState={parsedCeiling?.ceilingState ?? null}
                   ceilingFieldFt={parsedCeiling?.ceilingFieldFt ?? null}
                   ceilingDisplayFt={parsedCeiling?.ceilingDisplayFt ?? null}
@@ -492,12 +521,11 @@ export function AerodromeBlock({
                   personalLimitFt={effectivePersonalCeiling}
                   redLimitFt={effectiveRedCeiling}
                   tafTrendLabel={parsedCeiling?.tafTrendLabel ?? null}
-                  tafTrendRating={
-                    // a ceiling without an end cannot say how long its trend holds
-                    (ceilingEffective.isStale || !ceilingFinding.stale_at) &&
-                    parsedCeiling?.tafTrendRating === "green"
-                      ? "purple"
-                      : (parsedCeiling?.tafTrendRating ?? null)
+                  tafTrendRating={parsedCeiling?.tafTrendRating ?? null}
+                  isTafTrendEnded={
+                    parsedCeiling?.tafTrendRating === "green" &&
+                    (readBoolean(ceilingFinding.values, "taf_trend_ended") === true ||
+                      isGreenLost(ceilingFinding))
                   }
                   windowLabel={etaLabel}
                   sourceLabel={isSourceBelow ? null : ceilingSource}
@@ -518,6 +546,7 @@ export function AerodromeBlock({
             deviceNow={deviceNow}
             isClockBehind={isClockBehind}
             forceStale={forceStale}
+            isCheckedInTime={isCheckedInTime}
             isSelected={selectedFindingId === daylightFinding.id}
             timeDisplay={timeDisplay}
             onSelect={onSelectFinding}
@@ -538,7 +567,6 @@ export function AerodromeBlock({
               const showUnverifiedTag =
                 isAircraftDependent &&
                 (unverifiedAircraft || readBoolean(finding.values, "unverified_aircraft") === true);
-              const showStaleTag = Boolean(effective?.isStale && effective.subType !== "stale");
               const via = formatViaStation(finding.values);
 
               return (
@@ -561,11 +589,6 @@ export function AerodromeBlock({
                             unverified
                           </span>
                         ) : null}
-                        {showStaleTag ? (
-                          <span className="rounded-full border border-border-strong bg-surface-subtle px-1.5 py-0 font-mono text-[11px] font-semibold text-muted-foreground">
-                            stale
-                          </span>
-                        ) : null}
                       </div>
                       {via ? (
                         <p className="mt-0.5">
@@ -584,6 +607,7 @@ export function AerodromeBlock({
                           rating={effective.rating}
                           subType={effective.subType}
                           exceedsRed={Boolean(finding.exceeds_red)}
+                          expired={isExpiredRow(finding)}
                         />
                       ) : null}
                       <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />

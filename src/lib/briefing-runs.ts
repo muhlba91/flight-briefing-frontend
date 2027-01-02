@@ -23,6 +23,7 @@ import {
   refreshFlight,
   updateFlight,
 } from "@/api";
+import { earliestWeatherEnd } from "@/components/aviation/staleness";
 import {
   ApiRequestError,
   currentSession,
@@ -290,7 +291,9 @@ export function withoutReplaced<T extends FlightSummary | FlightDetail>(flight: 
     overall: undefined,
     auto_direction: undefined,
     oldest_input_at: null,
-    earliest_green_stale_at: null,
+    // unknown, not "never expires"
+    earliest_stale_at: undefined,
+    checked_in_time: false,
     has_exceeds_red: false,
     change_since_mark: [],
     briefed_snapshot_id: null,
@@ -377,7 +380,6 @@ function toSummary(detail: FlightDetail, item: FlightSummary): FlightSummary {
     description: _description,
     ...shared
   } = detail;
-  const isSameSnapshot = (snapshot?.id ?? null) === (item.latest_snapshot_id ?? null);
   return {
     ...item,
     ...shared,
@@ -386,8 +388,8 @@ function toSummary(detail: FlightDetail, item: FlightSummary): FlightSummary {
     overall: snapshot?.overall,
     auto_direction: snapshot?.auto_direction,
     oldest_input_at: snapshot?.oldest_input_at ?? null,
-    // a detail does not say when a GREEN ends, and a GREEN without an end is stale
-    earliest_green_stale_at: isSameSnapshot ? item.earliest_green_stale_at : null,
+    earliest_stale_at: earliestWeatherEnd(snapshot?.findings ?? [])?.iso ?? null,
+    checked_in_time: snapshot?.checked_in_time ?? false,
     has_exceeds_red: snapshot?.findings.some((finding) => finding.exceeds_red) ?? false,
   };
 }

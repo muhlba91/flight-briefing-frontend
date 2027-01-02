@@ -1793,6 +1793,40 @@ describe("saves and reads", () => {
     expect(invalidate.mock.calls.filter(([filters]) => filters?.predicate)).toEqual([]);
   });
 
+  test("a saved flight carries the weather deadline of its briefing into the list", async () => {
+    const queryClient = new QueryClient();
+    receiveFlight(queryClient, flight(), nextReadNumber());
+    queryClient.setQueryData(FLIGHTS_QUERY_KEY, listOf(flight()));
+    const check = (id: string, checkCode: string, rating: string, staleAt: string) => ({
+      id,
+      kind: "check",
+      check_code: checkCode,
+      rating,
+      stale_at: staleAt,
+      exceeds_red: false,
+    });
+    const saved = flight({
+      briefing_sequence: 2,
+      latest_snapshot: {
+        id: SNAPSHOT_ID,
+        checked_in_time: true,
+        findings: [
+          check("f-day", "daylight", "green", "2026-12-26T08:00:00Z"),
+          check("f-cig", "ceiling", "unknown", "2026-12-26T08:30:00Z"),
+          check("f-xw", "crosswind", "amber", "2026-12-26T09:30:00Z"),
+          check("f-vis", "visibility", "green", "2026-12-26T09:10:00Z"),
+        ],
+      } as unknown as FlightDetail["latest_snapshot"],
+    });
+    serve(() => jsonResponse(saved));
+
+    await saveFlight(FLIGHT_ID, { etd_utc: "2026-12-26T11:00:00Z" }, queryClient);
+
+    const [item] = queryClient.getQueryData<FlightList>(FLIGHTS_QUERY_KEY)?.items ?? [];
+    expect(item.earliest_stale_at).toBe("2026-12-26T09:10:00Z");
+    expect(item.checked_in_time).toBe(true);
+  });
+
   test("the answer to a refresh is in the list without another read", async () => {
     const queryClient = new QueryClient();
     receiveFlight(queryClient, flight(), nextReadNumber());

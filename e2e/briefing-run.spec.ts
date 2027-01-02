@@ -216,9 +216,7 @@ test("says that the result of a silent run is unknown", async ({ page }) => {
   await expect(page.getByText(/has not confirmed the refresh for 2 minutes\./)).toBeVisible();
   await expect(page.getByRole("button", { name: "Check status" })).toBeEnabled();
   await expect(page.getByRole("link", { name: "Open Activity" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Briefing summary" })).toContainText(
-    "PURPLE · stale",
-  );
+  await expect(page.getByRole("region", { name: "Briefing summary" })).toContainText("was GREEN");
   await expect(page.getByText("● GREEN")).toHaveCount(0);
 });
 
@@ -235,9 +233,7 @@ test("says that the result of a run past its end is unknown", async ({ page }) =
     ),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Open Activity" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Briefing summary" })).toContainText(
-    "PURPLE · stale",
-  );
+  await expect(page.getByRole("region", { name: "Briefing summary" })).toContainText("was GREEN");
   await expect(page.getByText("● GREEN")).toHaveCount(0);
 
   let answer = () => {};

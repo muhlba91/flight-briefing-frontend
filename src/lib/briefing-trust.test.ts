@@ -39,6 +39,7 @@ function makeSnapshot(overrides?: Partial<BriefingSnapshotDetail>): BriefingSnap
     id: "00000000-0000-4000-8000-000000000801",
     created_at: "2026-12-26T09:05:00Z",
     trigger: "create",
+    checked_in_time: false,
     overall: { rating: "green" },
     auto_direction: { rating: "green" },
     inputs_status: {
@@ -104,8 +105,9 @@ function makeSummary(overrides?: Partial<FlightSummary>): FlightSummary {
     overall: { rating: "green" },
     auto_direction: { rating: "green" },
     oldest_input_at: "2026-12-26T09:00:00Z",
-    earliest_green_stale_at: "2026-12-26T10:20:00Z",
+    earliest_stale_at: "2026-12-26T10:20:00Z",
     has_exceeds_red: false,
+    checked_in_time: false,
     ...overrides,
   };
 }
@@ -300,7 +302,7 @@ describe("briefing-trust store and resolver", () => {
       subType: "stale",
       isStale: true,
     });
-    expect(direction).toEqual({
+    expect(direction).toMatchObject({
       rating: "purple",
       subType: "stale",
       isStale: true,
@@ -312,7 +314,7 @@ describe("briefing-trust store and resolver", () => {
         evaluated,
         trust.forceStale,
       ),
-    ).toBe("PURPLE · stale");
+    ).toBe("was GREEN");
   });
 
   test("treats network failures while offline as offline rather than online failure", () => {
@@ -484,9 +486,7 @@ describe("changed profiles", () => {
     const change = { subject: "flight", label: "Overall", from: "AMBER", to: "GREEN" };
 
     expect(direction).toMatchObject({ rating: "purple", subType: "stale" });
-    expect(resolveEffectiveChangeTo(change, direction, [], trust.forceStale)).toBe(
-      "PURPLE · stale",
-    );
+    expect(resolveEffectiveChangeTo(change, direction, [], trust.forceStale)).toBe("was GREEN");
     expect(trust.isForcedByProfilesOnly).toBe(true);
   });
 
@@ -512,7 +512,7 @@ describe("a listed GREEN without an end", () => {
       flightId: FLIGHT_ID,
       summary: makeSummary({
         auto_direction: { rating: "green" },
-        earliest_green_stale_at: null,
+        earliest_stale_at: null,
       }),
       nowMs: Date.parse("2026-12-26T09:15:00Z"),
       isOffline: false,
@@ -546,7 +546,7 @@ describe("a route with a GREEN aerodrome without a check", () => {
     const direction = resolveEffectiveAutoDirection(snapshot("amber"), NOW, { forceStale: false });
     const change = { subject: "LZB2", label: "Destination", from: "AMBER", to: "GREEN" };
 
-    expect(resolveEffectiveChangeTo(change, direction, [], false)).toBe("PURPLE · stale");
+    expect(resolveEffectiveChangeTo(change, direction, [], false)).toBe("was GREEN");
   });
 
   test("has a stale row, which looks at checks only for a value beyond RED", () => {
@@ -560,6 +560,7 @@ describe("a route with a GREEN aerodrome without a check", () => {
       {
         ...flight,
         has_exceeds_red: false,
+        checked_in_time: false,
         latest_snapshot_id: amber.id,
         auto_direction: { rating: "amber" },
       },
@@ -572,14 +573,14 @@ describe("a route with a GREEN aerodrome without a check", () => {
 });
 
 describe("the summary trust of a list row", () => {
-  test("uses earliest_green_stale_at instead of oldest_input_at heuristic for uncached GREEN flights", () => {
+  test("uses earliest_stale_at instead of oldest_input_at heuristic for uncached GREEN flights", () => {
     const flight = makeSummary({
       oldest_input_at: "2026-12-26T07:00:00Z",
-      earliest_green_stale_at: "2026-12-26T12:00:00Z",
+      earliest_stale_at: "2026-12-26T12:00:00Z",
     });
 
     const stillFresh = summaryDirection(flight, new Date("2026-12-26T11:59:59Z"));
-    expect(stillFresh).toEqual({
+    expect(stillFresh).toMatchObject({
       rating: "green",
       subType: null,
       hasExceedsRed: false,
@@ -588,7 +589,7 @@ describe("the summary trust of a list row", () => {
     });
 
     const atBoundary = summaryDirection(flight, new Date("2026-12-26T12:00:00Z"));
-    expect(atBoundary).toEqual({
+    expect(atBoundary).toMatchObject({
       rating: "purple",
       subType: "stale",
       hasExceedsRed: false,
@@ -597,14 +598,14 @@ describe("the summary trust of a list row", () => {
     });
   });
 
-  test("degrades GREEN to PURPLE stale when earliest_green_stale_at is earlier than oldest_input_at + 60m", () => {
+  test("degrades GREEN to PURPLE stale when earliest_stale_at is earlier than oldest_input_at + 60m", () => {
     const flight = makeSummary({
       oldest_input_at: "2026-12-26T09:00:00Z",
-      earliest_green_stale_at: "2026-12-26T09:20:00Z",
+      earliest_stale_at: "2026-12-26T09:20:00Z",
     });
 
     const stale = summaryDirection(flight, new Date("2026-12-26T09:25:00Z"));
-    expect(stale).toEqual({
+    expect(stale).toMatchObject({
       rating: "purple",
       subType: "stale",
       hasExceedsRed: false,
@@ -613,13 +614,56 @@ describe("the summary trust of a list row", () => {
     });
   });
 
-  test("fails closed as PURPLE stale when earliest_green_stale_at is malformed on GREEN summary", () => {
+  test("takes a briefing as checked in time only when the list says so too", () => {
+    const detail = makeRouteFlight({
+      latest_snapshot: makeSnapshot({
+        checked_in_time: true,
+        findings: [makeRouteFinding("departure", "LZA1", { stale_at: "2026-12-26T09:00:00Z" })],
+      }),
+    });
     const flight = makeSummary({
-      earliest_green_stale_at: "not-a-timestamp",
+      latest_snapshot_id: detail.latest_snapshot?.id,
+      checked_in_time: false,
+    });
+
+    expect(
+      summaryDirection(flight, new Date("2026-12-26T09:15:00Z"), { cachedDetail: detail }),
+    ).toMatchObject({ rating: "purple", subType: "stale" });
+  });
+
+  test.each([undefined, "not-a-timestamp"])(
+    "takes an unknown end of any rating as stale, without a time: %s",
+    (end) => {
+      const flight = makeSummary({
+        auto_direction: { rating: "amber" },
+        earliest_stale_at: end,
+      });
+
+      expect(summaryDirection(flight, new Date("2026-12-26T09:15:00Z"))).toMatchObject({
+        rating: "amber",
+        isStale: true,
+        isExpired: true,
+        expiredAt: null,
+      });
+    },
+  );
+
+  test("takes null as no weather deadline", () => {
+    const flight = makeSummary({ auto_direction: { rating: "amber" }, earliest_stale_at: null });
+
+    expect(summaryDirection(flight, new Date("2026-12-26T09:15:00Z"))).toMatchObject({
+      isStale: false,
+      isExpired: false,
+    });
+  });
+
+  test("fails closed as PURPLE stale when earliest_stale_at is malformed on GREEN summary", () => {
+    const flight = makeSummary({
+      earliest_stale_at: "not-a-timestamp",
     });
 
     const stale = summaryDirection(flight, new Date("2026-12-26T09:15:00Z"));
-    expect(stale).toEqual({
+    expect(stale).toMatchObject({
       rating: "purple",
       subType: "stale",
       hasExceedsRed: false,
@@ -633,9 +677,10 @@ describe("the summary trust of a list row", () => {
       overall: { rating: "amber" },
       auto_direction: { rating: "amber" },
       has_exceeds_red: true,
+      checked_in_time: false,
     });
 
-    expect(summaryDirection(amber, new Date("2026-12-26T09:15:00Z"))).toEqual({
+    expect(summaryDirection(amber, new Date("2026-12-26T09:15:00Z"))).toMatchObject({
       rating: "amber",
       subType: null,
       hasExceedsRed: true,
@@ -648,10 +693,10 @@ describe("the summary trust of a list row", () => {
     const flight = makeSummary({
       oldest_input_at: "2026-12-26T09:00:00Z",
       latest_snapshot_created_at: "2026-12-26T09:05:00Z",
-      earliest_green_stale_at: "2026-12-26T12:00:00Z",
+      earliest_stale_at: "2026-12-26T12:00:00Z",
     });
 
-    expect(summaryDirection(flight, new Date("2026-12-26T08:55:00Z"))).toEqual({
+    expect(summaryDirection(flight, new Date("2026-12-26T08:55:00Z"))).toMatchObject({
       rating: "purple",
       subType: "stale",
       hasExceedsRed: false,
@@ -664,14 +709,14 @@ describe("the summary trust of a list row", () => {
     const flight = makeSummary({
       oldest_input_at: "2026-12-26T09:00:00Z",
       latest_snapshot_created_at: "2026-12-26T09:05:00Z",
-      earliest_green_stale_at: "2026-12-26T12:00:00Z",
+      earliest_stale_at: "2026-12-26T12:00:00Z",
     });
 
     expect(
       summaryDirection(flight, new Date("2026-12-26T09:15:00Z"), {
         forceStale: true,
       }),
-    ).toEqual({
+    ).toMatchObject({
       rating: "purple",
       subType: "stale",
       hasExceedsRed: false,

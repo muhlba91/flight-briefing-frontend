@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -76,7 +76,7 @@ describe("AerodromeBlock", () => {
     );
 
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("was GREEN").length).toBeGreaterThan(0);
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
@@ -431,8 +431,8 @@ describe("AerodromeBlock", () => {
     );
 
     const trendPill = screen.getByTestId("ceiling-taf-trend-pill");
-    expect(trendPill.querySelector("rect")).toHaveAttribute("fill", "var(--rating-purple-tint)");
-    expect(trendPill.querySelector("text")).toHaveClass("aviation-svg-pill-purple");
+    expect(trendPill.querySelector("rect")).toHaveAttribute("fill", "none");
+    expect(trendPill.querySelector("text")).toHaveClass("aviation-svg-pill-ended");
   });
 
   test("renders Ceiling unavailable for unreadable CAVOK ceiling (VV///) and preserves CAVOK for stale GREEN ceiling from ceiling_state", () => {
@@ -535,7 +535,7 @@ test("shows no GREEN TAF trend for a ceiling without an end", () => {
   );
 
   const pill = container.querySelector('[data-testid="ceiling-taf-trend-pill"] rect');
-  expect(pill?.getAttribute("fill")).toContain("purple");
+  expect(pill?.getAttribute("fill")).toBe("none");
 });
 
 describe("AerodromeBlock notes and checks", () => {
@@ -761,7 +761,7 @@ describe("AerodromeBlock notes and checks", () => {
       expect(scale()).not.toHaveAccessibleName(/not rated|stale data/);
       expectNoBand();
       // the data of a rated end can be old, as that of a row
-      expect(within(well(container) as HTMLElement).queryByText("stale") !== null).toBe(forceStale);
+      expect(well(container)?.querySelector("[data-expired]") !== null).toBe(forceStale);
       // the check itself stays without a rating
       expect(screen.getByRole("button", { name: /^Crosswind/ })).toHaveTextContent("? UNKNOWN");
     },
@@ -809,5 +809,160 @@ describe("AerodromeBlock notes and checks", () => {
     const scale = screen.getByRole("img", { name: /^Crosswind scale/ });
     expect(scale).toHaveAccessibleName(/not rated/);
     expect(scale).not.toHaveAccessibleName(/stale data/);
+  });
+});
+
+describe("the ages of the reports in the header of an aerodrome", () => {
+  const ETD = "2026-12-26T10:00:00Z";
+  const report = (id: string, source: string, issued: string, more?: Partial<SnapshotInput>) => ({
+    id,
+    source,
+    subject: "LZA1",
+    station_icao: "LZA1",
+    status: "ok" as const,
+    issued_at: issued,
+    valid_from: issued,
+    ...more,
+  });
+  const header = (inputs: SnapshotInput[], now = "2026-12-26T09:55:00Z") =>
+    render(
+      <AerodromeBlock
+        icao="LZA1"
+        findings={buildAllGreenFindings()}
+        inputs={inputs}
+        etdUtc={ETD}
+        deviceNow={new Date(now)}
+      />,
+    ).container.querySelector('[data-slot="report-ages"]');
+
+  test("names each METAR with its age and each TAF by its issue", () => {
+    expect(
+      header([
+        report("m", "metar", "2026-12-26T09:20:00Z"),
+        report("t2", "taf", "2026-12-26T11:00:00Z"),
+        report("t1", "taf", "2026-12-26T05:00:00Z"),
+      ]),
+    ).toHaveTextContent(/^METAR 0920Z, 35 min · TAF 0500Z and 1100Z$/);
+  });
+
+  test("counts an old report in minutes and dates one of another day", () => {
+    expect(header([report("m", "metar", "2026-12-26T08:50:00Z")])).toHaveTextContent(
+      /^METAR 0850Z, 65 min$/,
+    );
+    expect(header([report("t", "taf", "2026-12-25T23:00:00Z")])).toHaveTextContent(
+      /^TAF 25 Dec 2300Z$/,
+    );
+  });
+
+  test("takes no held, failed or other station's report for the station's", () => {
+    expect(
+      header([
+        report("held", "metar", "2026-12-26T09:20:00Z", { held: true }),
+        report("failed", "metar", "2026-12-26T09:20:00Z", { status: "failed" }),
+        report("other", "metar", "2026-12-26T09:20:00Z", {
+          subject: "LZB2",
+          station_icao: "LZB2",
+        }),
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe("the ceiling drawing of a GREEN which has ended", () => {
+  const ceiling: Finding = {
+    id: "f-cig",
+    kind: "check",
+    check_code: "ceiling",
+    subject: "LZA1",
+    subject_role: "quick_check",
+    rating: "green",
+    exceeds_red: false,
+    reason: "Ceiling 5,000 ft",
+    stale_at: "2026-12-26T09:00:00Z",
+    input_ids: ["in-metar"],
+    values: {
+      ceiling_at_field_ft: 5000,
+      ceiling_display_ft: 5000,
+      cloud_label: "BKN050",
+      taf_trend_label: "TAF BKN040",
+      taf_trend_rating: "green",
+    },
+  };
+
+  const crosswind: Finding = {
+    ...ceiling,
+    id: "f-xw",
+    check_code: "crosswind",
+    reason: "Crosswind 6 kt",
+    values: {
+      chosen_designator: "31L",
+      heading_true_deg: 310,
+      steady_crosswind_kt: 6,
+      steady_crosswind_display_kt: 6,
+      personal_limit_kt: 10,
+      red_limit_kt: 14,
+    },
+  };
+
+  const renderEnded = (isCheckedInTime: boolean, forceStale = false) =>
+    render(
+      <AerodromeBlock
+        icao="LZA1"
+        findings={[crosswind, ceiling]}
+        inputs={sampleInputs}
+        deviceNow={new Date("2026-12-26T09:15:00Z")}
+        isCheckedInTime={isCheckedInTime}
+        forceStale={forceStale}
+      />,
+    );
+
+  const pill = (id: string) => screen.getByTestId(id).querySelector("rect");
+
+  test.each([
+    ["checked too early", false, false],
+    ["forced stale", true, true],
+  ])("is gray without a fill and reads was GREEN, %s", (_, isCheckedInTime, forceStale) => {
+    renderEnded(isCheckedInTime, forceStale);
+
+    for (const id of ["ceiling-cloud-pill", "ceiling-taf-trend-pill"]) {
+      expect(pill(id)).toHaveAttribute("fill", "none");
+      expect(pill(id)).toHaveAttribute("stroke", "var(--muted-foreground)");
+      expect(pill(id)).toHaveAttribute("stroke-dasharray");
+    }
+    expect(screen.getByRole("img", { name: /^Ceiling/ })).toHaveAccessibleName(
+      expect.stringContaining("was GREEN"),
+    );
+    expect(screen.getByTestId("zone-safe")).toHaveAttribute("fill", "none");
+  });
+
+  test("keeps the green of the drawings of an expired AMBER which was checked in time", () => {
+    render(
+      <AerodromeBlock
+        icao="LZA1"
+        findings={[
+          { ...crosswind, rating: "amber" },
+          { ...ceiling, rating: "amber" },
+        ]}
+        inputs={sampleInputs}
+        deviceNow={new Date("2026-12-26T09:15:00Z")}
+        isCheckedInTime
+      />,
+    );
+
+    expect(pill("ceiling-taf-trend-pill")).toHaveAttribute("fill", "var(--rating-green-tint)");
+    expect(screen.getByTestId("zone-safe")).toHaveAttribute("fill", "var(--zone-safe)");
+  });
+
+  test("looks as before while it keeps its color, and says that it expired", () => {
+    renderEnded(true);
+
+    for (const id of ["ceiling-cloud-pill", "ceiling-taf-trend-pill"]) {
+      expect(pill(id)).toHaveAttribute("fill", "var(--rating-green-tint)");
+    }
+    expect(screen.getByRole("img", { name: /^Ceiling/ })).toHaveAccessibleName(
+      expect.stringContaining("expired"),
+    );
+    expect(screen.getByTestId("zone-safe")).toHaveAttribute("fill", "var(--zone-safe)");
+    expect(screen.getByTestId("zone-safe")).not.toHaveAttribute("data-stale");
   });
 });

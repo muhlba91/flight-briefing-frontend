@@ -68,6 +68,7 @@ function greenSnapshot(): BriefingSnapshotDetail {
     id: SNAPSHOT_ID,
     created_at: fromNow(-1),
     trigger: "create",
+    checked_in_time: false,
     overall: { rating: "green" },
     auto_direction: { rating: "green" },
     inputs_status: { degraded_checks: 0, missing_inputs: [], later_phase_count: 0, summary: "" },
@@ -142,8 +143,9 @@ function summary(flight: FlightDetail): FlightSummary {
     latest_snapshot_created_at: snapshot?.created_at ?? null,
     auto_direction: snapshot?.auto_direction,
     oldest_input_at: snapshot?.oldest_input_at ?? null,
-    earliest_green_stale_at: snapshot ? fromNow(600) : null,
+    earliest_stale_at: snapshot ? fromNow(600) : null,
     has_exceeds_red: false,
+    checked_in_time: false,
   };
 }
 
@@ -815,7 +817,7 @@ describe("a newer briefing reported by another request", () => {
     const failed = heading.closest('[data-slot="run-notice"]');
     expect(failed).toHaveTextContent("Load it again.");
     expect(failed).toHaveTextContent(/It shows data from .+\./);
-    expect(failed).toHaveTextContent("GREEN ratings are shown as stale");
+    expect(failed).toHaveTextContent('GREEN ratings read "was GREEN"');
     expect(screen.queryByText("Loading the new briefing")).not.toBeInTheDocument();
 
     act(() => setOnline(false));
@@ -1308,7 +1310,7 @@ describe("an answer which confirms nothing", () => {
     // any request which the server answers with 401 ends the session
     await act(() => getFlight({ path: { id: FLIGHT_ID } }));
 
-    expect(await screen.findByText("◆ PURPLE · stale")).toBeInTheDocument();
+    expect(await screen.findByText("was GREEN")).toBeInTheDocument();
     expect(greens(view.container)).toBe(0);
   });
 });
@@ -1445,7 +1447,7 @@ describe("a run whose limit passed before it was looked at", () => {
       return status.promise;
     });
     await waitFor(() => expect(isAsked).toBe(true));
-    expect((await screen.findAllByText("◆ PURPLE · stale")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("was GREEN")).length).toBeGreaterThan(0);
     expect(greens(view.container)).toBe(0);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
@@ -1497,7 +1499,7 @@ describe("offline", () => {
     const view = serve(detail(job, greenSnapshot()), path, (_request, requestPath) =>
       isHeld && requestPath.endsWith("/briefing-status") ? deferred().promise : undefined,
     );
-    expect((await screen.findAllByText("◆ PURPLE · stale")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("was GREEN")).length).toBeGreaterThan(0);
 
     act(() => setOnline(false));
 
@@ -1660,9 +1662,9 @@ describe("the offline banner", () => {
       path.endsWith("/briefing-status") ? deferred().promise : undefined,
     );
     await screen.findByRole("heading", { name: TITLE });
-    await screen.findAllByText("◆ PURPLE · stale");
+    await screen.findAllByText("was GREEN");
     act(() => setOnline(false));
-    return screen.findByText(/^Offline.*cached briefing/);
+    return screen.findByText(/^Offline.*[Cc]ached/);
   }
 
   test("says the result is unknown for a run past the limit", async () => {
@@ -1670,7 +1672,7 @@ describe("the offline banner", () => {
 
     const banner = await offlineBanner(detail(job, greenSnapshot()));
 
-    expect(banner).toHaveTextContent("Showing cached briefing as stale.");
+    expect(banner).toHaveTextContent('Cached GREEN ratings read "was GREEN".');
     expect(screen.getByText("Result unknown")).toBeInTheDocument();
     expect(screen.getByText((text) => text.endsWith(AFTER_RECONNECT_CHECK))).toBeInTheDocument();
     expect(banner).not.toHaveTextContent("failed");
@@ -1681,7 +1683,7 @@ describe("the offline banner", () => {
 
     const banner = await offlineBanner(detail(job, greenSnapshot(), true));
 
-    expect(banner).toHaveTextContent("Showing cached briefing as stale.");
+    expect(banner).toHaveTextContent('Cached GREEN ratings read "was GREEN".');
     expect(banner).not.toHaveTextContent("failed");
     expect(screen.getByText("Result unknown")).toBeInTheDocument();
   });
@@ -1697,7 +1699,7 @@ describe("the offline banner", () => {
 });
 
 const FAILED_TITLE = "Could not refresh the briefing.";
-const STALE_SENTENCE = /GREEN ratings are shown as stale/;
+const STALE_SENTENCE = /GREEN ratings read "was GREEN"/;
 
 function timedOut(): Response {
   throw Object.assign(new Error("Request timed out."), { name: "TimeoutError" });
@@ -1866,7 +1868,7 @@ describe("offline notices", () => {
 
     act(() => setOnline(false));
 
-    await screen.findByText(/^Offline.*Showing cached briefing as stale/);
+    await screen.findByText(/^Offline.*Cached GREEN ratings read "was GREEN"/);
     expect(screen.getByText("Result unknown")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check status" })).toBeDisabled();
   });
@@ -2186,14 +2188,14 @@ describe("a device clock behind the server", () => {
   test("rates by the server's time within the tolerance", async () => {
     const view = serverAhead(detail(null, expiringSnapshot(0.5)), MINUTE_MS, FLIGHT_PATH);
 
-    expect((await screen.findAllByText("◆ PURPLE · stale")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("was GREEN")).length).toBeGreaterThan(0);
     expect(greens(view.container)).toBe(0);
     expect(screen.queryByText(/Device clock appears behind/)).not.toBeInTheDocument();
   });
 
   test("rates a list row by the server's time", async () => {
     const flight = detail(null, greenSnapshot());
-    const item = { ...summary(flight), earliest_green_stale_at: fromNow(0.5) };
+    const item = { ...summary(flight), earliest_stale_at: fromNow(0.5) };
     const view = open(
       flight,
       (_request, path) =>
@@ -2205,7 +2207,7 @@ describe("a device clock behind the server", () => {
       "/",
     );
 
-    expect(await screen.findByText("◆ PURPLE · stale")).toBeInTheDocument();
+    expect(await screen.findByText("was GREEN")).toBeInTheDocument();
     expect(greens(view.container)).toBe(0);
   });
 });
@@ -2531,7 +2533,7 @@ describe("the notices of a run without a final state", () => {
     [
       "a refresh",
       greenSnapshot(),
-      "The server has not confirmed the refresh for 2 minutes. It may still finish. GREEN ratings are shown as stale until the server answers.",
+      'The server has not confirmed the refresh for 2 minutes. It may still finish. GREEN ratings read "was GREEN" until the server answers.',
     ],
     [
       "a first check",
@@ -2557,7 +2559,7 @@ describe("the notices of a run without a final state", () => {
     [
       "a refresh",
       greenSnapshot(),
-      "The refresh should have ended by now, but the server has not reported a result. GREEN ratings are shown as stale until the check ends.",
+      'The refresh should have ended by now, but the server has not reported a result. GREEN ratings read "was GREEN" until the check ends.',
     ],
     [
       "a first check",
@@ -2599,7 +2601,7 @@ describe("the notices of a run without a final state", () => {
     expect(greens(view.container)).toBe(0);
   });
 
-  const UNTIL_SUCCESS = "GREEN ratings are shown as stale until a refresh succeeds.";
+  const UNTIL_SUCCESS = 'GREEN ratings read "was GREEN" until a refresh succeeds.';
 
   test.each([
     ["silent", () => queued(0), failing],
@@ -2621,7 +2623,7 @@ describe("the notices of a run without a final state", () => {
   test("names what ends the doubt while it asks about a run past its end", async () => {
     serve(detail(makeRun("running", OLD()), greenSnapshot()), FLIGHT_PATH, pending);
 
-    expect(await screen.findByText(/stale until the check ends\./)).toBeInTheDocument();
+    expect(await screen.findByText(/"was GREEN" until the check ends\./)).toBeInTheDocument();
     expect(screen.queryByText("Result unknown")).not.toBeInTheDocument();
     expect(screen.queryByText(/until a refresh succeeds/)).not.toBeInTheDocument();
   });
@@ -2634,14 +2636,14 @@ describe("the notices of a run without a final state", () => {
 
     await act(async () => void window.dispatchEvent(new Event("focus")));
 
-    expect(screen.getByText(/stale until the server answers\./)).toBeInTheDocument();
+    expect(screen.getByText(/"was GREEN" until the server answers\./)).toBeInTheDocument();
     expect(screen.queryByText(/until a refresh succeeds/)).not.toBeInTheDocument();
     slept.mockRestore();
   });
 
   test("names the failed read next to the unknown result", async () => {
     serve(detail(makeRun("running", OLD()), greenSnapshot()), FLIGHT_PATH);
-    await screen.findByText(/stale until the check ends\./);
+    await screen.findByText(/"was GREEN" until the check ends\./);
 
     act(() => recordFlightOnlineFailure(FLIGHT_ID, "error", "Could not load the briefing."));
 
@@ -2665,7 +2667,7 @@ describe("the notices of a run without a final state", () => {
 
     await view.goTo(FLIGHT_PATH);
 
-    expect(await screen.findByText(/stale until the check ends\./)).toBeInTheDocument();
+    expect(await screen.findByText(/"was GREEN" until the check ends\./)).toBeInTheDocument();
     expect(screen.queryByText(/until the server answers/)).not.toBeInTheDocument();
   });
 

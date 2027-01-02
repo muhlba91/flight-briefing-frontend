@@ -50,6 +50,7 @@ function greenFlight(overrides?: Partial<FlightDetail>): FlightDetail {
       id: "00000000-0000-4000-8000-000000000801",
       created_at: "2026-12-26T09:05:00Z",
       trigger: "create",
+      checked_in_time: false,
       overall: { rating: "green" },
       auto_direction: { rating: "green" },
       inputs_status: { degraded_checks: 0, missing_inputs: [], later_phase_count: 0, summary: "" },
@@ -87,8 +88,9 @@ function summary({ latest_snapshot: snapshot, ...flight }: FlightDetail): Flight
     overall: snapshot?.overall,
     auto_direction: snapshot?.auto_direction,
     oldest_input_at: snapshot?.oldest_input_at ?? null,
-    earliest_green_stale_at: null,
+    earliest_stale_at: null,
     has_exceeds_red: false,
+    checked_in_time: false,
   };
 }
 
@@ -123,7 +125,7 @@ function serve(initial: FlightDetail, greenEndsAt: string | null = null) {
       }
       if (pathname === "/api/flights") {
         return jsonResponse({
-          items: [{ ...summary(server.flight), earliest_green_stale_at: greenEndsAt }],
+          items: [{ ...summary(server.flight), earliest_stale_at: greenEndsAt }],
         });
       }
       if (pathname === `/api/flights/${FLIGHT_ID}`) {
@@ -214,7 +216,7 @@ describe("a briefing with changed profiles", () => {
 
     expect(await screen.findByText(hint)).toBeInTheDocument();
     expect(screen.getByText(ASK)).toBeInTheDocument();
-    expect(await summaryRegion()).toHaveTextContent("PURPLE · stale");
+    expect(await summaryRegion()).toHaveTextContent("was GREEN");
     expect(green()).toHaveLength(0);
     expect(screen.queryByRole("alert")).toBeNull();
     // the weather data itself is still current
@@ -233,26 +235,26 @@ describe("a briefing with changed profiles", () => {
     expect(await summaryRegion()).toHaveTextContent("AMBER");
   });
 
-  test.each([
-    { changed: [] as ChangedProfile[], wasGreen: 1 },
-    { changed: MINIMA, wasGreen: 0 },
-  ])("replaces the notice of a GREEN ended by the departure: $changed", async (entry) => {
-    const flight = greenFlight({
-      etd_utc: "2026-12-26T10:00:00Z",
-      changed_profiles: entry.changed,
-    });
-    const finding = flight.latest_snapshot?.findings[0];
-    if (finding) {
-      finding.stale_at = "2026-12-26T08:00:00Z";
-      finding.values = { departure_refresh_utc: "2026-12-26T08:00:00Z" };
-    }
-    serve(flight);
-    open();
+  test.each([{ changed: [] as ChangedProfile[] }, { changed: MINIMA }])(
+    "says that a passed end expired the briefing: $changed",
+    async (entry) => {
+      const flight = greenFlight({
+        etd_utc: "2026-12-26T10:00:00Z",
+        changed_profiles: entry.changed,
+      });
+      const finding = flight.latest_snapshot?.findings[0];
+      if (finding) {
+        finding.stale_at = "2026-12-26T08:00:00Z";
+        finding.values = { departure_refresh_utc: "2026-12-26T08:00:00Z" };
+      }
+      serve(flight);
+      open();
 
-    await summaryRegion();
-    expect(screen.queryAllByText(/^Was GREEN at/)).toHaveLength(entry.wasGreen);
-    expect(screen.queryAllByText(HINT)).toHaveLength(entry.changed.length);
-  });
+      await summaryRegion();
+      expect(screen.getByText(/^Expired 0800Z/)).toBeInTheDocument();
+      expect(screen.queryAllByText(HINT)).toHaveLength(entry.changed.length);
+    },
+  );
 
   test("stays stale during a refresh and is GREEN with the new briefing", async () => {
     const user = userEvent.setup();
@@ -300,13 +302,13 @@ describe("a briefing with changed profiles", () => {
     server.flight = greenFlight({ changed_profiles: MINIMA });
     await act(() => testRouter.navigate({ to: "/" }));
     await act(() => queryClient.invalidateQueries({ queryKey: FLIGHTS_QUERY_KEY, exact: true }));
-    await vi.waitFor(() => expect(screen.getByText(/PURPLE · stale/)).toBeInTheDocument());
+    await vi.waitFor(() => expect(screen.getByText(/was GREEN/)).toBeInTheDocument());
 
     act(() => setOnline(false));
     await user.click(screen.getByRole("link", { name: /Quick check: LZA1/ }));
 
     expect(await screen.findByText(HINT)).toBeInTheDocument();
-    expect(await summaryRegion()).toHaveTextContent("PURPLE · stale");
+    expect(await summaryRegion()).toHaveTextContent("was GREEN");
     expect(green()).toHaveLength(0);
     expect(screen.getByText(/^Offline, as of/)).toHaveTextContent("live device clock");
     expect(screen.getByText("Reconnect, then refresh to rate it again.")).toBeInTheDocument();
@@ -323,10 +325,10 @@ describe("a briefing with changed profiles", () => {
 
     await vi.waitFor(() =>
       expect(screen.getByText(/^Offline, as of/)).toHaveTextContent(
-        "The briefing could not be loaded from the server; showing the cached one as stale until it is loaded again.",
+        'The briefing could not be loaded from the server; GREEN ratings of the cached one read "was GREEN" until it is loaded again.',
       ),
     );
-    expect(await summaryRegion()).toHaveTextContent("PURPLE · stale");
+    expect(await summaryRegion()).toHaveTextContent("was GREEN");
     expect(green()).toHaveLength(0);
 
     act(() => setOnline(true));
@@ -382,7 +384,7 @@ describe("the reason in the flight list", () => {
     const server = serve(greenFlight({ changed_profiles: changed }));
     const { queryClient } = open("/");
     expect(await row()).toHaveTextContent(label);
-    expect(await row()).toHaveTextContent("PURPLE · stale");
+    expect(await row()).toHaveTextContent("was GREEN");
 
     const flight = greenFlight({ changed_profiles: changed });
     if (flight.latest_snapshot) {
@@ -449,7 +451,7 @@ describe("the reason in the flight list", () => {
 
     act(() => recordListOnlineFailure("Could not load your flights.", "unauthorized"));
 
-    expect(await row()).toHaveTextContent("PURPLE · stale");
+    expect(await row()).toHaveTextContent("was GREEN");
     expect(await row()).not.toHaveTextContent(/Could not update|Checking changes/);
   });
 
@@ -492,13 +494,13 @@ describe("the reason in the flight list", () => {
 
   test.each([
     ["2026-12-26T11:30:00Z", true],
-    ["2026-12-26T12:00:00Z", false],
+    ["2026-12-26T13:00:00Z", false],
   ])("asks at %s for a refresh of an expired briefing: %s", async (now, isDue) => {
     serve(greenFlight(), "2026-12-26T11:00:00Z");
     vi.setSystemTime(new Date(now));
     open("/");
 
-    expect(await row()).toHaveTextContent("PURPLE · stale");
-    expect((await row()).textContent?.includes("Refresh due")).toBe(isDue);
+    expect(await row()).toHaveTextContent(isDue ? "was GREEN" : "Past");
+    expect((await row()).textContent?.includes("Refresh needed")).toBe(isDue);
   });
 });

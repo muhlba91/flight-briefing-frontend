@@ -61,10 +61,13 @@ function zulu(time: string) {
   return `${time.slice(11, 13)}${time.slice(14, 16)}Z`;
 }
 
-// the backend's end of the GREEN of a briefing: its earliest green check
-export function earliestGreenStaleAt(findings: Finding[]) {
+// the backend's end of the weather data of a briefing: its earliest rated check but daylight
+export function earliestStaleAt(findings: Finding[]) {
   const ends = findings.flatMap((finding) =>
-    finding.kind === "check" && finding.rating === "green" && finding.stale_at
+    finding.kind === "check" &&
+    finding.check_code !== "daylight" &&
+    finding.rating !== "unknown" &&
+    finding.stale_at
       ? [finding.stale_at]
       : [],
   );
@@ -452,6 +455,7 @@ export function makeStubFlightDetail(options?: {
       id: "00000000-0000-4000-8000-000000000801",
       created_at: stubTime(-5),
       trigger: "create",
+      checked_in_time: false,
       overall: { rating },
       auto_direction: { rating },
       inputs_status: {
@@ -753,7 +757,8 @@ export async function installDefaultApiStubs(page: Page) {
     overall: detail.latest_snapshot?.overall,
     auto_direction: detail.latest_snapshot?.auto_direction,
     oldest_input_at: detail.latest_snapshot?.oldest_input_at ?? null,
-    earliest_green_stale_at: earliestGreenStaleAt(detail.latest_snapshot?.findings ?? []),
+    earliest_stale_at: earliestStaleAt(detail.latest_snapshot?.findings ?? []),
+    checked_in_time: detail.latest_snapshot?.checked_in_time ?? false,
     has_exceeds_red:
       detail.latest_snapshot?.findings.some((finding) => finding.exceeds_red) ?? false,
   });

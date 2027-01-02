@@ -268,6 +268,7 @@ const SAMPLE_FLIGHTS: FlightList = {
       auto_direction: { rating: "amber" },
       oldest_input_at: "2026-12-26T08:55:00Z",
       has_exceeds_red: false,
+      checked_in_time: false,
     },
   ],
 };
@@ -420,7 +421,7 @@ describe("QuickCheckPage", () => {
   });
 
   // the list itself is read fine, so only the session says that nothing can be refreshed
-  test("shows a row as stale, without a due refresh, once the session has expired", async () => {
+  test("shows a row as stale, and asks for a refresh, once the session has expired", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     const now = "2026-12-26T09:00:00Z";
@@ -443,15 +444,16 @@ describe("QuickCheckPage", () => {
       latest_snapshot_created_at: now,
       auto_direction: { rating: "green" },
       oldest_input_at: now,
-      earliest_green_stale_at: now,
+      earliest_stale_at: now,
       has_exceeds_red: false,
+      checked_in_time: false,
     };
     const running: FlightList["items"][number] = {
       ...expired,
       id: "00000000-0000-4000-8000-000000000702",
       title: "Running check",
       briefing_job: makeRun("running"),
-      earliest_green_stale_at: null,
+      earliest_stale_at: null,
     };
     let answerStatus: () => void = () => {};
     client.setConfig({
@@ -471,14 +473,14 @@ describe("QuickCheckPage", () => {
 
     renderQuickCheck();
     const row = await screen.findByRole("link", { name: /Expired GREEN/ });
-    expect(row).toHaveTextContent("Refresh due");
+    expect(row).toHaveTextContent("Refresh needed");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_500);
       answerStatus();
     });
 
-    await waitFor(() => expect(row).not.toHaveTextContent("Refresh due"));
-    expect(row).toHaveTextContent("PURPLE · stale");
+    await waitFor(() => expect(row).toHaveTextContent("Refresh needed"));
+    expect(row).toHaveTextContent("was GREEN");
   });
 
   // the device clock is a day behind the server, whose time counts
@@ -1180,8 +1182,9 @@ describe("QuickCheckPage", () => {
           overall: { rating: "green" },
           auto_direction: { rating: "green" },
           oldest_input_at: "2026-12-26T08:55:00Z",
-          earliest_green_stale_at: "2026-12-26T11:00:00Z",
+          earliest_stale_at: "2026-12-26T11:00:00Z",
           has_exceeds_red: false,
+          checked_in_time: false,
         },
       ],
     };
@@ -1222,12 +1225,13 @@ describe("QuickCheckPage", () => {
     await waitFor(() => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(/could not load recent quick checks/i);
+      expect(alert).toHaveTextContent('cached GREEN ratings read "was GREEN".');
       expect(alert).not.toHaveTextContent(/recent checks refresh failed/i);
       expect(alert).toHaveTextContent(/Retry/);
     });
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
     expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
-    expect(screen.getByText("◆ PURPLE · stale")).toBeInTheDocument();
+    expect(screen.getByText("was GREEN")).toBeInTheDocument();
 
     failFlights = false;
     await user.click(screen.getByRole("button", { name: "Retry" }));
