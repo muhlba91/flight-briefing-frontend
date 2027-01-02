@@ -489,7 +489,6 @@ export function AerodromeBlock({
                   ceilingDisplayFt={parsedCeiling?.ceilingDisplayFt ?? null}
                   baseStationFt={parsedCeiling?.baseStationFt ?? null}
                   cloudLabel={parsedCeiling?.cloudLabel ?? null}
-                  cavok={parsedCeiling?.cavok ?? false}
                   personalLimitFt={effectivePersonalCeiling}
                   redLimitFt={effectiveRedCeiling}
                   tafTrendLabel={parsedCeiling?.tafTrendLabel ?? null}
@@ -500,7 +499,7 @@ export function AerodromeBlock({
                       ? "purple"
                       : (parsedCeiling?.tafTrendRating ?? null)
                   }
-                  windowLabel={parsedCeiling?.windowLabel ?? etaLabel}
+                  windowLabel={etaLabel}
                   sourceLabel={isSourceBelow ? null : ceilingSource}
                 />
                 {isSourceBelow ? (

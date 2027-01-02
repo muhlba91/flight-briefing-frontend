@@ -89,12 +89,8 @@ function FindingDetailBody({
     (Boolean(unverifiedAircraft) || readBoolean(finding.values, "unverified_aircraft") === true);
 
   const headingSource = readHeadingSource(finding.values);
-  const headingTrueDeg =
-    readNumber(finding.values, "heading_true_deg") ??
-    readNumber(finding.values, "runway_heading_deg");
-  const runwayDesignator =
-    readString(finding.values, "chosen_designator") ??
-    readString(finding.values, "runway_designator");
+  const headingTrueDeg = readNumber(finding.values, "heading_true_deg");
+  const runwayDesignator = readString(finding.values, "chosen_designator");
   const showEstimatedCallout = headingSource === "estimated";
 
   const valuePairs = buildValuePairs(finding, timeDisplay);

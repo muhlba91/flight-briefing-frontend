@@ -379,7 +379,6 @@ describe("AerodromeBlock", () => {
         values: {
           ceiling_state: "no_ceiling",
           cloud_label: "CAVOK",
-          cavok: true,
           personal_limit_ft: 2500,
           red_limit_ft: 1500,
         },
@@ -452,7 +451,6 @@ describe("AerodromeBlock", () => {
         values: {
           ceiling_state: "unreadable",
           cloud_label: "CAVOK",
-          cavok: true,
           personal_limit_ft: 2500,
           red_limit_ft: 1500,
         },
@@ -486,7 +484,6 @@ describe("AerodromeBlock", () => {
         values: {
           ceiling_state: "no_ceiling",
           cloud_label: "CAVOK",
-          cavok: true,
           personal_limit_ft: 2500,
           red_limit_ft: 1500,
         },
