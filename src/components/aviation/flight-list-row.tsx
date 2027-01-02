@@ -270,6 +270,7 @@ export function FlightListRow({
       </div>
       {refreshFailure ? (
         <RefreshFailureRowNote
+          etdUtc={flight.etd_utc}
           failure={refreshFailure}
           reportsAt={flight.oldest_input_at}
           briefedAt={flight.latest_snapshot_created_at}

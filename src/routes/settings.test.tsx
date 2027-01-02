@@ -309,6 +309,16 @@ describe("SettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "UTC + Local (Vienna)" }));
     expect(screen.getByTestId("time-display-preview")).toHaveTextContent("1200Z (1300 LT)");
 
+    expect(screen.getByLabelText("Window before ETD (minutes)")).toHaveAttribute(
+      "placeholder",
+      "Default: 15",
+    );
+    expect(screen.getByLabelText("Window after ETD (minutes)")).toHaveAttribute(
+      "placeholder",
+      "Default: 60",
+    );
+    expect(screen.getByText("Empty uses 15. At most 1,440.")).toBeInTheDocument();
+    expect(screen.getByText("Empty uses 60. At most 1,440.")).toBeInTheDocument();
     expect(screen.getByText(/Station pins are currently read-only/i)).toBeInTheDocument();
     expect(screen.getByText("LZZ1")).toBeInTheDocument();
     expect(screen.getByText("Valley station")).toBeInTheDocument();

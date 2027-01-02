@@ -9,7 +9,7 @@ import {
   makeRouteSnapshot,
   ROUTE_FLIGHT_ID,
 } from "../src/test/route.ts";
-import { expect, test } from "./fixtures.ts";
+import { expect, FLIGHTS_URL, test } from "./fixtures.ts";
 import { cutTexts, overflow } from "./layout.ts";
 
 // the clock of the page and of the stubs
@@ -229,7 +229,7 @@ test("wraps long names without spaces on the phone", async ({ page }) => {
     }),
   });
   await page.clock.setFixedTime(new Date(NOW));
-  await page.route("**/api/flights", (request) =>
+  await page.route(FLIGHTS_URL, (request) =>
     request.fulfill({ json: { has_more: false, items: [flight] } }),
   );
   await page.route("**/api/briefing-jobs*", (request) =>

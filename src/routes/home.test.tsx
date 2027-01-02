@@ -1443,3 +1443,19 @@ describe("HomePage with expired and past flights", () => {
     expect(before).toHaveTextContent("Past · was GREEN");
   });
 });
+
+test("reads 200 flights", async () => {
+  const urls: string[] = [];
+  client.setConfig({
+    baseUrl: window.location.origin,
+    fetch: vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL((input as Request).url);
+      urls.push(url.pathname + url.search);
+      return jsonResponse(url.pathname === "/api/me" ? TEST_ME : { has_more: false, items: [] });
+    }),
+  });
+
+  renderHome();
+
+  await waitFor(() => expect(urls).toContain("/api/flights?limit=200"));
+});

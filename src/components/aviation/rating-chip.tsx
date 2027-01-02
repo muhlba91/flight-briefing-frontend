@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { TriangleAlert } from "lucide-react";
-import { createContext, useContext } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 
 import type { AppRatingSubType, Rating } from "./types";
 
@@ -123,9 +123,9 @@ export function RatingChip({
     isCount && count !== undefined
       ? formatCountText(rating, count, subType)
       : formatStandardText(rating, subType);
-  let content = <>{`${symbol} ${text}`}</>;
+  let content: ReactNode = `${symbol} ${text}`;
   if (isWasGreen) {
-    content = isCount ? <>{`${count} was GREEN`}</> : <>was GREEN</>;
+    content = isCount ? `${count} was GREEN` : "was GREEN";
   } else if (showExceedsRedIcon) {
     content = (
       <>

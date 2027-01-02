@@ -2,7 +2,14 @@ import type { Page } from "@playwright/test";
 
 import type { BriefingStatus } from "../src/api/types.gen.ts";
 import { makeRouteFlight, makeRouteSnapshot, ROUTE_FLIGHT_ID } from "../src/test/route.ts";
-import { expect, makeStubFlightDetail, makeStubRun, STUB_FLIGHT_ID, test } from "./fixtures.ts";
+import {
+  expect,
+  FLIGHTS_URL,
+  makeStubFlightDetail,
+  makeStubRun,
+  STUB_FLIGHT_ID,
+  test,
+} from "./fixtures.ts";
 import { cutTexts, overflow } from "./layout.ts";
 
 // the clock of the page and of the stubs
@@ -272,7 +279,7 @@ for (const { kind, id, list, nav, green, named } of VIEWS) {
     const server = await serve(page, id, named(), (current) => {
       current.flight = { ...current.flight, title: "Evening hop" };
     });
-    await page.route("**/api/flights", (request) => {
+    await page.route(FLIGHTS_URL, (request) => {
       if (server.isUnreadable) {
         return request.fulfill({ status: 500, json: { message: "no" } });
       }

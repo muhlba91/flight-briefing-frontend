@@ -30,6 +30,7 @@ export function describeAircraftOption(aircraft: {
 }
 
 // of the rules of the backend, where neither the flight nor the settings say otherwise
+export const DEFAULT_BEFORE_MIN = 15;
 export const DEFAULT_AFTER_MIN = 60;
 
 // the range of the backend

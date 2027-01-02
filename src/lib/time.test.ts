@@ -12,6 +12,7 @@ import {
   formatRunDuration,
   formatUtcDate,
   isDeviceClockBehind,
+  tryFormatSinceToday,
 } from "@/lib/time";
 
 describe("formatAviationTime", () => {
@@ -177,5 +178,16 @@ describe("formatRunDuration", () => {
     [3_900_000, "1 h 5 min"],
   ])("formats %i ms", (milliseconds, expected) => {
     expect(formatRunDuration(milliseconds).replace(/\s/g, " ")).toBe(expected);
+  });
+});
+
+describe("tryFormatSinceToday beside a departure", () => {
+  test.each([
+    ["2026-12-26T22:09:00Z", "2026-12-26T23:00:00Z", "2026-12-27T10:00:00Z", "26 Dec 2209Z"],
+    ["2026-12-26T22:09:00Z", "2026-12-27T01:00:00Z", "2026-12-27T10:00:00Z", "26 Dec 2209Z"],
+    ["2026-12-27T00:09:00Z", "2026-12-27T01:00:00Z", "2026-12-27T10:00:00Z", "0009Z"],
+    ["2026-12-26T22:09:00Z", "2026-12-26T23:00:00Z", undefined, "2209Z"],
+  ])("writes %s at %s before a departure at %s as %s", (iso, now, etd, text) => {
+    expect(tryFormatSinceToday(iso, Date.parse(now), "utc", etd)).toBe(text);
   });
 });

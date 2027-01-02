@@ -1,12 +1,12 @@
 import { serverNow } from "@/lib/api-client";
 import {
-  formatAviationTime,
   formatDataAge,
   formatDaylightEventTime,
   formatDaylightMargin,
   type TimeDisplay,
   tryFormatAviationDateTime,
   tryFormatAviationTime,
+  tryFormatFlightTime,
   tryFormatUtcDate,
 } from "@/lib/time";
 
@@ -71,15 +71,12 @@ export function formatInputStatus(status: InputStatus): string {
   return INPUT_STATUS_LABELS[status];
 }
 
-export function tryFormatTime(iso: string | null | undefined, timeDisplay: TimeDisplay): string {
-  if (!iso) {
-    return "-";
-  }
-  try {
-    return formatAviationTime(iso, timeDisplay);
-  } catch {
-    return iso;
-  }
+export function tryFormatTime(
+  iso: string | null | undefined,
+  timeDisplay: TimeDisplay,
+  etdUtc?: string | null,
+): string {
+  return iso ? tryFormatFlightTime(iso, etdUtc, timeDisplay) : "-";
 }
 
 export function tryFormatAge(iso: string | null | undefined, deviceNow: Date): string | null {
@@ -150,6 +147,7 @@ export function formatValidity(
   input: SnapshotInput,
   inputs: readonly SnapshotInput[],
   timeDisplay: TimeDisplay,
+  etdUtc?: string | null,
 ): string | null {
   const tafs = inputs.filter(
     (other) => other.source === "taf" && stationOf(other) === stationOf(input),
@@ -163,6 +161,9 @@ export function formatValidity(
       .filter((iso) => typeof iso === "string")
       .map(tryFormatUtcDate),
   );
+  if (etdUtc) {
+    days.add(tryFormatUtcDate(etdUtc));
+  }
   const format = days.size > 1 ? tryFormatAviationDateTime : tryFormatAviationTime;
   return `${format(input.valid_from, timeDisplay)} to ${format(input.valid_to, timeDisplay)}`;
 }

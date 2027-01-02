@@ -19,6 +19,7 @@ interface YourMarkCardProps {
   isSlowPending?: boolean;
   errorMessage?: string | null;
   timeDisplay?: TimeDisplay;
+  etdUtc?: string | null;
   onMark: () => void;
   onUnmark?: () => void;
   className?: string;
@@ -34,6 +35,7 @@ export function YourMarkCard({
   isSlowPending = false,
   errorMessage = null,
   timeDisplay = "utc",
+  etdUtc,
   onMark,
   onUnmark,
   className,
@@ -46,7 +48,7 @@ export function YourMarkCard({
   const wasPendingRef = useRef(false);
 
   const formattedBriefedAt = briefedAt
-    ? tryFormatSinceToday(briefedAt, serverNowMs(), timeDisplay)
+    ? tryFormatSinceToday(briefedAt, serverNowMs(), timeDisplay, etdUtc)
     : null;
 
   const resolvedPendingAction: MarkPendingAction =

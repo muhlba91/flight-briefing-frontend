@@ -115,6 +115,8 @@ interface FindingDetailSourcesProps {
   contributingInputs: readonly SnapshotInput[];
   deviceNow: Date;
   timeDisplay: TimeDisplay;
+  // a time of another day than the departure has its date
+  etdUtc?: string | null;
 }
 
 export function FindingDetailSources({
@@ -122,6 +124,7 @@ export function FindingDetailSources({
   contributingInputs,
   deviceNow,
   timeDisplay,
+  etdUtc,
 }: FindingDetailSourcesProps) {
   const orderedInputs = orderTafsByValidity(contributingInputs);
   const verbatimInputs = orderedInputs.filter(
@@ -157,7 +160,7 @@ export function FindingDetailSources({
                 ) : null}
                 {gap.status === "not_yet_available" && gap.expectedAt ? (
                   <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                    {`Expected ${describeExpected(gap.expectedAt, serverNowMs(deviceNow.getTime()))} ${tryFormatTime(gap.expectedAt, timeDisplay)}`}
+                    {`Expected ${describeExpected(gap.expectedAt, serverNowMs(deviceNow.getTime()))} ${tryFormatTime(gap.expectedAt, timeDisplay, etdUtc)}`}
                   </p>
                 ) : null}
               </li>
@@ -186,7 +189,7 @@ export function FindingDetailSources({
                   const station = stationOf(input);
                   const hasReportData = input.status === "ok" || input.status === "stale";
                   const reportTime = hasReportData
-                    ? tryFormatTime(input.issued_at, timeDisplay)
+                    ? tryFormatTime(input.issued_at, timeDisplay, etdUtc)
                     : "-";
                   const issuedAge = hasReportData ? tryFormatAge(input.issued_at, deviceNow) : null;
                   const fetchedAge = hasReportData
@@ -196,7 +199,7 @@ export function FindingDetailSources({
                     issuedAge && fetchedAge && fetchedAge !== issuedAge,
                   );
 
-                  const validity = formatValidity(input, orderedInputs, timeDisplay);
+                  const validity = formatValidity(input, orderedInputs, timeDisplay, etdUtc);
 
                   return (
                     <tr key={input.id}>
@@ -266,7 +269,7 @@ export function FindingDetailSources({
               <VerbatimPayloadBlock
                 key={input.id}
                 input={input}
-                validity={formatValidity(input, orderedInputs, timeDisplay)}
+                validity={formatValidity(input, orderedInputs, timeDisplay, etdUtc)}
               />
             ))}
           </div>

@@ -2,6 +2,7 @@ import type { ChangedProfile, FlightList } from "../src/api/types.gen.ts";
 import {
   earliestStaleAt,
   expect,
+  FLIGHTS_URL,
   makeStubFlightDetail,
   makeStubRun,
   makeStubStatus,
@@ -33,7 +34,7 @@ function greenFlight() {
 
 test("shows a GREEN as stale after the minima changed, until a refresh", async ({ page }) => {
   let flight = greenFlight();
-  await page.route("**/api/flights", (route) => {
+  await page.route(FLIGHTS_URL, (route) => {
     const {
       latest_snapshot: snapshot,
       change_since_mark: _changes,

@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 
 import type { RoutePreview } from "../src/api/types.gen.ts";
 import { makePreview, makeRouteFlight, ROUTE_FLIGHT_ID } from "../src/test/route.ts";
-import { expect, test } from "./fixtures.ts";
+import { expect, FLIGHTS_URL, test } from "./fixtures.ts";
 import { cutTexts, overflow } from "./layout.ts";
 
 // the clock of the page and of the stubs
@@ -47,7 +47,7 @@ for (const { name, viewport } of VIEWPORTS) {
     test(`imports a route on the ${name} in the ${colorScheme} theme`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
-      await page.route("**/api/flights", (request) =>
+      await page.route(FLIGHTS_URL, (request) =>
         request.request().method() === "POST"
           ? request.fulfill({ status: 202, json: { flight: makeRouteFlight() } })
           : request.fallback(),

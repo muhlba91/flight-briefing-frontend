@@ -124,7 +124,7 @@ import {
   refreshToastId,
   showErrorToast,
 } from "@/lib/error-toast";
-import { DEFAULT_AFTER_MIN } from "@/lib/flight-fields";
+import { DEFAULT_AFTER_MIN, DEFAULT_BEFORE_MIN } from "@/lib/flight-fields";
 import { markFlightOpened } from "@/lib/flight-submit";
 import { formatCheckedWindow, formatFlightTitle, placeLabel, windowEndMs } from "@/lib/flights";
 import { focusAlertIfSafe } from "@/lib/focus";
@@ -166,8 +166,6 @@ import { useSlowPendingNotice } from "@/lib/use-slow-pending";
 interface FlightBriefingPageProps {
   flightId?: string;
 }
-
-const DEFAULT_BEFORE_MIN = 15;
 
 function describeCruiseNotes(route: FlightRoute) {
   const notes = route.warnings
@@ -1592,6 +1590,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
             items={notCheckedWithoutSnapshot}
             timeDisplay={timeDisplay}
             nowMs={nowMs}
+            etdUtc={flight.etd_utc}
           />
           <BeforeYouGoCard
             officialBriefingUrl={auth.settings?.official_briefing_url}
@@ -1768,6 +1767,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
     forceStale,
     isCheckedInTime,
     timeDisplay,
+    etdUtc: flight.etd_utc,
     unverifiedAircraft: hasUnverifiedRef,
     noAircraft: !flight.registration_id,
     onSelectFinding: (finding: Finding) => setSelectedFindingId(finding.id),
@@ -1999,6 +1999,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
               failure={baseTrust.refreshFailure}
               reportsAt={snapshot.oldest_input_at}
               briefedAt={snapshot.created_at}
+              etdUtc={flight.etd_utc}
               nowMs={nowMs}
               timeDisplay={timeDisplay}
               canRetry={
@@ -2132,13 +2133,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
         {cruiseNotes}
 
-        {descriptionCard}
-
         {routeViews ? (
           // one column in this order on narrow screens: summary, blocks, route, not checked
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
             <div className="flex min-w-0 flex-col gap-4">
               {summary}
+              {descriptionCard}
               {latestReports}
               {routeViews.map((view) =>
                 view.direction ? (
@@ -2178,12 +2178,18 @@ function FlightBriefing({ flightId }: { flightId: string }) {
                   noTimes={flight.registration_id ? undefined : NO_AIRCRAFT_TIMES}
                 />
               ) : null}
-              <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} nowMs={nowMs} />
+              <NotCheckedCard
+                items={notCheckedItems}
+                timeDisplay={timeDisplay}
+                nowMs={nowMs}
+                etdUtc={flight.etd_utc}
+              />
             </div>
           </div>
         ) : (
           <>
             {summary}
+            {descriptionCard}
             {latestReports}
             {targetIcao ? (
               <AerodromeBlock
@@ -2195,7 +2201,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
                 {...blockProps}
               />
             ) : null}
-            <NotCheckedCard items={notCheckedItems} timeDisplay={timeDisplay} nowMs={nowMs} />
+            <NotCheckedCard
+              items={notCheckedItems}
+              timeDisplay={timeDisplay}
+              nowMs={nowMs}
+              etdUtc={flight.etd_utc}
+            />
           </>
         )}
 
@@ -2216,6 +2227,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
 
         <YourMarkCard
           briefedAt={flight.briefed_at}
+          etdUtc={flight.etd_utc}
           isMarkedForLatest={isMarkedForLatest}
           isOffline={isOffline}
           isSessionExpired={isSessionExpired}
@@ -2228,7 +2240,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           onUnmark={() => unmarkMutation.mutate(flightTitle)}
         />
 
-        <SourcesBlock sources={snapshot.sources} nowMs={nowMs} timeDisplay={timeDisplay} />
+        <SourcesBlock
+          sources={snapshot.sources}
+          nowMs={nowMs}
+          timeDisplay={timeDisplay}
+          etdUtc={flight.etd_utc}
+        />
 
         <FindingDetailDrawer
           finding={selectedFinding}
@@ -2245,6 +2262,7 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           forceStale={forceStale}
           isCheckedInTime={isCheckedInTime}
           timeDisplay={timeDisplay}
+          etdUtc={flight.etd_utc}
           aircraftRegistration={flight.registration ?? null}
           unverifiedAircraft={hasUnverifiedRef}
           onReviewAircraft={() => void navigate({ to: "/profiles" })}

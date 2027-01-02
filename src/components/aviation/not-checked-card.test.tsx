@@ -20,3 +20,17 @@ describe("NotCheckedCard", () => {
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 });
+
+test("dates an expected time of another day than the departure", () => {
+  render(
+    <NotCheckedCard
+      items={[
+        { item: "LZA1 TAF", reason: "not_yet_available", resolves_at: "2026-12-28T08:15:00Z" },
+      ]}
+      etdUtc="2026-12-27T10:00:00Z"
+      nowMs={Date.parse("2026-12-26T10:00:00Z")}
+    />,
+  );
+
+  expect(screen.getByText("Expected around 28 Dec 0815Z")).toBeInTheDocument();
+});

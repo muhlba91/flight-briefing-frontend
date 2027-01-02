@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import {
   expect,
+  FLIGHTS_URL,
   makeStubFlightDetail,
   makeStubRun,
   makeStubStatus,
@@ -130,7 +131,7 @@ test("keeps GREEN and notes a failed refresh, also after a reload", async ({ pag
 test("shows the run of a listed flight and its failure", async ({ page }) => {
   let job = makeStubRun("running");
   let isFinished = false;
-  await page.route("**/api/flights", (route) => {
+  await page.route(FLIGHTS_URL, (route) => {
     const { latest_snapshot: _, change_since_mark: __, ...flight } = greenFlight();
     return route.fulfill({
       json: {

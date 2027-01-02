@@ -37,9 +37,9 @@ import {
 import {
   CLOCK_SKEW_TOLERANCE_MS,
   type DateInput,
-  formatAviationTime,
   isDeviceClockBehind,
   type TimeDisplay,
+  tryFormatSinceToday,
 } from "@/lib/time";
 
 type TrustFailureKind = "error" | "unauthorized" | "not_found";
@@ -396,12 +396,16 @@ export function isOfflineNetworkFailure(error: unknown, offlineOverride?: boolea
 export function formatAsOfLabel(
   timestamp: DateInput | null | undefined,
   timeDisplay: TimeDisplay = "utc",
+  // on the server's clock
+  nowMs = serverNowMs(),
 ): string {
   if (timestamp === null || timestamp === undefined || timestamp === 0 || timestamp === "") {
     return "";
   }
   try {
-    return formatAviationTime(timestamp, timeDisplay);
+    // data of an earlier day carries its date
+    const iso = new Date(timestamp).toISOString();
+    return tryFormatSinceToday(iso, nowMs, timeDisplay);
   } catch {
     return "";
   }
@@ -529,7 +533,7 @@ export function resolveFlightTrust({
     isOutdated: outdated,
     isRunInDoubt,
     errorMessage: effectiveFailure?.kind === "error" ? effectiveFailure.message : null,
-    asOfLabel: formatAsOfLabel(asOfSource, timeDisplay),
+    asOfLabel: formatAsOfLabel(asOfSource, timeDisplay, serverNowMs(nowMs)),
     failureSource: effectiveFailure?.source ?? null,
     refreshFailure: shownId && !outdated ? (report?.refreshFailure ?? null) : null,
     changedProfiles,

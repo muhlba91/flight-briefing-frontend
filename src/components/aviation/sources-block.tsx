@@ -10,7 +10,12 @@ const KIND_LABELS: Record<DataSource["kind"], string> = {
   aerodromes: "Aerodromes",
 };
 
-function describeSource(source: DataSource, nowMs: number, timeDisplay: TimeDisplay): ReactNode {
+function describeSource(
+  source: DataSource,
+  nowMs: number,
+  timeDisplay: TimeDisplay,
+  etdUtc: string | null | undefined,
+): ReactNode {
   if (source.kind === "aerodromes") {
     return source.edition ? (
       <>
@@ -20,7 +25,7 @@ function describeSource(source: DataSource, nowMs: number, timeDisplay: TimeDisp
   }
   const parts = source.products.map((product) => product.toUpperCase());
   if (source.fetched_at) {
-    parts.push(`fetched ${tryFormatSinceToday(source.fetched_at, nowMs, timeDisplay)}`);
+    parts.push(`fetched ${tryFormatSinceToday(source.fetched_at, nowMs, timeDisplay, etdUtc)}`);
   }
   return parts.length > 0 ? `: ${parts.join(", ")}` : null;
 }
@@ -29,11 +34,13 @@ export function SourcesBlock({
   sources,
   nowMs,
   timeDisplay,
+  etdUtc,
 }: {
   sources: readonly DataSource[];
   // on the server's clock
   nowMs: number;
   timeDisplay: TimeDisplay;
+  etdUtc?: string | null;
 }) {
   if (sources.length === 0) {
     return null;
@@ -57,7 +64,7 @@ export function SourcesBlock({
                     <ExternalLink href={source.url}>
                       <bdi>{source.name}</bdi>
                     </ExternalLink>
-                    {describeSource(source, nowMs, timeDisplay)}
+                    {describeSource(source, nowMs, timeDisplay, etdUtc)}
                   </div>
                 ))}
             </dd>
