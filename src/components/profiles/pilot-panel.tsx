@@ -174,7 +174,7 @@ export function PilotProfilePanel({
         <div>
           <h2 className="text-base font-bold tracking-tight">Pilot Profile</h2>
           <p className="text-sm text-muted-foreground">
-            Home aerodrome and night-VFR privilege used during briefing preparation.
+            Home aerodrome used during briefing preparation.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
@@ -225,6 +225,7 @@ export function PilotProfilePanel({
               <input
                 id="pilot-night-vfr"
                 type="checkbox"
+                aria-describedby="pilot-night-vfr-hint"
                 checked={currentPilot.nightVfr}
                 onChange={(event) => {
                   setSavedNotice(false);
@@ -241,6 +242,9 @@ export function PilotProfilePanel({
                 Night VFR privilege held
               </FieldLabel>
             </Field>
+            <FieldDescription id="pilot-night-vfr-hint" className="-mt-3">
+              Night VFR privilege is stored; no check uses it yet.
+            </FieldDescription>
           </FieldGroup>
 
           <PlausibilityWarningsBanner

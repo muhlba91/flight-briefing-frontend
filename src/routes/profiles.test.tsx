@@ -709,6 +709,25 @@ describe("ProfilesPage", () => {
     expect(screen.queryByText("high_ceiling_min")).not.toBeInTheDocument();
   });
 
+  test("says that no check uses the night privilege yet", async () => {
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const { pathname } = new URL(req.url, window.location.origin);
+        return jsonResponse(READS[pathname]?.() ?? { message: "not found" });
+      }),
+    });
+    const user = userEvent.setup();
+    renderProfiles();
+
+    await openTab(user, "Pilot Profile");
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Night VFR privilege held" }),
+    ).toHaveAccessibleDescription("Night VFR privilege is stored; no check uses it yet.");
+  });
+
   test("sends base_rev_no on pilot profile save and handles 409 conflict", async () => {
     const user = userEvent.setup();
     const pilotPayloads: PilotProfileUpdate[] = [];
