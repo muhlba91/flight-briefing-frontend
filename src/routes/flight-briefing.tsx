@@ -27,6 +27,7 @@ import {
   DeleteFlightDialog,
   DirectionChip,
   deleteFailureMessage,
+  describeCarriedOver,
   describeProgress,
   EditFlightDialog,
   earliestWeatherEnd,
@@ -1764,6 +1765,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       ({ subject, name }) => (name ? [[subject, name] as const] : []),
     ),
   );
+  const carriedLines = describeCarriedOver(snapshot.inputs, timeDisplay, flight.etd_utc);
+  const hasMarkChanges = flight.change_since_mark.length > 0;
+  // without a mark there is nothing since which something changed
+  const changeTitle =
+    hasMarkChanges || flight.briefed_at ? "Change since your mark" : "Latest refresh";
   const latestReports = (
     <LatestReportsCard
       findings={findings}
@@ -1860,6 +1866,12 @@ function FlightBriefing({ flightId }: { flightId: string }) {
       {inputsSummary ? (
         <p className="text-xs leading-relaxed text-muted-foreground">{inputsSummary}</p>
       ) : null}
+
+      {carriedLines.map((line) => (
+        <p key={line} className="text-xs font-semibold text-foreground">
+          {line}
+        </p>
+      ))}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-soft pt-2.5 font-mono text-xs text-muted-foreground">
         <span>{`ETD ${etdDateTimeLabel}`}</span>
@@ -2164,13 +2176,13 @@ function FlightBriefing({ flightId }: { flightId: string }) {
           />
         ) : null}
 
-        {flight.change_since_mark.length > 0 ? (
+        {hasMarkChanges || carriedLines.length > 0 ? (
           <section
-            aria-label="Change since your mark"
+            aria-label={changeTitle}
             className="rounded-xl border border-l-4 border-border-soft border-l-info-border bg-info-bg px-4 py-3 text-sm text-foreground shadow-card"
           >
             <h2 className="text-[11px] font-bold tracking-[0.08em] text-note-heading uppercase">
-              Change since your mark
+              {changeTitle}
             </h2>
             <ul className="mt-1.5 space-y-1 text-xs">
               {flight.change_since_mark.map((change) => {
@@ -2190,6 +2202,11 @@ function FlightBriefing({ flightId }: { flightId: string }) {
                 );
               })}
             </ul>
+            {carriedLines.map((line) => (
+              <p key={line} className="mt-1.5 text-xs font-semibold">
+                {line}
+              </p>
+            ))}
           </section>
         ) : null}
 
