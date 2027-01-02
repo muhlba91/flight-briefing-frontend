@@ -151,7 +151,8 @@ export function NotCheckedCard({
       data-slot="not-checked-card"
       aria-label="Not checked"
       className={cn(
-        "overflow-hidden rounded-xl border border-border-soft bg-card shadow-card",
+        // room for the sticky headers when the summary scrolls here
+        "scroll-mt-48 overflow-hidden rounded-xl border border-border-soft bg-card shadow-card",
         className,
       )}
     >

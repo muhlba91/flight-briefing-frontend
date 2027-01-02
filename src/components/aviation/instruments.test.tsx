@@ -155,7 +155,6 @@ describe("CeilingSkyLines", () => {
         redLimitFt={1500}
         tafTrendLabel="TEMPO BKN012"
         tafTrendRating="red"
-        windowLabel="Window 0945Z-1100Z"
         sourceLabel="LZA2 METAR 0900Z"
       />,
     );
@@ -173,7 +172,7 @@ describe("CeilingSkyLines", () => {
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
-  test("renders Ceiling unavailable for unknown or purple rating when ceilingFieldFt is null even if cloudLabel is set", () => {
+  test("says Ceiling unavailable for unknown or purple rating when ceilingFieldFt is null even if cloudLabel is set", () => {
     const { rerender } = render(
       <CeilingSkyLines
         rating="unknown"
@@ -183,8 +182,8 @@ describe("CeilingSkyLines", () => {
         redLimitFt={1500}
       />,
     );
-    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
-    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/above/i);
+    expect(screen.getByRole("img")).toHaveAccessibleName(/^Ceiling unavailable/);
+    expect(screen.queryByTestId("ceiling-cloud-pill")).not.toBeInTheDocument();
 
     rerender(
       <CeilingSkyLines
@@ -195,8 +194,8 @@ describe("CeilingSkyLines", () => {
         redLimitFt={1500}
       />,
     );
-    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
-    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/above/i);
+    expect(screen.getByRole("img")).toHaveAccessibleName(/^Ceiling unavailable/);
+    expect(screen.queryByTestId("ceiling-cloud-pill")).not.toBeInTheDocument();
 
     rerender(
       <CeilingSkyLines
@@ -209,6 +208,90 @@ describe("CeilingSkyLines", () => {
     );
     expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("No ceiling reported");
   });
+
+  test.each([
+    // above the personal limit, below it and below the legal one: the mark stands in that band
+    { ft: 4500, text: "BKN · 4,500 ft, group unreadable", y: "16" },
+    { ft: 2000, text: "BKN · 2,000 ft, group unreadable", y: "16" },
+    { ft: 1999, text: "BKN · 1,999 ft, group unreadable", y: "82" },
+    { ft: 999, text: "BKN · 999 ft, group unreadable", y: "129" },
+    { ft: 0, text: "BKN · 0 ft, group unreadable", y: "129" },
+  ])("shows $ft ft beside an unreadable group", ({ ft, text, y }) => {
+    render(
+      <CeilingSkyLines
+        rating="amber"
+        ceilingState="unreadable"
+        ceilingDisplayFt={ft}
+        cloudLabel="BKN"
+        personalLimitFt={2000}
+        redLimitFt={1000}
+      />,
+    );
+
+    const pill = screen.getByTestId("ceiling-cloud-pill");
+    expect(pill).toHaveTextContent(text);
+    expect(pill.querySelector("rect")).toHaveAttribute("y", y);
+    expect(screen.queryByText("Ceiling unavailable")).not.toBeInTheDocument();
+  });
+
+  test("keeps a long text beside an unreadable group within the drawing", () => {
+    render(
+      <CeilingSkyLines
+        rating="unknown"
+        ceilingState="unreadable"
+        ceilingDisplayFt={12_500}
+        baseStationFt={11_200}
+        cloudLabel="BKN125"
+        personalLimitFt={2000}
+        redLimitFt={1000}
+      />,
+    );
+
+    const pill = screen.getByTestId("ceiling-cloud-pill");
+    expect(pill).toHaveTextContent("12,500 ft field (11,200 ft stn), group unreadable");
+    expect(pill).not.toHaveTextContent("BKN125");
+    expect(Number(pill.querySelector("rect")?.getAttribute("width"))).toBeLessThanOrEqual(336);
+  });
+
+  test.each(["BKN125CB", "SCT125TCU"])(
+    "keeps the dangerous cloud of %s when the group does not fit",
+    (cloudLabel) => {
+      render(
+        <CeilingSkyLines
+          rating="unknown"
+          ceilingState="unreadable"
+          ceilingDisplayFt={12_500}
+          baseStationFt={11_200}
+          cloudLabel={cloudLabel}
+          personalLimitFt={2000}
+          redLimitFt={1000}
+        />,
+      );
+
+      expect(screen.getByText(cloudLabel)).toBeInTheDocument();
+      expect(screen.getByRole("img")).toHaveAccessibleName(expect.stringContaining(cloudLabel));
+    },
+  );
+
+  test.each(["unreadable", "unavailable"] as const)(
+    "puts no mark in the clear band without a height, %s",
+    (ceilingState) => {
+      render(
+        <CeilingSkyLines
+          rating="unknown"
+          ceilingState={ceilingState}
+          cloudLabel="BKN"
+          personalLimitFt={2000}
+          redLimitFt={1000}
+        />,
+      );
+
+      expect(screen.queryByTestId("ceiling-cloud-pill")).not.toBeInTheDocument();
+      expect(screen.getByText("Ceiling unavailable")).toBeInTheDocument();
+      expect(screen.getByText("2,000 ft personal")).toBeInTheDocument();
+      expect(screen.getByText("1,000 ft legal RED")).toBeInTheDocument();
+    },
+  );
 
   test("omits personal and legal RED threshold lines when backend limits are null", () => {
     const { container } = render(
@@ -238,8 +321,8 @@ describe("CeilingSkyLines", () => {
       />,
     );
 
-    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
-    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/CAVOK/);
+    expect(screen.getByRole("img", { name: /^Ceiling unavailable/ })).toBeInTheDocument();
+    expect(screen.queryByTestId("ceiling-cloud-pill")).not.toBeInTheDocument();
 
     rerender(
       <CeilingSkyLines
@@ -251,8 +334,8 @@ describe("CeilingSkyLines", () => {
         redLimitFt={1500}
       />,
     );
-    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
-    expect(screen.getByTestId("ceiling-cloud-pill")).not.toHaveTextContent(/CAVOK/);
+    expect(screen.getByRole("img", { name: /^Ceiling unavailable/ })).toBeInTheDocument();
+    expect(screen.queryByTestId("ceiling-cloud-pill")).not.toBeInTheDocument();
 
     rerender(
       <CeilingSkyLines
@@ -303,7 +386,7 @@ describe("CeilingSkyLines", () => {
         redLimitFt={1500}
       />,
     );
-    expect(screen.getByTestId("ceiling-cloud-pill")).toHaveTextContent("Ceiling unavailable");
+    expect(screen.getByRole("img", { name: /^Ceiling unavailable/ })).toBeInTheDocument();
   });
 
   test("displays 0 ft instead of negative ceiling_at_field_ft when ceilingDisplayFt is 0", () => {

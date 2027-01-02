@@ -18,7 +18,6 @@ interface CeilingSkyLinesProps {
   tafTrendLabel?: string | null;
   tafTrendRating?: Rating | null;
   isTafTrendEnded?: boolean;
-  windowLabel?: string | null;
   sourceLabel?: string | null;
   className?: string;
 }
@@ -30,6 +29,8 @@ const CARD_WIDTH = VIEW_WIDTH - 4;
 const CARD_HEIGHT = 151;
 const PERSONAL_LINE_Y = 76;
 const RED_LINE_Y = 123;
+// a longer text does not fit the drawing with the cloud group in front
+const MAX_PILL_TEXT = 46;
 
 type Tone = Rating | "ended";
 
@@ -100,7 +101,6 @@ export function CeilingSkyLines({
   tafTrendLabel = null,
   tafTrendRating = null,
   isTafTrendEnded = false,
-  windowLabel = null,
   sourceLabel = null,
   className,
 }: CeilingSkyLinesProps) {
@@ -118,12 +118,24 @@ export function CeilingSkyLines({
   const normalizedCloudLabel = trimmedCloudLabel?.toUpperCase() ?? null;
   const isCavok = normalizedCloudLabel === "CAVOK";
 
-  let primaryText: string;
-  if (resolvedState === "measured" && displayCeilingFt !== null) {
-    const prefix = trimmedCloudLabel ? `${trimmedCloudLabel} · ` : "";
-    primaryText = isElevationAdjusted
-      ? `${prefix}${formatFeet(displayCeilingFt)} field (${formatFeet(baseStationFt)} stn)`
-      : `${prefix}${formatFeet(displayCeilingFt)}`;
+  // a height beside an unreadable group was measured all the same
+  const heightFt =
+    resolvedState === "measured" || resolvedState === "unreadable" ? displayCeilingFt : null;
+
+  // without a height nothing is drawn in the bands, which would place the ceiling
+  let primaryText: string | null = null;
+  // a CB or TCU group which does not fit the pill is said below the bands
+  let cloudBelow: string | null = null;
+  if (heightFt !== null) {
+    const height = isElevationAdjusted
+      ? `${formatFeet(heightFt)} field (${formatFeet(baseStationFt)} stn)`
+      : formatFeet(heightFt);
+    const text = resolvedState === "unreadable" ? `${height}, group unreadable` : height;
+    const labeled = trimmedCloudLabel ? `${trimmedCloudLabel} · ${text}` : text;
+    primaryText = labeled.length > MAX_PILL_TEXT ? text : labeled;
+    if (primaryText === text && /(CB|TCU)$/.test(normalizedCloudLabel ?? "")) {
+      cloudBelow = trimmedCloudLabel;
+    }
   } else if (resolvedState === "no_ceiling") {
     if (isCavok) {
       primaryText = "CAVOK · No ceiling reported";
@@ -132,16 +144,10 @@ export function CeilingSkyLines({
     } else {
       primaryText = "No ceiling reported";
     }
-  } else {
-    primaryText = "Ceiling unavailable";
   }
 
-  const pillY = resolvePillY(
-    resolvedState === "measured" ? displayCeilingFt : null,
-    personalLimitFt,
-    redLimitFt,
-  );
-  const pillWidth = Math.min(312, Math.max(150, primaryText.length * 6.8 + 24));
+  const pillY = resolvePillY(heightFt, personalLimitFt, redLimitFt);
+  const pillWidth = Math.min(CARD_WIDTH, Math.max(150, (primaryText?.length ?? 0) * 6.8 + 24));
   const pillX = (VIEW_WIDTH - pillWidth) / 2;
 
   const tone: Tone = endedGreen === "was GREEN" ? "ended" : rating;
@@ -153,7 +159,8 @@ export function CeilingSkyLines({
   const trendPillY = pillY < 45 ? 40 : 16;
 
   const ariaParts = [
-    `Ceiling ${primaryText}`,
+    primaryText === null ? "Ceiling unavailable" : `Ceiling ${primaryText}`,
+    cloudBelow,
     endedGreen,
     personalLimitFt !== null ? `personal limit ${formatFeet(personalLimitFt)}` : null,
     redLimitFt !== null ? `legal RED ${formatFeet(redLimitFt)}` : null,
@@ -214,27 +221,29 @@ export function CeilingSkyLines({
         </>
       ) : null}
 
-      <g data-testid="ceiling-cloud-pill">
-        <rect
-          x={pillX.toFixed(1)}
-          y={pillY}
-          width={pillWidth.toFixed(1)}
-          height={22}
-          rx={11}
-          fill={PILL_FILL[tone]}
-          stroke={PILL_STROKE[tone]}
-          strokeWidth="1.5"
-          strokeDasharray={tone === "unknown" || tone === "ended" ? "4 3" : undefined}
-        />
-        <text
-          x={VIEW_WIDTH / 2}
-          y={pillY + 15}
-          textAnchor="middle"
-          className={PILL_TEXT_CLASS[tone]}
-        >
-          {primaryText}
-        </text>
-      </g>
+      {primaryText !== null ? (
+        <g data-testid="ceiling-cloud-pill">
+          <rect
+            x={pillX.toFixed(1)}
+            y={pillY}
+            width={pillWidth.toFixed(1)}
+            height={22}
+            rx={11}
+            fill={PILL_FILL[tone]}
+            stroke={PILL_STROKE[tone]}
+            strokeWidth="1.5"
+            strokeDasharray={tone === "unknown" || tone === "ended" ? "4 3" : undefined}
+          />
+          <text
+            x={VIEW_WIDTH / 2}
+            y={pillY + 15}
+            textAnchor="middle"
+            className={PILL_TEXT_CLASS[tone]}
+          >
+            {primaryText}
+          </text>
+        </g>
+      ) : null}
 
       {tafTrendLabel ? (
         <g data-testid="ceiling-taf-trend-pill">
@@ -260,9 +269,9 @@ export function CeilingSkyLines({
         </g>
       ) : null}
 
-      {windowLabel ? (
+      {primaryText === null || cloudBelow ? (
         <text x={8} y={175} className="aviation-svg-label">
-          {windowLabel}
+          {cloudBelow ?? "Ceiling unavailable"}
         </text>
       ) : null}
       {sourceLabel ? (
