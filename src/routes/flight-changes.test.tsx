@@ -1337,6 +1337,28 @@ describe("a flight which was not changed", () => {
 });
 
 describe("the further messages of the dialog", () => {
+  test("shows a refused save above the buttons and moves to the field to correct", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const server = serve(routeFlight());
+    server.answer = () =>
+      jsonResponse(
+        {
+          message: "validation failed",
+          messages: [{ severity: "error", code: "x", field: "etd_utc", message: "of the backend" }],
+        },
+        422,
+      );
+    open();
+    await openDialog();
+    enter(within(dialog()).getByLabelText("Name"), "Evening hop");
+    await user().click(submit());
+
+    const alert = await within(dialog()).findByRole("alert");
+    expect(alert.closest('[data-slot="dialog-body"]')).toBeNull();
+    await waitFor(() => expect(dateField()).toHaveFocus());
+    expect(dateField()).toHaveAttribute("aria-invalid", "true");
+  });
+
   test("asks for another aircraft after an inactive one and reads them again", async () => {
     const server = serve(quickCheck());
     server.answer = () => {

@@ -6,6 +6,7 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -19,6 +20,7 @@ import {
   sessionExpiredFailure,
 } from "@/lib/api-client";
 import { isolate } from "@/lib/bidi";
+import { useIsOffline } from "@/lib/online";
 
 const SESSION_EXPIRED_MESSAGE =
   "Your session expired, so the flight was not deleted. Sign in again to delete it.";
@@ -82,6 +84,13 @@ export function DeleteFlightDialog({
   isSessionExpired = false,
   onConfirm,
 }: DeleteFlightDialogProps) {
+  const isOffline = useIsOffline();
+  const blockedReason = isSessionExpired
+    ? "Sign in again to delete this flight."
+    : isOffline
+      ? "Reconnect to delete this flight."
+      : null;
+
   return (
     <Dialog
       open={open}
@@ -117,22 +126,17 @@ export function DeleteFlightDialog({
         </DialogHeader>
 
         {/* the error of a refused delete says the same */}
-        {isSessionExpired && !isAlreadyDeleted && errorMessage !== SESSION_EXPIRED_MESSAGE ? (
+        {blockedReason && !isAlreadyDeleted && errorMessage !== SESSION_EXPIRED_MESSAGE ? (
           <DialogBody>
-            <p className="text-xs text-muted-foreground">Sign in again to delete this flight.</p>
+            <p className="text-xs text-muted-foreground">{blockedReason}</p>
           </DialogBody>
         ) : null}
 
         {errorMessage ? (
-          <DialogBody>
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-            >
-              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 wrap-anywhere">{errorMessage}</span>
-            </div>
-          </DialogBody>
+          <DialogError className="flex-row items-start text-xs">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 wrap-anywhere">{errorMessage}</span>
+          </DialogError>
         ) : null}
 
         <DialogFooter>
@@ -154,7 +158,7 @@ export function DeleteFlightDialog({
               <Button
                 type="button"
                 variant="destructive"
-                disabled={isPending || isSessionExpired}
+                disabled={isPending || blockedReason !== null}
                 onClick={onConfirm}
                 className="min-h-11"
               >

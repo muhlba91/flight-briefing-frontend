@@ -10,6 +10,7 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -47,6 +48,7 @@ import {
 } from "@/lib/query-keys";
 import { describeLimit, MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH } from "@/lib/text-limit";
 import { useLateFailure } from "@/lib/use-dialog-request";
+import { useRefusedField } from "@/lib/use-refused-field";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 const AERODROME_GONE =
@@ -246,6 +248,16 @@ export function EditFlightDialog({
   );
 }
 
+// the ids of the fields which the server names
+const FIELD_IDS = {
+  title: "flight-title",
+  description: "flight-description",
+  etd_utc: "departure-date",
+  registration_id: "flight-aircraft",
+  alternate_icao: "flight-alternate",
+  perf_options: "flight-cruise",
+};
+
 function EditFlightForm({
   flight,
   unsure,
@@ -274,6 +286,7 @@ function EditFlightForm({
   const [title, setTitle] = useState(initial.title);
   const [description, setDescription] = useState(initial.description);
   const briefing = useBriefingFields(flight, unsure);
+  useRefusedField(extractValidationMessages(error), FIELD_IDS);
 
   const patch: FlightPatch = { ...briefing.patch };
   // set back to a stored name from before the limit, which the backend would refuse, it is left out
@@ -358,15 +371,6 @@ function EditFlightForm({
                 ? "A new ETD, aircraft, alternate or cruise setting starts a new briefing. The current one and your mark no longer apply."
                 : null}
             </p>
-            {error ? (
-              <div
-                role="alert"
-                className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              >
-                <p className="font-semibold">{saveFlightFailureMessage(error, sent)}</p>
-                <MessageList messages={extractValidationMessages(error)} />
-              </div>
-            ) : null}
             {blockedReason ? (
               <p role="status" className="text-sm text-muted-foreground">
                 {blockedReason}
@@ -374,6 +378,12 @@ function EditFlightForm({
             ) : null}
           </FieldGroup>
         </DialogBody>
+        {error ? (
+          <DialogError>
+            <p className="font-semibold">{saveFlightFailureMessage(error, sent)}</p>
+            <MessageList messages={extractValidationMessages(error)} />
+          </DialogError>
+        ) : null}
         <DialogFooter>
           <Button
             type="button"

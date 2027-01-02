@@ -16,6 +16,8 @@ interface BeforeYouGoCardProps {
   isSessionExpired?: boolean;
   isRefreshing?: boolean;
   isRefreshDisabled?: boolean;
+  isRunActive?: boolean;
+  cooldownSeconds?: number | null;
   onRefresh?: () => void;
   className?: string;
 }
@@ -63,6 +65,8 @@ export function BeforeYouGoCard({
   isSessionExpired = false,
   isRefreshing = false,
   isRefreshDisabled = false,
+  isRunActive = false,
+  cooldownSeconds = null,
   onRefresh,
   className,
 }: BeforeYouGoCardProps) {
@@ -73,7 +77,11 @@ export function BeforeYouGoCard({
     ? "Offline: refreshing weather requires an internet connection."
     : isSessionExpired
       ? "Sign in again to refresh weather."
-      : null;
+      : isRunActive
+        ? "A check is already running."
+        : cooldownSeconds !== null
+          ? `Refresh is possible again in ${cooldownSeconds} s.`
+          : null;
 
   return (
     <section

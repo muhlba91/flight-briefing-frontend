@@ -14,7 +14,15 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
@@ -48,7 +56,7 @@ import {
   useQuickCheckSubmitState,
 } from "@/lib/flight-submit";
 import { formatCheckedWindow } from "@/lib/flights";
-import { focusAlertIfSafe } from "@/lib/focus";
+import { focusAlertIfSafe, isSafeToMoveFocus } from "@/lib/focus";
 import { aerodromeDetailQueryKey } from "@/lib/query-keys";
 import {
   ceilToWholeMinute,
@@ -58,6 +66,7 @@ import {
   splitIsoToUtcDateAndTime,
   type TimeDisplay,
 } from "@/lib/time";
+import { useRefusedField } from "@/lib/use-refused-field";
 import { useShownLoadError } from "@/lib/use-shown-load-error";
 
 const ICAO_PATTERN = /^[A-Z0-9]{4}$/;
@@ -145,6 +154,24 @@ interface QuickCheckFormProps {
   onSelectedIcaoChange?: (icao: string) => void;
 }
 
+// the ids of the fields which the server names
+const FIELD_IDS = {
+  target_aerodrome: "target-aerodrome",
+  etd_utc: "departure-date",
+  etd_before_min: "etd-before-min",
+  etd_after_min: "etd-after-min",
+  registration_id: "quick-check-aircraft",
+};
+
+// the values of the form which the server names
+const FIELD_NAMES = {
+  target_aerodrome: "targetAerodrome",
+  etd_utc: "departureDate",
+  etd_before_min: "etdBeforeMin",
+  etd_after_min: "etdAfterMin",
+  registration_id: "registrationId",
+} as const;
+
 export function QuickCheckForm({
   formRef,
   deviceNow,
@@ -182,9 +209,17 @@ export function QuickCheckForm({
   const submitStatusRef = useRef<HTMLDivElement | null>(null);
   const submitErrorRef = useRef<HTMLDivElement | null>(null);
   const wasPendingRef = useRef(false);
+  const focusAtSubmitRef = useRef<Element | null>(null);
 
   const isCreatePending = submitState.status === "pending";
   const effectiveSubmitError = localSubmitError ?? submitState.errorMessage;
+  // after a submit with Enter the focus is still on its field, from which the user did not move
+  const canMoveToRefused = useCallback(
+    () => isSafeToMoveFocus() || document.activeElement === focusAtSubmitRef.current,
+    [],
+  );
+  // before the effect which focuses the error, which then leaves the focus on the field
+  useRefusedField(submitState.refusals, FIELD_IDS, canMoveToRefused);
 
   useEffect(
     () =>
@@ -266,6 +301,7 @@ export function QuickCheckForm({
     setValue,
     setError,
     clearErrors,
+    getFieldState,
     formState: { errors },
   } = useForm<QuickCheckFormValues>({
     resolver: zodResolver(quickCheckSchema),
@@ -274,12 +310,45 @@ export function QuickCheckForm({
     resetOptions: { keepDirtyValues: true },
   });
 
+  // the server's reason stands at its field too, as the box above the button can be off the screen
+  useEffect(() => {
+    let shown: ReadonlyArray<(typeof FIELD_NAMES)[keyof typeof FIELD_NAMES]> = [];
+    const showRefusals = () => {
+      // an error of the form's own check may have taken its place
+      for (const name of shown) {
+        if (getFieldState(name).error?.type === "server") {
+          clearErrors(name);
+        }
+      }
+      const reasons = new Map<(typeof shown)[number], string[]>();
+      for (const { severity, field, message } of quickCheckSubmit.getState().refusals) {
+        if (severity === "error" && typeof field === "string" && field in FIELD_NAMES) {
+          const name = FIELD_NAMES[field as keyof typeof FIELD_NAMES];
+          reasons.set(name, [...(reasons.get(name) ?? []), message]);
+        }
+      }
+      for (const [name, messages] of reasons) {
+        setError(name, { type: "server", message: messages.join(" ") });
+      }
+      shown = [...reasons.keys()];
+    };
+    // also a refusal which came while the page was left
+    showRefusals();
+    return quickCheckSubmit.subscribe(showRefusals);
+  }, [setError, clearErrors, getFieldState]);
+
+  // what the server refused is not what the form says now
+  const handleEdit = () => {
+    focusAtSubmitRef.current = null;
+    setLocalSubmitError(null);
+    quickCheckSubmit.clearError();
+  };
+
   const handleSelectAerodrome = (icao: string) => {
     const upper = icao.toUpperCase();
     setValue("targetAerodrome", upper, { shouldDirty: true, shouldValidate: true });
     clearErrors("targetAerodrome");
-    setLocalSubmitError(null);
-    quickCheckSubmit.clearError();
+    handleEdit();
     onSelectedIcaoChange?.(upper);
   };
 
@@ -362,8 +431,7 @@ export function QuickCheckForm({
     const nextTime = `${pad2(nextNow.getUTCHours())}:${pad2(nextNow.getUTCMinutes())}`;
     setValue("departureDate", nextDate, { shouldDirty: true, shouldValidate: true });
     setValue("etdTimeUtc", nextTime, { shouldDirty: true, shouldValidate: true });
-    setLocalSubmitError(null);
-    quickCheckSubmit.clearError();
+    handleEdit();
   };
 
   useEffect(() => {
@@ -454,7 +522,18 @@ export function QuickCheckForm({
       aria-label="Create quick check"
       className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-card sm:p-5"
     >
-      <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
+      <form
+        onSubmit={(event) => {
+          // an Enter while a request runs sends nothing, and so does not count
+          if (!isCreatePending) {
+            focusAtSubmitRef.current = document.activeElement;
+          }
+          void onSubmit(event);
+        }}
+        onChange={handleEdit}
+        noValidate
+        className="flex flex-col gap-5"
+      >
         {defaultsFailure ? (
           <div
             role="alert"
@@ -491,6 +570,7 @@ export function QuickCheckForm({
                   maxLength={4}
                   autoCapitalize="characters"
                   aria-invalid={!!errors.targetAerodrome}
+                  aria-describedby={errors.targetAerodrome ? "target-aerodrome-error" : undefined}
                   className="min-h-11 font-mono uppercase"
                 />
               )}
@@ -499,7 +579,7 @@ export function QuickCheckForm({
               Enter an ICAO code or pick an aerodrome from recent fields or the reference list
               below.
             </FieldDescription>
-            <FieldError errors={[errors.targetAerodrome]} />
+            <FieldError id="target-aerodrome-error" errors={[errors.targetAerodrome]} />
           </Field>
 
           {recentChips.length > 0 ? (
@@ -594,9 +674,10 @@ export function QuickCheckForm({
                 <DepartureFields
                   date={date}
                   time={time}
-                  onPickDate={(picked) =>
-                    setValue("departureDate", picked, { shouldDirty: true, shouldValidate: true })
-                  }
+                  onPickDate={(picked) => {
+                    setValue("departureDate", picked, { shouldDirty: true, shouldValidate: true });
+                    handleEdit();
+                  }}
                   deviceNow={deviceNow}
                   timeDisplay={timeDisplay}
                   dateError={errors.departureDate}
@@ -621,14 +702,18 @@ export function QuickCheckForm({
                     max={1440}
                     step={5}
                     value={field.value}
-                    onValueChange={(value) => field.onChange(value)}
+                    onValueChange={(value) => {
+                      field.onChange(value);
+                      handleEdit();
+                    }}
                     onBlur={field.onBlur}
                     inputRef={field.ref}
                     aria-invalid={!!errors.etdBeforeMin}
+                    aria-describedby={errors.etdBeforeMin ? "etd-before-min-error" : undefined}
                   />
                 )}
               />
-              <FieldError errors={[errors.etdBeforeMin]} />
+              <FieldError id="etd-before-min-error" errors={[errors.etdBeforeMin]} />
             </Field>
 
             <Field data-invalid={!!errors.etdAfterMin}>
@@ -643,14 +728,18 @@ export function QuickCheckForm({
                     max={1440}
                     step={5}
                     value={field.value}
-                    onValueChange={(value) => field.onChange(value)}
+                    onValueChange={(value) => {
+                      field.onChange(value);
+                      handleEdit();
+                    }}
                     onBlur={field.onBlur}
                     inputRef={field.ref}
                     aria-invalid={!!errors.etdAfterMin}
+                    aria-describedby={errors.etdAfterMin ? "etd-after-min-error" : undefined}
                   />
                 )}
               />
-              <FieldError errors={[errors.etdAfterMin]} />
+              <FieldError id="etd-after-min-error" errors={[errors.etdAfterMin]} />
             </Field>
           </div>
 
@@ -685,8 +774,18 @@ export function QuickCheckForm({
           ) : null}
         </div>
 
-        <fieldset className="flex flex-col gap-2.5">
-          <legend className="text-sm font-medium text-foreground">Aircraft</legend>
+        <fieldset
+          id="quick-check-aircraft"
+          tabIndex={-1}
+          aria-describedby={errors.registrationId ? "quick-check-aircraft-error" : undefined}
+          aria-invalid={errors.registrationId ? true : undefined}
+          className="flex flex-col gap-2.5 rounded-lg focus:outline-2 focus:outline-ring aria-invalid:ring-3 aria-invalid:ring-destructive/20"
+        >
+          {/* floated, so that it stands inside the outline of the refused fieldset */}
+          <legend className="float-left w-full text-sm font-medium text-foreground">
+            Aircraft
+          </legend>
+          <FieldError id="quick-check-aircraft-error" errors={[errors.registrationId]} />
           {registrationsFailure ? (
             <div
               role="alert"
@@ -725,7 +824,8 @@ export function QuickCheckForm({
                   aria-pressed={selected}
                   onClick={() => {
                     setExplicitNoAircraft(false);
-                    setValue("registrationId", reg.id, { shouldDirty: true });
+                    setValue("registrationId", reg.id, { shouldDirty: true, shouldValidate: true });
+                    handleEdit();
                   }}
                   className={cn(
                     "inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
@@ -766,9 +866,8 @@ export function QuickCheckForm({
               onClick={() => {
                 setExplicitNoAircraft(true);
                 setLatchedRegistrationId(null);
-                setValue("registrationId", null, { shouldDirty: true });
-                setLocalSubmitError(null);
-                quickCheckSubmit.clearError();
+                setValue("registrationId", null, { shouldDirty: true, shouldValidate: true });
+                handleEdit();
               }}
               className={cn(
                 "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",

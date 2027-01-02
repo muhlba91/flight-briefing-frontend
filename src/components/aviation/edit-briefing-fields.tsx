@@ -313,17 +313,19 @@ export function useBriefingFields(flight: FlightDetail, unsure: FlightPatch) {
               text="This flight has no stored cruise settings. A change which starts a new briefing takes the preferred settings of its aircraft, else the default of its type."
             />
           ) : null}
-          <CruiseField
-            options={chosenCruise.options}
-            value={shownCruise}
-            flatKt={isSameAircraft ? initial.flatKt : null}
-            hint={
-              !isSameAircraft && !isOtherType && cruiseChoice === undefined
-                ? "Kept, as the aircraft is of the same type."
-                : "The default sets the times."
-            }
-            onChange={setCruiseChoice}
-          />
+          <div id="flight-cruise" className="rounded-lg focus:outline-2 focus:outline-ring">
+            <CruiseField
+              options={chosenCruise.options}
+              value={shownCruise}
+              flatKt={isSameAircraft ? initial.flatKt : null}
+              hint={
+                !isSameAircraft && !isOtherType && cruiseChoice === undefined
+                  ? "Kept, as the aircraft is of the same type."
+                  : "The default sets the times."
+              }
+              onChange={setCruiseChoice}
+            />
+          </div>
         </>
       ) : null}
       {initial.isRoute ? (

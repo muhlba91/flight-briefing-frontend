@@ -24,6 +24,7 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -54,6 +55,7 @@ import { isolate } from "@/lib/bidi";
 import { closeErrorToast } from "@/lib/error-toast";
 import { parseFiniteNumber } from "@/lib/numbers";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
+import { useRefusedField } from "@/lib/use-refused-field";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 function numberToInputString(value: number | null | undefined): string {
@@ -252,6 +254,20 @@ function lateSaveFailureMessage(error: unknown, name: string, isNew: boolean): s
   return `Could not save ${subject}. ${isNew ? "Add" : "Edit"} it again.`;
 }
 
+// the ids of the fields which the server names
+const TYPE_FIELD_IDS = {
+  code: "type-code",
+  name: "type-name",
+  "limitations.max_demonstrated_crosswind_kt": "type-xwind",
+  "limitations.mtow_kg": "type-mtow",
+  fuel: "type-total-fuel",
+  "fuel.total_l": "type-total-fuel",
+  "fuel.usable_l": "type-usable-fuel",
+  "fuel.unusable_l": "type-unusable-fuel",
+  "cruise_default.tas_kt": "type-cruise-tas",
+  "cruise_default.fuel_flow_l_h": "type-cruise-flow",
+};
+
 function AircraftTypeEditorForm({
   editing,
   onClose,
@@ -439,13 +455,10 @@ function AircraftTypeEditorForm({
   };
 
   useReportPending(mutation.isPending, onPendingChange);
+  useRefusedField(extractValidationMessages(mutation.error), TYPE_FIELD_IDS);
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      noValidate
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
-    >
+    <form onSubmit={handleSubmit} noValidate className="contents">
       <LockedFields isLocked={mutation.isPending}>
         <DialogBody className="flex flex-col gap-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -583,33 +596,29 @@ function AircraftTypeEditorForm({
           </div>
 
           <CompanionFieldsNotice dropped={previewTypeCompanions.dropped} />
-
-          {formError ? (
-            <div
-              role="alert"
-              className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            >
-              <p className="font-semibold wrap-anywhere">{formError}</p>
-              <MessageList messages={extractValidationMessages(mutation.error)} />
-              {showReloadLatest ? (
-                <div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      onReload();
-                      onClose();
-                    }}
-                    className="min-h-11 gap-1.5"
-                  >
-                    <RefreshCw className="size-4" aria-hidden="true" />
-                    <span>Reload latest</span>
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
         </DialogBody>
+        {formError ? (
+          <DialogError>
+            <p className="font-semibold wrap-anywhere">{formError}</p>
+            <MessageList messages={extractValidationMessages(mutation.error)} />
+            {showReloadLatest ? (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onReload();
+                    onClose();
+                  }}
+                  className="min-h-11 gap-1.5"
+                >
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  <span>Reload latest</span>
+                </Button>
+              </div>
+            ) : null}
+          </DialogError>
+        ) : null}
 
         <DialogFooter>
           <Button
@@ -733,6 +742,15 @@ function reconcileRegistrationWeightAndBalance(
 
   return { weightAndBalance: nextWb, dropped };
 }
+
+const REGISTRATION_FIELD_IDS = {
+  registration: "reg-callsign",
+  type_id: "reg-type",
+  "weight_and_balance.empty_mass_kg": "reg-empty-mass",
+  "weight_and_balance.empty_arm_m": "reg-empty-arm",
+  "weight_and_balance.weighing_date": "reg-weighing-date",
+  fuel_flow_factor_pct: "reg-fuel-factor",
+};
 
 function RegistrationEditorForm({
   editing,
@@ -918,13 +936,10 @@ function RegistrationEditorForm({
   };
 
   useReportPending(mutation.isPending, onPendingChange);
+  useRefusedField(extractValidationMessages(mutation.error), REGISTRATION_FIELD_IDS);
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      noValidate
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
-    >
+    <form onSubmit={handleSubmit} noValidate className="contents">
       <LockedFields isLocked={mutation.isPending}>
         <DialogBody className="flex flex-col gap-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1056,33 +1071,29 @@ function RegistrationEditorForm({
               Active registration (available in flight pickers)
             </FieldLabel>
           </Field>
-
-          {formError ? (
-            <div
-              role="alert"
-              className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-            >
-              <p className="font-semibold wrap-anywhere">{formError}</p>
-              <MessageList messages={extractValidationMessages(mutation.error)} />
-              {showReloadLatest ? (
-                <div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      onReload();
-                      onClose();
-                    }}
-                    className="min-h-11 gap-1.5"
-                  >
-                    <RefreshCw className="size-4" aria-hidden="true" />
-                    <span>Reload latest</span>
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
         </DialogBody>
+        {formError ? (
+          <DialogError>
+            <p className="font-semibold wrap-anywhere">{formError}</p>
+            <MessageList messages={extractValidationMessages(mutation.error)} />
+            {showReloadLatest ? (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    onReload();
+                    onClose();
+                  }}
+                  className="min-h-11 gap-1.5"
+                >
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  <span>Reload latest</span>
+                </Button>
+              </div>
+            ) : null}
+          </DialogError>
+        ) : null}
 
         <DialogFooter>
           <Button

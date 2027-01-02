@@ -827,6 +827,7 @@ describe("QuickCheckPage", () => {
       ).toBeInTheDocument();
     });
     expect(document.body.textContent).not.toContain("temporary delete failure");
+    expect(screen.getByRole("alert").closest('[data-slot="dialog-body"]')).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Delete Quick check: LZA1" }));
@@ -927,6 +928,186 @@ describe("QuickCheckPage", () => {
       expect(screen.getByText("Enter a value between 0 and 1440")).toBeInTheDocument();
     });
     expect(createCalled).toBe(false);
+  });
+
+  const refusalOf = (field: string) =>
+    jsonResponse(
+      {
+        message: "validation failed",
+        messages: [{ severity: "error", code: "x", field, message: "of the backend" }],
+      },
+      422,
+    );
+
+  // a filled form whose creation is answered by the given function
+  async function filledForm(create: () => Response | Promise<Response>) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        const url = new URL(req.url, window.location.origin);
+        if (url.pathname === "/api/me") return jsonResponse(makeMe());
+        if (url.pathname === "/api/aerodromes") return jsonResponse(makeAerodromes("ok"));
+        if (url.pathname === "/api/aerodromes/LZA1") return jsonResponse(SAMPLE_AERODROME_DETAIL);
+        if (url.pathname === "/api/quick-check/defaults") return jsonResponse(makeDefaults());
+        if (url.pathname === "/api/aircraft/registrations") {
+          return jsonResponse(makeRegistrations());
+        }
+        if (url.pathname === "/api/aircraft/types") return jsonResponse(SAMPLE_TYPES);
+        if (url.pathname === "/api/flights" && req.method === "GET") {
+          return jsonResponse(SAMPLE_FLIGHTS);
+        }
+        if (url.pathname === "/api/flights") return create();
+        return jsonResponse({ message: "not found" }, 404);
+      }),
+    });
+    renderQuickCheck();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run quick check" })).toBeEnabled();
+    });
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+    return user;
+  }
+
+  const run = () => screen.getByRole("button", { name: "Run quick check" });
+
+  test("moves to the field which the server refuses and says why there", async () => {
+    const user = await filledForm(() => refusalOf("etd_before_min"));
+
+    await user.click(run());
+
+    const field = screen.getByLabelText("Before ETD (min)");
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription("of the backend");
+
+    await user.type(field, "5");
+
+    await waitFor(() => expect(field).not.toHaveAccessibleDescription());
+  });
+
+  test.each([
+    ["target_aerodrome", "Target aerodrome (ICAO)"],
+    ["etd_utc", "Departure date (UTC)"],
+    ["etd_after_min", "After ETD (min)"],
+  ])("says at the field why %s is refused, until the request changes", async (name, label) => {
+    const user = await filledForm(() => refusalOf(name));
+
+    await user.click(run());
+
+    const field = screen.getByLabelText(label);
+    await waitFor(() => expect(field).toHaveAccessibleDescription(/of the backend/));
+
+    await user.click(screen.getByRole("button", { name: "LZA1" }));
+
+    await waitFor(() => expect(field).not.toHaveAccessibleDescription(/of the backend/));
+  });
+
+  test("moves to the refused field after a submit with Enter", async () => {
+    const user = await filledForm(() => refusalOf("etd_before_min"));
+
+    await user.type(screen.getByLabelText("After ETD (min)"), "{Enter}");
+
+    const field = screen.getByLabelText("Before ETD (min)");
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("leaves the focus where the user went while the server was asked", async () => {
+    let answer: (response: Response) => void = () => {};
+    const user = await filledForm(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await user.type(screen.getByLabelText("After ETD (min)"), "{Enter}");
+    const other = screen.getByLabelText("Target aerodrome (ICAO)");
+    await user.click(other);
+
+    await act(async () => answer(refusalOf("etd_before_min")));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Before ETD (min)")).toHaveAccessibleDescription(
+        "of the backend",
+      ),
+    );
+    expect(other).toHaveFocus();
+  });
+
+  test("keeps the focus on the field which is typed in while the server is asked", async () => {
+    let answer: (response: Response) => void = () => {};
+    const create = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const user = await filledForm(create);
+    const typed = screen.getByLabelText("After ETD (min)");
+    await user.type(typed, "{Enter}");
+    await user.type(typed, "5{Enter}");
+
+    await act(async () => answer(refusalOf("etd_before_min")));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Before ETD (min)")).toHaveAccessibleDescription(
+        "of the backend",
+      ),
+    );
+    expect(typed).toHaveFocus();
+    expect(create).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    ["etd_utc", "ETD (UTC)", "Departure date (UTC)"],
+    ["etd_before_min", "Before ETD (min)", "Before ETD (min)"],
+    ["target_aerodrome", "Departure date (UTC)", "Target aerodrome (ICAO)"],
+  ])("drops the refusal of %s once %s is edited", async (name, edited, label) => {
+    const user = await filledForm(() => refusalOf(name));
+    await user.click(run());
+    const field = screen.getByLabelText(label);
+    await waitFor(() => expect(field).toHaveAccessibleDescription(/of the backend/));
+    const input = screen.getByLabelText<HTMLInputElement>(edited);
+
+    const value = { time: "23:45", date: "2026-12-30", text: "25" }[input.type] ?? "";
+    fireEvent.change(input, { target: { value } });
+
+    await waitFor(() => expect(field).not.toHaveAccessibleDescription(/of the backend/));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("drops the refusal of the aircraft once another one is picked", async () => {
+    const user = await filledForm(() => refusalOf("registration_id"));
+    await user.click(run());
+    const aircraft = screen.getByRole("group", { name: "Aircraft" });
+    await waitFor(() => expect(aircraft).toHaveAccessibleDescription("of the backend"));
+    const other = within(aircraft)
+      .getAllByRole("button", { pressed: false })
+      .find((button) => button.textContent !== "No aircraft");
+
+    await user.click(other as HTMLElement);
+
+    await waitFor(() => expect(aircraft).not.toHaveAccessibleDescription());
+    expect(aircraft).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("moves to the aircraft which the server refuses and says why there", async () => {
+    const user = await filledForm(() => refusalOf("registration_id"));
+
+    await user.click(run());
+
+    const aircraft = screen.getByRole("group", { name: "Aircraft" });
+    await waitFor(() => expect(aircraft).toHaveFocus());
+    expect(aircraft).toHaveAttribute("aria-invalid", "true");
+    expect(aircraft).toHaveAccessibleDescription("of the backend");
+
+    await user.click(screen.getByRole("button", { name: "No aircraft" }));
+
+    await waitFor(() => expect(aircraft).not.toHaveAccessibleDescription());
   });
 
   test("says in the form that the session had expired, and to sign in", async () => {

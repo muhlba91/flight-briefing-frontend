@@ -6,9 +6,9 @@ import type { DeleteTarget } from "@/components/profiles/aircraft-status";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -153,29 +153,24 @@ function DeleteAircraftDialogBody({
       </DialogHeader>
 
       {deleteError ? (
-        <DialogBody>
-          <div
-            role="alert"
-            className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-          >
-            <div className="flex items-start gap-2 font-semibold">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 wrap-anywhere">{deleteError}</span>
-            </div>
-            {blockingRegistrations.length > 0 ? (
-              <div className="pl-6 text-xs">
-                <p className="font-medium">Delete these registrations first:</p>
-                <ul className="mt-1 list-disc pl-4 font-mono">
-                  {blockingRegistrations.map((regName) => (
-                    <li key={regName} dir="auto" className="wrap-anywhere">
-                      {regName}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
+        <DialogError>
+          <div className="flex items-start gap-2 font-semibold">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 wrap-anywhere">{deleteError}</span>
           </div>
-        </DialogBody>
+          {blockingRegistrations.length > 0 ? (
+            <div className="pl-6 text-xs">
+              <p className="font-medium">Delete these registrations first:</p>
+              <ul className="mt-1 list-disc pl-4 font-mono">
+                {blockingRegistrations.map((regName) => (
+                  <li key={regName} dir="auto" className="wrap-anywhere">
+                    {regName}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </DialogError>
       ) : null}
 
       <DialogFooter>

@@ -533,6 +533,37 @@ describe("the flight page", () => {
     );
   });
 
+  test("moves to the cruise settings which the server refuses", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = await page({
+      patchRefusal: () =>
+        jsonResponse(
+          {
+            message: "no",
+            messages: [
+              {
+                severity: "error",
+                code: "unknown_cruise_setting",
+                field: "perf_options",
+                message: "of the backend",
+              },
+            ],
+          },
+          422,
+        ),
+    });
+    await dialog(view);
+    await change(view);
+    await view.user.click(box(/Economy/));
+    await view.user.click(within(cruise()).getByRole("button", { name: "Done" }));
+
+    await save(view);
+
+    const button = within(cruise()).getByRole("button", { name: "Change" });
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(button).toHaveAttribute("aria-invalid", "true");
+  });
+
   test("asks for the settings of the aircraft with everything unticked", async () => {
     const view = await page();
     await dialog(view);
@@ -855,7 +886,11 @@ describe("the aircraft", () => {
     await view.user.click(within(dialog).getByRole("checkbox", { name: /fast/ }));
     await view.user.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("unknown_cruise_setting");
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("unknown_cruise_setting");
+    expect(alert.closest('[data-slot="dialog-body"]')).toBeNull();
+    const [first] = within(dialog).getAllByRole("checkbox");
+    await waitFor(() => expect(first).toHaveFocus());
   });
 
   const refusedSave = (code: string) => () =>

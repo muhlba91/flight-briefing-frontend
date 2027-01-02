@@ -185,3 +185,34 @@ test("shows Connection dropped wording when connection drops mid-Mark and mid-Un
 
   await context.setOffline(false);
 });
+
+test("shows a refused field of the phone below the header, with the reason", async ({
+  page,
+  expectedErrors,
+}) => {
+  expectedErrors.push(/status of 422/, /failed to create the quick check/);
+  await page.setViewportSize({ width: 375, height: 640 });
+  const reason = "The server says why this is refused.";
+  await page.route("**/api/flights", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 422,
+          json: {
+            message: "validation failed",
+            messages: [{ severity: "error", code: "x", field: "etd_before_min", message: reason }],
+          },
+        })
+      : route.fallback(),
+  );
+  await page.goto("/quick-check");
+  await page.getByLabel("Target aerodrome (ICAO)").fill("LZA1");
+  await page.getByRole("button", { name: "Run quick check" }).click();
+
+  const field = page.getByLabel("Before ETD (min)");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAccessibleDescription(reason);
+  const header = await page.getByRole("banner").boundingBox();
+  await expect
+    .poll(async () => (await field.boundingBox())?.y)
+    .toBeGreaterThanOrEqual((header?.y ?? 0) + (header?.height ?? 0));
+});

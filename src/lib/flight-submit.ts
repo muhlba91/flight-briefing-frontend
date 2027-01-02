@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
-import { type CreateFlightRequest, createFlight } from "@/api";
+import { type CreateFlightRequest, createFlight, type PlausibilityMessage } from "@/api";
 import {
   describeQueueFull,
   explainErrorCode,
@@ -39,6 +39,8 @@ interface FlightSubmitState {
   createdFlightTitle: string | null;
   errorKind: FlightSubmitErrorKind | null;
   errorMessage: string | null;
+  // what the server said, by field
+  refusals: readonly PlausibilityMessage[];
   reconnectedAfterOfflineAbort: boolean;
 }
 
@@ -75,6 +77,7 @@ const IDLE_STATE: FlightSubmitState = {
   createdFlightTitle: null,
   errorKind: null,
   errorMessage: null,
+  refusals: [],
   reconnectedAfterOfflineAbort: false,
 };
 
@@ -222,6 +225,7 @@ export function createFlightSubmit() {
       createdFlightTitle: null,
       errorKind: null,
       errorMessage: null,
+      refusals: [],
       reconnectedAfterOfflineAbort: false,
     });
 
@@ -248,6 +252,7 @@ export function createFlightSubmit() {
           createdFlightTitle: formatFlightTitle(created),
           errorKind: null,
           errorMessage: null,
+          refusals: [],
           reconnectedAfterOfflineAbort: false,
         };
         if (views.size === 0) {
@@ -267,8 +272,9 @@ export function createFlightSubmit() {
           status: FlightSubmitStatus,
           errorKind: FlightSubmitErrorKind,
           errorMessage: string,
+          refusals = IDLE_STATE.refusals,
         ) => {
-          setState({ ...IDLE_STATE, status, icao, etdUtc, errorKind, errorMessage });
+          setState({ ...IDLE_STATE, status, icao, etdUtc, errorKind, errorMessage, refusals });
           if (views.size === 0) {
             request.onLateFailure?.(errorMessage);
           }
@@ -292,6 +298,7 @@ export function createFlightSubmit() {
             "failed",
             "validation",
             request.describeRefusal(error) ?? messages.map((item) => item.message).join(" "),
+            messages,
           );
           return;
         }

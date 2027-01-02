@@ -22,6 +22,7 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -560,39 +561,36 @@ function ConfirmAircraftDialogBody({
             </div>
           )}
         </section>
-
-        {confirmError ? (
-          <div
-            role="alert"
-            className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-          >
-            <p className="font-semibold wrap-anywhere">{confirmError}</p>
-            {isConflict ? (
-              <div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    onReload();
-                    onClose();
-                  }}
-                  className="min-h-11 gap-1.5"
-                >
-                  <RefreshCw className="size-4" aria-hidden="true" />
-                  <span>Reload latest</span>
-                </Button>
-              </div>
-            ) : null}
-            {isDeleted ? (
-              <div>
-                <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
-                  Close
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
       </DialogBody>
+
+      {confirmError ? (
+        <DialogError>
+          <p className="font-semibold wrap-anywhere">{confirmError}</p>
+          {isConflict ? (
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  onReload();
+                  onClose();
+                }}
+                className="min-h-11 gap-1.5"
+              >
+                <RefreshCw className="size-4" aria-hidden="true" />
+                <span>Reload latest</span>
+              </Button>
+            </div>
+          ) : null}
+          {isDeleted ? (
+            <div>
+              <Button type="button" variant="outline" onClick={onClose} className="min-h-11">
+                Close
+              </Button>
+            </div>
+          ) : null}
+        </DialogError>
+      ) : null}
 
       <DialogFooter>
         <Button

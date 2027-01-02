@@ -16,6 +16,7 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogError,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -40,6 +41,7 @@ import {
 } from "@/lib/cruise-settings";
 import { closeErrorToast, showSessionToast } from "@/lib/error-toast";
 import { useLateFailure, useReportPending } from "@/lib/use-dialog-request";
+import { useRefusedField } from "@/lib/use-refused-field";
 import { useSessionMutation } from "@/lib/use-session-mutation";
 
 const TOAST_ID = "save:cruise";
@@ -97,6 +99,8 @@ export function CruiseDialog({
   );
 }
 
+const FIELD_IDS = { perf_options: "cruise-choice" };
+
 function CruiseDialogBody({
   registration,
   type,
@@ -142,6 +146,7 @@ function CruiseDialogBody({
     },
   });
   useReportPending(mutation.isPending, onPendingChange);
+  useRefusedField(extractValidationMessages(mutation.error), FIELD_IDS);
 
   const options = cruiseOptions(type);
   const value = choice === undefined ? registration.preferred_perf_options : choice;
@@ -177,21 +182,20 @@ function CruiseDialogBody({
                 }
               />
             )}
-            <CruiseChecklist options={options} value={value} onChange={setChoice} />
-            {mutation.error ? (
-              <div
-                role="alert"
-                className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              >
-                <p className="font-semibold">
-                  {isGone(mutation.error)
-                    ? noLongerExists("This aircraft", "nothing was saved")
-                    : saveFailureMessage(mutation.error, "Could not save the cruise settings.")}
-                </p>
-                <MessageList messages={extractValidationMessages(mutation.error)} />
-              </div>
-            ) : null}
+            <div id="cruise-choice">
+              <CruiseChecklist options={options} value={value} onChange={setChoice} />
+            </div>
           </DialogBody>
+          {mutation.error ? (
+            <DialogError>
+              <p className="font-semibold">
+                {isGone(mutation.error)
+                  ? noLongerExists("This aircraft", "nothing was saved")
+                  : saveFailureMessage(mutation.error, "Could not save the cruise settings.")}
+              </p>
+              <MessageList messages={extractValidationMessages(mutation.error)} />
+            </DialogError>
+          ) : null}
           <DialogFooter>
             <Button
               type="button"
