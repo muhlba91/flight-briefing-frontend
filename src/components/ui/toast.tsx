@@ -113,7 +113,7 @@ function ToastAction({
 function ToastClose({
   className,
   children,
-  render = <Button variant="ghost" size="icon-sm" />,
+  render = <Button variant="ghost" size="icon-sm" className="-m-2 size-11" />,
   ...props
 }: ToastPrimitive.Close.Props) {
   return (
@@ -124,10 +124,7 @@ function ToastClose({
       // it is closed, so screen readers must find the button also by touch
       aria-hidden={false}
       render={render}
-      className={cn(
-        "relative shrink-0 text-muted-foreground after:absolute after:-inset-2 after:content-[''] hover:text-foreground",
-        className,
-      )}
+      className={cn("shrink-0 text-muted-foreground hover:text-foreground", className)}
       {...props}
     >
       {children ?? <XIcon aria-hidden="true" />}

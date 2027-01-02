@@ -30,6 +30,8 @@ describe("RatingChip", () => {
     expect(judgementChips).toHaveLength(2);
     expect(judgementChips[0]).not.toHaveAttribute("data-exceeds-red");
     expect(judgementChips[1]).toHaveAttribute("data-exceeds-red", "true");
+    expect(judgementChips[0]).not.toHaveTextContent("exceeds RED limit");
+    expect(judgementChips[1]).toHaveTextContent("exceeds RED limit");
     expect(judgementChips[1].querySelector("svg")).not.toBeNull();
     expect(screen.getByText("◆ PURPLE · stale")).toBeInTheDocument();
     expect(screen.getByText("? UNKNOWN")).toBeInTheDocument();
@@ -75,15 +77,21 @@ describe("DirectionChip", () => {
       .getByTestId("purple-compact")
       .querySelector('[data-slot="direction-chip"]');
 
-    expect(amberHero).toHaveAttribute("aria-label", "AMBER, judgement needed");
+    expect(amberHero).toHaveAttribute("aria-label", "AMBER, judgement needed, exceeds RED limit");
     expect(amberHero).toHaveTextContent("▲ AMBERjudgement");
     expect(amberHero?.querySelector("svg")).not.toBeNull();
-    expect(amberCompact).toHaveAttribute("aria-label", "AMBER, judgement needed");
+    expect(amberCompact).toHaveAttribute(
+      "aria-label",
+      "AMBER, judgement needed, exceeds RED limit",
+    );
     expect(amberCompact).toHaveTextContent("▲ AMBER");
     expect(amberCompact?.querySelector("svg")).not.toBeNull();
-    expect(purpleHero).toHaveAttribute("aria-label", "PURPLE, judgement needed");
+    expect(purpleHero).toHaveAttribute("aria-label", "PURPLE, judgement needed, exceeds RED limit");
     expect(purpleHero).toHaveTextContent("◆ PURPLEjudgement");
-    expect(purpleCompact).toHaveAttribute("aria-label", "PURPLE, judgement needed");
+    expect(purpleCompact).toHaveAttribute(
+      "aria-label",
+      "PURPLE, judgement needed, exceeds RED limit",
+    );
     expect(purpleCompact).toHaveTextContent("◆ PURPLE");
     expect(container.textContent).not.toContain("\u26a0");
     expect(container.textContent).not.toContain("\u2502");
