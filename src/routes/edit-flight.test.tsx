@@ -48,6 +48,7 @@ function makeFlight(overrides?: Partial<FlightDetail>): FlightDetail {
       id: "00000000-0000-4000-8000-000000000801",
       created_at: "2026-12-26T09:05:00Z",
       trigger: "create",
+      checked_in_time: false,
       overall: { rating: "amber" },
       auto_direction: { rating: "amber" },
       inputs_status: { degraded_checks: 0, missing_inputs: [], later_phase_count: 0, summary: "" },

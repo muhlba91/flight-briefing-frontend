@@ -16,6 +16,7 @@ import type {
 import {
   type EffectiveDirection,
   type EffectiveRating,
+  earliestWeatherEnd,
   getEffectiveAutoDirection,
   getEffectiveFindingRating,
   hasGreenAerodromeWithoutCheck,
@@ -152,6 +153,11 @@ export interface EffectiveSummaryDirection {
   hasExceedsRed: boolean;
   isStale: boolean;
   isClockBehind: boolean;
+  isExpired: boolean;
+  isCheckedInTime: boolean;
+  isEndUnknown: boolean;
+  // the end of the weather data of the briefing once it has passed, else null
+  expiredAt: string | null;
 }
 
 // the notice that it takes longer, from `enqueued_at` on the server's clock; it changes no rating
@@ -405,8 +411,9 @@ export function resolveEffectiveFindingRating(
   finding: Finding,
   deviceNow: Date,
   forceStale = false,
+  isCheckedInTime = false,
 ): EffectiveRating {
-  return getEffectiveFindingRating(finding, deviceNow, forceStale);
+  return getEffectiveFindingRating(finding, deviceNow, forceStale, isCheckedInTime);
 }
 
 export function resolveFlightTrust({
@@ -464,7 +471,7 @@ export function resolveFlightTrust({
     const checkFindings = snapshot.findings.filter((finding) => finding.kind === "check");
     const evaluated = checkFindings.map((finding) => ({
       finding,
-      effective: resolveEffectiveFindingRating(finding, deviceNow, false),
+      effective: resolveEffectiveFindingRating(finding, deviceNow, false, snapshot.checked_in_time),
     }));
     const anyGreenStale = evaluated.some(
       ({ finding, effective }) =>
@@ -480,15 +487,15 @@ export function resolveFlightTrust({
     isStale = anyFindingStale || hasNoGreenCheck;
     greenBlockedByStaleness = anyGreenStale || hasNoGreenCheck;
   } else if (!forceStale && summary) {
-    const end = summary.earliest_green_stale_at;
-    // a GREEN without an end is stale, one which cannot be read too
-    const isEnded = end
-      ? !(latestNowMs(nowMs) < Date.parse(end))
-      : summary.auto_direction?.rating === "green";
-    if (isEnded) {
-      isStale = true;
-      greenBlockedByStaleness = true;
-    }
+    const end = summary.earliest_stale_at;
+    const isGreen = summary.auto_direction?.rating === "green";
+    // an end which cannot be read has passed
+    const isPassed = Boolean(end) && !(latestNowMs(nowMs) < Date.parse(end ?? ""));
+    // a GREEN without a known end is not known to hold at any time
+    isStale = isPassed || isUnknownEnd(end) || (isGreen && !end);
+    greenBlockedByStaleness =
+      isGreen &&
+      (!end || (isPassed && (!summary.checked_in_time || Number.isNaN(Date.parse(end)))));
   }
 
   let bannerMode: TrustBannerMode = "none";
@@ -612,7 +619,12 @@ export function resolveEffectiveAutoDirection(
   const checkFindings = snapshot.findings.filter((finding) => finding.kind === "check");
   const evaluated = checkFindings.map((finding) => ({
     finding,
-    effective: resolveEffectiveFindingRating(finding, deviceNow, trust.forceStale),
+    effective: resolveEffectiveFindingRating(
+      finding,
+      deviceNow,
+      trust.forceStale,
+      snapshot.checked_in_time,
+    ),
   }));
   const direction = getEffectiveAutoDirection(snapshot.auto_direction, evaluated, trust.forceStale);
   if (!hasGreenAerodromeWithoutCheck(snapshot)) {
@@ -620,16 +632,18 @@ export function resolveEffectiveAutoDirection(
   }
   // nothing says how long that GREEN holds: the whole is stale, and only a GREEN changes its rating
   return direction.rating === "green"
-    ? { rating: "purple", subType: "stale", isStale: true }
-    : { ...direction, isStale: true };
+    ? { rating: "purple", subType: "stale", isStale: true, isExpired: true }
+    : { ...direction, isStale: true, isExpired: true };
 }
+
+const WAS_GREEN = "was GREEN";
 
 function formatEffectiveRatingLabel(effective: {
   rating: string | null;
   subType: string | null;
 }): string {
   if (effective.rating === "purple" && effective.subType === "stale") {
-    return "PURPLE · stale";
+    return WAS_GREEN;
   }
   if (effective.rating === "purple" && effective.subType) {
     return `PURPLE · ${effective.subType}`;
@@ -651,7 +665,7 @@ export function resolveEffectiveChangeTo(
     if (effectiveDirection.rating !== "green") {
       return formatEffectiveRatingLabel(effectiveDirection);
     }
-    return forceStale ? "PURPLE · stale" : change.to;
+    return forceStale ? WAS_GREEN : change.to;
   }
 
   if (change.check_code) {
@@ -666,12 +680,12 @@ export function resolveEffectiveChangeTo(
       if (matched.effective.rating !== "green") {
         return formatEffectiveRatingLabel(matched.effective);
       }
-      return forceStale ? "PURPLE · stale" : change.to;
+      return forceStale ? WAS_GREEN : change.to;
     }
   }
 
   if (forceStale || effectiveDirection.isStale) {
-    return "PURPLE · stale";
+    return WAS_GREEN;
   }
 
   return change.to;
@@ -686,6 +700,11 @@ interface SummaryOptions {
   isOffline?: boolean;
   isSessionExpired?: boolean;
   isInDoubt?: boolean;
+}
+
+// a listed end which is missing or cannot be read, unlike null, which says that there is none
+function isUnknownEnd(end: string | null | undefined): boolean {
+  return end !== null && Number.isNaN(Date.parse(end ?? ""));
 }
 
 // one resolution for both, so that a list row's label and chip cannot disagree
@@ -719,11 +738,23 @@ export function resolveSummaryTrust(
 
   const degradeGreenToStale = trust.forceStale || Boolean(options?.forceStale);
 
+  const isEndUnknown = !cachedSnapshot && isUnknownEnd(flight.earliest_stale_at);
+  const end = cachedSnapshot
+    ? (earliestWeatherEnd(cachedSnapshot.findings)?.iso ?? null)
+    : isEndUnknown
+      ? null
+      : (flight.earliest_stale_at ?? null);
+  const expiredAt = end && !(latestNowMs(deviceNow.getTime()) < Date.parse(end)) ? end : null;
+  // a cached briefing and the list can be of different reads, so both have to say it
+  const isCheckedInTime = flight.checked_in_time && (cachedSnapshot?.checked_in_time ?? true);
+
   if (cachedSnapshot) {
     // as the flight page, so that the two cannot differ
-    const effective = resolveEffectiveAutoDirection(cachedSnapshot, deviceNow, {
-      forceStale: degradeGreenToStale,
-    });
+    const effective = resolveEffectiveAutoDirection(
+      { ...cachedSnapshot, checked_in_time: isCheckedInTime },
+      deviceNow,
+      { forceStale: degradeGreenToStale },
+    );
     const hasExceedsRed = cachedSnapshot.findings.some(
       (finding) => finding.kind === "check" && finding.exceeds_red,
     );
@@ -735,6 +766,10 @@ export function resolveSummaryTrust(
         hasExceedsRed,
         isStale: effective.isStale,
         isClockBehind: trust.isClockBehind,
+        isExpired: effective.isExpired,
+        isCheckedInTime,
+        isEndUnknown,
+        expiredAt,
       },
     };
   }
@@ -742,7 +777,8 @@ export function resolveSummaryTrust(
   const hasExceedsRed = Boolean(flight.has_exceeds_red);
   const isStale = degradeGreenToStale || trust.isStale;
 
-  const isDegraded = flight.auto_direction.rating === "green" && isStale;
+  const isDegraded =
+    flight.auto_direction.rating === "green" && (degradeGreenToStale || !trust.canShowGreen);
   return {
     trust,
     effective: {
@@ -751,6 +787,10 @@ export function resolveSummaryTrust(
       hasExceedsRed,
       isStale,
       isClockBehind: trust.isClockBehind,
+      isExpired: degradeGreenToStale || isEndUnknown || expiredAt !== null,
+      isCheckedInTime,
+      isEndUnknown,
+      expiredAt,
     },
   };
 }

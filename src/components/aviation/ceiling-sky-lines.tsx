@@ -2,8 +2,12 @@ import { cn } from "cn";
 
 import type { CeilingState, Rating } from "./types";
 
+// a "was GREEN" is drawn gray; an expired GREEN keeps its look and is only named
+export type EndedGreen = "was GREEN" | "expired";
+
 interface CeilingSkyLinesProps {
   rating: Rating;
+  endedGreen?: EndedGreen | null;
   ceilingState?: CeilingState | null;
   ceilingFieldFt?: number | null;
   ceilingDisplayFt?: number | null;
@@ -13,6 +17,7 @@ interface CeilingSkyLinesProps {
   redLimitFt?: number | null;
   tafTrendLabel?: string | null;
   tafTrendRating?: Rating | null;
+  isTafTrendEnded?: boolean;
   windowLabel?: string | null;
   sourceLabel?: string | null;
   className?: string;
@@ -26,7 +31,10 @@ const CARD_HEIGHT = 151;
 const PERSONAL_LINE_Y = 76;
 const RED_LINE_Y = 123;
 
-const PILL_FILL: Readonly<Record<Rating, string>> = {
+type Tone = Rating | "ended";
+
+const PILL_FILL: Readonly<Record<Tone, string>> = {
+  ended: "none",
   green: "var(--rating-green-tint)",
   amber: "var(--rating-amber-tint)",
   red: "var(--rating-red-tint)",
@@ -34,7 +42,8 @@ const PILL_FILL: Readonly<Record<Rating, string>> = {
   unknown: "var(--rating-unknown-bg)",
 };
 
-const PILL_STROKE: Readonly<Record<Rating, string>> = {
+const PILL_STROKE: Readonly<Record<Tone, string>> = {
+  ended: "var(--muted-foreground)",
   green: "var(--rating-green-border)",
   amber: "var(--rating-amber-border)",
   red: "var(--rating-red-border)",
@@ -42,7 +51,8 @@ const PILL_STROKE: Readonly<Record<Rating, string>> = {
   unknown: "var(--rating-unknown-border)",
 };
 
-const PILL_TEXT_CLASS: Readonly<Record<Rating, string>> = {
+const PILL_TEXT_CLASS: Readonly<Record<Tone, string>> = {
+  ended: "aviation-svg-pill-text aviation-svg-pill-ended",
   green: "aviation-svg-pill-text aviation-svg-pill-green",
   amber: "aviation-svg-pill-text aviation-svg-pill-amber",
   red: "aviation-svg-pill-text aviation-svg-pill-red",
@@ -79,6 +89,7 @@ function resolvePillY(
 
 export function CeilingSkyLines({
   rating,
+  endedGreen = null,
   ceilingState = null,
   ceilingFieldFt = null,
   ceilingDisplayFt = null,
@@ -88,6 +99,7 @@ export function CeilingSkyLines({
   redLimitFt = null,
   tafTrendLabel = null,
   tafTrendRating = null,
+  isTafTrendEnded = false,
   windowLabel = null,
   sourceLabel = null,
   className,
@@ -132,7 +144,8 @@ export function CeilingSkyLines({
   const pillWidth = Math.min(312, Math.max(150, primaryText.length * 6.8 + 24));
   const pillX = (VIEW_WIDTH - pillWidth) / 2;
 
-  const trendRating = tafTrendRating ?? "amber";
+  const tone: Tone = endedGreen === "was GREEN" ? "ended" : rating;
+  const trendTone: Tone = isTafTrendEnded ? "ended" : (tafTrendRating ?? "amber");
   const trendPillWidth = tafTrendLabel
     ? Math.min(180, Math.max(96, tafTrendLabel.length * 6.4 + 18))
     : 0;
@@ -141,6 +154,7 @@ export function CeilingSkyLines({
 
   const ariaParts = [
     `Ceiling ${primaryText}`,
+    endedGreen,
     personalLimitFt !== null ? `personal limit ${formatFeet(personalLimitFt)}` : null,
     redLimitFt !== null ? `legal RED ${formatFeet(redLimitFt)}` : null,
     tafTrendLabel ? `TAF trend ${tafTrendLabel}` : null,
@@ -207,16 +221,16 @@ export function CeilingSkyLines({
           width={pillWidth.toFixed(1)}
           height={22}
           rx={11}
-          fill={PILL_FILL[rating]}
-          stroke={PILL_STROKE[rating]}
+          fill={PILL_FILL[tone]}
+          stroke={PILL_STROKE[tone]}
           strokeWidth="1.5"
-          strokeDasharray={rating === "unknown" ? "4 3" : undefined}
+          strokeDasharray={tone === "unknown" || tone === "ended" ? "4 3" : undefined}
         />
         <text
           x={VIEW_WIDTH / 2}
           y={pillY + 15}
           textAnchor="middle"
-          className={PILL_TEXT_CLASS[rating]}
+          className={PILL_TEXT_CLASS[tone]}
         >
           {primaryText}
         </text>
@@ -230,8 +244,8 @@ export function CeilingSkyLines({
             width={trendPillWidth.toFixed(1)}
             height={20}
             rx={10}
-            fill={PILL_FILL[trendRating]}
-            stroke={PILL_STROKE[trendRating]}
+            fill={PILL_FILL[trendTone]}
+            stroke={PILL_STROKE[trendTone]}
             strokeWidth="1.25"
             strokeDasharray="3 2"
           />
@@ -239,7 +253,7 @@ export function CeilingSkyLines({
             x={(trendPillX + trendPillWidth / 2).toFixed(1)}
             y={trendPillY + 13.5}
             textAnchor="middle"
-            className={PILL_TEXT_CLASS[trendRating]}
+            className={PILL_TEXT_CLASS[trendTone]}
           >
             {tafTrendLabel}
           </text>

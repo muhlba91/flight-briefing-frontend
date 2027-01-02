@@ -5,6 +5,7 @@ import { resolveEffectiveFindingRating } from "@/lib/briefing-trust";
 import { formatDaylightEventTime, formatDaylightMargin, type TimeDisplay } from "@/lib/time";
 
 import { RatingChip } from "./rating-chip";
+import { isExpiredCheck } from "./staleness";
 import { type Finding, parseDaylightValues } from "./types";
 
 interface DaylightRowProps {
@@ -12,6 +13,7 @@ interface DaylightRowProps {
   deviceNow: Date;
   isClockBehind?: boolean;
   forceStale?: boolean;
+  isCheckedInTime?: boolean;
   isSelected?: boolean;
   timeDisplay?: TimeDisplay;
   onSelect?: (finding: Finding) => void;
@@ -23,12 +25,18 @@ export function DaylightRow({
   deviceNow,
   isClockBehind = false,
   forceStale = false,
+  isCheckedInTime = false,
   isSelected = false,
   timeDisplay = "utc",
   onSelect,
   className,
 }: DaylightRowProps) {
-  const effective = resolveEffectiveFindingRating(finding, deviceNow, isClockBehind || forceStale);
+  const effective = resolveEffectiveFindingRating(
+    finding,
+    deviceNow,
+    isClockBehind || forceStale,
+    isCheckedInTime,
+  );
   const parsed = parseDaylightValues(finding.values);
 
   const bcmt = formatDaylightEventTime(parsed.bcmtUtc, "morning", timeDisplay);
@@ -82,6 +90,7 @@ export function DaylightRow({
             rating={effective.rating}
             subType={effective.subType}
             exceedsRed={Boolean(finding.exceeds_red)}
+            expired={isExpiredCheck(finding, effective)}
           />
         ) : null}
         {onSelect ? (

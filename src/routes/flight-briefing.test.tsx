@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { BriefingSnapshotDetail, FlightDetail, MeResponse } from "@/api";
+import type { BriefingSnapshotDetail, Finding, FlightDetail, MeResponse } from "@/api";
 import { client } from "@/api/client.gen";
 import { ADVISORY_NOTICE } from "@/components/layout/app-shell";
 import { UNVERIFIED_AIRCRAFT_MESSAGE } from "@/components/profiles/unverified-banner";
@@ -12,7 +12,7 @@ import { Toaster, toast } from "@/components/ui/toast";
 import { resetRequestTimeoutMs, setRequestTimeoutMs } from "@/lib/api-client";
 import { AuthProvider } from "@/lib/auth";
 import { withoutReplaced } from "@/lib/briefing-runs";
-import { recordFlightOnlineFailure, resetBriefingTrustStore } from "@/lib/briefing-trust";
+import { resetBriefingTrustStore } from "@/lib/briefing-trust";
 import { createQueryClient } from "@/lib/query";
 import { flightDetailQueryKey } from "@/lib/query-keys";
 import { ThemeProvider } from "@/lib/theme";
@@ -57,6 +57,7 @@ function makeBaseSnapshot(overrides?: Partial<BriefingSnapshotDetail>): Briefing
     id: "00000000-0000-4000-8000-000000000801",
     created_at: "2026-12-26T09:05:00Z",
     trigger: "create",
+    checked_in_time: false,
     overall: { rating: "green" },
     auto_direction: { rating: "green" },
     inputs_status: {
@@ -475,7 +476,7 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
+    expect(summaryRating()).toHaveTextContent("was GREEN");
     expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
   });
 
@@ -553,8 +554,8 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(screen.getAllByText("▲ AMBER").length).toBeGreaterThan(0);
-    expect(screen.getByText("stale")).toBeInTheDocument();
-    expect(screen.getAllByText("◆ PURPLE · stale").length).toBeGreaterThan(0);
+    expect(document.querySelector('[data-rating="amber"][data-expired="true"]')).not.toBeNull();
+    expect(screen.getAllByText("was GREEN").length).toBeGreaterThan(0);
     expect(screen.getAllByText("● GREEN").length).toBeGreaterThan(0);
   });
 
@@ -887,7 +888,7 @@ describe("FlightBriefingPage", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(70 * 60_000);
     });
-    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
+    expect(summaryRating()).toHaveTextContent("was GREEN");
   });
 
   test("keeps briefing visible on session expiry, preserves Briefed at, and shows sign-in copy instead of offline copy", async () => {
@@ -1113,7 +1114,7 @@ describe("FlightBriefingPage", () => {
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(/device clock appears behind server time/i);
-    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
+    expect(summaryRating()).toHaveTextContent("was GREEN");
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
     expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
   });
@@ -1217,6 +1218,8 @@ describe("FlightBriefingPage", () => {
   });
 
   test("switches to Flight not found with zero GREEN when manual Refresh returns 404", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-26T09:10:00Z"));
     const user = userEvent.setup();
     let isDeleted = false;
 
@@ -1289,7 +1292,7 @@ describe("FlightBriefingPage", () => {
     });
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
     expect(screen.queryByText("● GREEN")).not.toBeInTheDocument();
-    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
+    expect(summaryRating()).toHaveTextContent("was GREEN");
   });
 
   test("downgrades Change since your mark target from GREEN to PURPLE stale under clock skew", async () => {
@@ -1334,8 +1337,8 @@ describe("FlightBriefingPage", () => {
     });
 
     const changeSection = screen.getByLabelText("Change since your mark");
-    expect(changeSection).toHaveTextContent("Overall direction: AMBER → PURPLE · stale");
-    expect(changeSection).toHaveTextContent("LZA1 visibility: AMBER → PURPLE · stale");
+    expect(changeSection).toHaveTextContent("Overall direction: AMBER → was GREEN");
+    expect(changeSection).toHaveTextContent("LZA1 visibility: AMBER → was GREEN");
     expect(changeSection).not.toHaveTextContent("→ GREEN");
   });
 
@@ -1408,7 +1411,7 @@ describe("FlightBriefingPage", () => {
 
     const changeSection = screen.getByLabelText("Change since your mark");
     expect(changeSection).toHaveTextContent("LZA1 visibility: AMBER → GREEN");
-    expect(changeSection).not.toHaveTextContent("PURPLE · stale");
+    expect(changeSection).not.toHaveTextContent("was GREEN");
   });
 
   test("refetches active flight query on reconnect and does not restore GREEN until refetch resolves", async () => {
@@ -2339,9 +2342,6 @@ describe("notes of a briefing", () => {
 });
 
 describe("a GREEN which ends 2 h before departure", () => {
-  const TITLE = "Was GREEN at 0700Z (0800 LT), based on the forecast.";
-  const DETAIL = "Departure is within 2 h: refresh for current observations.";
-
   async function renderAt(
     now: string,
     {
@@ -2389,69 +2389,34 @@ describe("a GREEN which ends 2 h before departure", () => {
   const card = (container: HTMLElement) =>
     container.querySelector('[data-slot="before-you-go-card"]');
 
-  test("says why directly below the header, also offline", async () => {
+  test("says when it expired and asks for a refresh, also offline", async () => {
     const { container } = await renderAt("2026-12-26T08:05:00Z");
-    const notice = screen.getByText(TITLE).closest('[data-slot="run-notice"]');
-    expect(notice).toHaveTextContent(DETAIL);
-    expect(notice?.previousElementSibling?.tagName).toBe("HEADER");
-    expect(screen.getAllByText(DETAIL)).toHaveLength(1);
-    // the weather was fetched 65 min ago, which is a hint of its own
-    expect(card(container)).toHaveTextContent("Oldest weather input fetched");
-    expect(card(container)).not.toHaveTextContent("passed its freshness window");
-    expect(summaryRating()).toHaveTextContent("◆ PURPLE · stale");
+
+    expect(summaryRating()).toHaveTextContent("was GREEN");
+    expect(screen.getByText("Expired 0800Z (0900 LT).")).toBeInTheDocument();
+    expect(screen.getByText("Refresh before departure.")).toBeInTheDocument();
+    expect(screen.queryByText(/^Was GREEN at/)).toBeNull();
+    expect(card(container)).toHaveTextContent("passed its freshness window");
 
     act(() => setOnline(false));
-    expect(screen.getByText(TITLE)).toBeInTheDocument();
+    expect(screen.getByText("Expired 0800Z (0900 LT).")).toBeInTheDocument();
   });
 
-  test("names the window which the server used", async () => {
-    await renderAt("2026-12-26T08:05:00Z", { etd: "2026-12-26T09:30:00Z" });
-    expect(
-      screen.getByText("Departure is within 1 h 30 min: refresh for current observations."),
-    ).toBeInTheDocument();
-  });
-
-  test("does not call the weather outdated when profiles changed as well", async () => {
-    const { container } = await renderAt("2026-12-26T08:05:00Z", { changed: ["personal_minima"] });
-    expect(screen.getByText("Your personal minima changed after this briefing.")).toBeVisible();
-    expect(card(container)).not.toHaveTextContent("passed its freshness window");
-  });
-
-  test("appears with the clock without moving the focus", async () => {
+  test("expires with the clock without moving the focus", async () => {
     await renderAt("2026-12-26T07:59:00Z");
     const refresh = screen.getByRole("button", { name: "Refresh" });
     refresh.focus();
-    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(screen.queryByText(/^Expired /)).toBeNull();
 
     await act(() => vi.advanceTimersByTimeAsync(90_000));
 
-    expect(screen.getByText(TITLE)).toBeInTheDocument();
+    expect(screen.getByText(/^Expired 0800Z/)).toBeInTheDocument();
     expect(document.activeElement).toBe(refresh);
   });
 
   test("goes by the clock of the server", async () => {
     await renderAt("2026-12-26T07:59:00Z", { serverAheadMs: 90_000 });
-    expect(screen.getByText(TITLE)).toBeInTheDocument();
-  });
-
-  test("names the date of a briefing which is not from today", async () => {
-    await renderAt("2026-12-26T08:05:00Z", { createdAt: "2026-12-25T23:00:00Z" });
-    expect(
-      screen.getByText("Was GREEN at 25 Dec 2300Z (0000 LT), based on the forecast."),
-    ).toBeInTheDocument();
-  });
-
-  test("says nothing of it after a failed read", async () => {
-    const { container } = await renderAt("2026-12-26T08:05:00Z");
-    act(() => recordFlightOnlineFailure(FLIGHT_ID, "error", "failed"));
-    expect(screen.queryByText(TITLE)).toBeNull();
-    expect(card(container)).toHaveTextContent("passed its freshness window");
-  });
-
-  test("gives way to the passed departure time", async () => {
-    const { container } = await renderAt("2026-12-26T10:00:00Z");
-    expect(screen.queryByText(TITLE)).toBeNull();
-    expect(card(container)).toHaveTextContent("Planned departure time has passed");
+    expect(screen.getByText(/^Expired 0800Z/)).toBeInTheDocument();
   });
 });
 
@@ -2477,6 +2442,15 @@ test("says that an offline delete removed nothing", async () => {
 });
 
 describe("what a failure says", () => {
+  // before the end of the departure window, from which no check is offered
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-26T09:10:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const snapshot = () => makeFlightDetail({ latest_snapshot: makeBaseSnapshot() });
 
   function serve(flight: FlightDetail, answer: () => Response | Promise<Response>) {
@@ -2733,5 +2707,438 @@ describe("a briefing which was never read", () => {
         .length,
     ).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+});
+
+describe("expired and past briefings", () => {
+  // the end of the weather checks of the base snapshot is 10:20Z, departure 11:00Z
+  const EXPIRED_AT = "2026-12-26T10:25:00Z";
+
+  function makeWeatherFinding(overrides?: Partial<Finding>): Finding {
+    return {
+      id: "f-vis",
+      kind: "check",
+      check_code: "visibility",
+      subject: "LZA1",
+      subject_role: "quick_check",
+      rating: "green",
+      basis: "legal",
+      exceeds_red: false,
+      reason: "Visibility 10 km",
+      stale_at: "2026-12-26T10:20:00Z",
+      input_ids: ["in-metar-1"],
+      ...overrides,
+    };
+  }
+
+  function makeExpiring(
+    finding: Partial<Finding> = {},
+    snapshot: Partial<BriefingSnapshotDetail> = {},
+    flight: Partial<FlightDetail> = {},
+  ): FlightDetail {
+    const rating = finding.rating ?? "green";
+    return makeFlightDetail({
+      etd_utc: "2026-12-26T11:00:00Z",
+      latest_snapshot: makeBaseSnapshot({
+        checked_in_time: true,
+        auto_direction: { rating, sub_type: finding.sub_type },
+        inputs_status: {
+          degraded_checks: 0,
+          missing_inputs: [],
+          later_phase_count: 6,
+          summary: "All active weather inputs current; 6 planned checks not included yet",
+        },
+        findings: [makeWeatherFinding(finding)],
+        ...snapshot,
+      }),
+      ...flight,
+    });
+  }
+
+  async function renderAt(now: string, detail: FlightDetail, me: MeResponse = makeMe()) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(now));
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) =>
+        new URL((input as Request).url).pathname === "/api/me"
+          ? jsonResponse(me)
+          : jsonResponse(detail),
+      ),
+    });
+    renderBriefingRoute();
+    return screen.findByRole("region", { name: "Briefing summary" });
+  }
+
+  test("marks a GREEN which was checked in time and has expired", async () => {
+    const summary = await renderAt(EXPIRED_AT, makeExpiring());
+
+    expect(summaryRating()).toHaveTextContent("● GREEN");
+    expect(summaryRating()).toHaveAttribute("data-expired", "true");
+    expect(summary).toHaveTextContent("Expired 1020Z. Checked in time.");
+    expect(summary).toHaveTextContent("6 planned checks not included yet");
+    expect(summary).not.toHaveTextContent("All active weather inputs current");
+  });
+
+  test("shows no mark and no Expired line before the end", async () => {
+    const summary = await renderAt("2026-12-26T10:19:00Z", makeExpiring());
+
+    expect(summaryRating()).not.toHaveAttribute("data-expired");
+    expect(summary).not.toHaveTextContent("Expired");
+    expect(summary).toHaveTextContent("All active weather inputs current");
+  });
+
+  test("ends a GREEN which was checked too early", async () => {
+    const summary = await renderAt(EXPIRED_AT, makeExpiring({}, { checked_in_time: false }));
+
+    expect(summaryRating()).toHaveTextContent("was GREEN");
+    expect(summaryRating()).not.toHaveAttribute("data-expired");
+    expect(summary).toHaveTextContent("Expired 1020Z. Refresh before departure.");
+  });
+
+  const MARKED = {
+    briefed_snapshot_id: "00000000-0000-4000-8000-000000000800",
+    briefed_at: "2026-12-26T08:09:00Z",
+    change_since_mark: [],
+  };
+
+  test("says nothing about the mark while a check reads was GREEN", async () => {
+    await renderAt(
+      EXPIRED_AT,
+      makeExpiring({}, { checked_in_time: false, auto_direction: { rating: "amber" } }, MARKED),
+    );
+
+    expect(screen.queryByText(/No rating changed since/)).toBeNull();
+  });
+
+  test("keeps the sentence about the mark over an expired rating which keeps its color", async () => {
+    await renderAt(EXPIRED_AT, makeExpiring({ rating: "amber" }, {}, MARKED));
+
+    expect(screen.getByText(/No rating changed since/)).toBeInTheDocument();
+  });
+
+  test("says nothing about the mark of a forced stale briefing without checks", async () => {
+    await renderAt(
+      "2026-12-26T09:15:00Z",
+      makeExpiring(
+        {},
+        { findings: [], auto_direction: { rating: "amber" } },
+        { ...MARKED, changed_profiles: ["personal_minima"] },
+      ),
+    );
+
+    expect(screen.queryByText(/No rating changed since/)).toBeNull();
+  });
+
+  test.each([
+    ["overall direction", { subject: "flight", label: "Overall direction" }],
+    ["check", { subject: "LZA1", check_code: "visibility", label: "LZA1 visibility" }],
+  ])("keeps a change to GREEN of an expired %s which keeps its color", async (_, change) => {
+    await renderAt(
+      EXPIRED_AT,
+      makeExpiring(
+        {},
+        {},
+        { ...MARKED, change_since_mark: [{ ...change, from: "AMBER", to: "GREEN" }] },
+      ),
+    );
+
+    expect(screen.getByLabelText("Change since your mark")).toHaveTextContent(
+      `${change.label}: AMBER → GREEN`,
+    );
+  });
+
+  test("does not say checked in time of a forced stale briefing", async () => {
+    const summary = await renderAt(
+      EXPIRED_AT,
+      makeExpiring({}, {}, { changed_profiles: ["personal_minima"] }),
+    );
+
+    expect(summary).toHaveTextContent("Expired 1020Z. Refresh before departure.");
+  });
+
+  test("says that a newer forecast is due", async () => {
+    const summary = await renderAt(
+      EXPIRED_AT,
+      makeExpiring({ values: { next_forecast_due_utc: "2026-12-26T10:20:00Z" } }),
+    );
+
+    expect(summary).toHaveTextContent("Expired 1020Z. A newer forecast is due.");
+  });
+
+  test("reads was GREEN after a profile change, without an Expired line", async () => {
+    const summary = await renderAt(
+      "2026-12-26T10:00:00Z",
+      makeExpiring({}, {}, { changed_profiles: ["personal_minima"] }),
+    );
+
+    expect(summaryRating()).toHaveTextContent("was GREEN");
+    expect(summary).not.toHaveTextContent("Expired");
+  });
+
+  test.each([
+    ["red", undefined, "■ RED"],
+    ["purple", "judgement", "◆ PURPLE · judgement"],
+  ] as const)("keeps an expired %s rating with the mark", async (rating, subType, text) => {
+    await renderAt(EXPIRED_AT, makeExpiring({ rating, sub_type: subType }));
+
+    expect(summaryRating()).toHaveTextContent(text);
+    expect(summaryRating()).toHaveAttribute("data-expired", "true");
+  });
+
+  test("marks the pills over an expired check, not an UNKNOWN row", async () => {
+    await renderAt(
+      EXPIRED_AT,
+      makeExpiring(
+        { rating: "amber" },
+        {
+          auto_direction: { rating: "unknown" },
+          findings: [
+            makeWeatherFinding({ rating: "amber" }),
+            makeWeatherFinding({ id: "f-cig", check_code: "ceiling", rating: "unknown" }),
+          ],
+        },
+      ),
+    );
+
+    expect(summaryRating()).toHaveTextContent("? UNKNOWN");
+    expect(summaryRating()).toHaveAttribute("data-expired", "true");
+    const row = screen.getByRole("button", { name: /Ceiling/ });
+    expect(row.querySelector("[data-rating]")).not.toHaveAttribute("data-expired");
+  });
+
+  // ETD 11:00Z, the window of the flight ends at 12:00Z
+  test("keeps the mark until the window ends", async () => {
+    await renderAt("2026-12-26T11:59:00Z", makeExpiring());
+
+    expect(summaryRating()).toHaveAttribute("data-expired", "true");
+  });
+
+  test("shows no mark and no Expired line after the window", async () => {
+    const summary = await renderAt("2026-12-26T12:00:00Z", makeExpiring({ rating: "red" }));
+
+    expect(summaryRating()).not.toHaveAttribute("data-expired");
+    expect(summary).not.toHaveTextContent("Expired");
+    expect(summary).not.toHaveTextContent("All active weather inputs current");
+  });
+
+  test("keeps was GREEN after the window", async () => {
+    await renderAt("2026-12-26T12:00:00Z", makeExpiring({}, { checked_in_time: false }));
+
+    expect(summaryRating()).toHaveTextContent("was GREEN");
+  });
+
+  test("takes the inherited window of the user", async () => {
+    const me = makeMe();
+    me.settings.etd_after_min_default = 30;
+    await renderAt("2026-12-26T11:30:00Z", makeExpiring({}, {}, { etd_after_min: null }), me);
+
+    expect(summaryRating()).not.toHaveAttribute("data-expired");
+  });
+});
+
+describe("dates, ages and the place of the description", () => {
+  async function open(overrides?: Partial<FlightDetail>, now = "2026-12-26T23:00:00Z") {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(now));
+    mockMatchMedia(true);
+    const detail = makeFlightDetail({
+      etd_utc: "2026-12-27T10:00:00Z",
+      description: "Sunday round",
+      briefed_at: "2026-12-26T22:09:00Z",
+      latest_snapshot: makeBaseSnapshot({
+        created_at: "2026-12-26T22:09:00Z",
+        oldest_input_at: "2026-12-26T22:05:00Z",
+        inputs: [],
+      }),
+      ...overrides,
+    });
+    detail.briefed_snapshot_id = detail.latest_snapshot?.id;
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        return jsonResponse(url.pathname === "/api/me" ? makeMe() : detail);
+      }),
+    });
+    renderBriefingRoute();
+    await screen.findByRole("region", { name: "Briefing summary" });
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+  });
+
+  test("dates a mark of another day than the departure, also on that day", async () => {
+    await open();
+    expect(screen.getByText("Briefed at 26 Dec 2209Z")).toBeInTheDocument();
+  });
+
+  test("puts the description below the summary", async () => {
+    await open();
+    const summary = screen.getByRole("region", { name: "Briefing summary" });
+    const description = screen.getByText("Sunday round");
+    expect(
+      summary.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+});
+
+describe("gaps and advice", () => {
+  const NOTHING = {
+    stage: "evaluating" as const,
+    stations: [
+      { icao: "LZA1", status: "no_report" as const },
+      { icao: "LZB2", status: "failed" as const },
+    ],
+  };
+
+  async function open(overrides?: Partial<FlightDetail>, now = "2026-12-26T09:10:00Z") {
+    // frozen, so that a test can stand exactly at the end of the window
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(now));
+    mockMatchMedia(true);
+    const detail = makeFlightDetail({
+      etd_utc: "2026-12-26T10:00:00Z",
+      latest_snapshot: makeBaseSnapshot({ inputs: [] }),
+      ...overrides,
+    });
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        return jsonResponse(url.pathname === "/api/me" ? makeMe() : detail);
+      }),
+    });
+    renderBriefingRoute();
+    await screen.findByRole("heading", { name: "Quick check: LZA1" });
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+  });
+
+  test("offers a refresh until the window ends", async () => {
+    await open(undefined, "2026-12-26T10:59:00Z");
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    expect(screen.queryByText("Change the departure time to check again")).toBeNull();
+  });
+
+  test("asks for another departure time after the window, on top and before you go", async () => {
+    await open(undefined, "2026-12-26T11:00:00Z");
+
+    expect(screen.getAllByText("Change the departure time to check again")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /refresh/i })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+  });
+
+  test("offers no retry of a failed check after the window", async () => {
+    await open(
+      {
+        latest_snapshot: undefined,
+        briefing_job: makeRun("failed", { trigger: "create" }),
+      },
+      "2026-12-26T11:00:00Z",
+    );
+
+    expect(screen.getByText("Change the departure time to check again")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /refresh|try again|retry/i })).toBeNull();
+  });
+
+  test("says that a marked older briefing was rated the same", async () => {
+    await open({
+      briefed_at: "2026-12-26T08:09:00Z",
+      briefed_snapshot_id: "00000000-0000-4000-8000-000000000899",
+      change_since_mark: [],
+    });
+
+    expect(screen.getByText("Marked at 0809Z. No rating changed since.")).toBeInTheDocument();
+  });
+
+  test("says that a first check ended without weather", async () => {
+    await open({
+      briefing_job: makeRun("succeeded", { trigger: "create", progress: NOTHING }),
+    });
+
+    expect(screen.getByText("Finished, no weather received")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    // what the briefing rates all the same stays
+    expect(screen.getByRole("region", { name: "Briefing summary" })).toBeInTheDocument();
+  });
+});
+
+describe("reports carried over from an earlier briefing", () => {
+  const LINE = "LZA2 not fetched. Its 0820Z report is used.";
+  const carried = (more?: Partial<BriefingSnapshotDetail["inputs"][number]>) => ({
+    id: "in-carried",
+    source: "metar",
+    subject: "LZA1",
+    station_icao: "LZA2",
+    status: "ok" as const,
+    issued_at: "2026-12-26T08:20:00Z",
+    fetched_at: "2026-12-26T08:30:00Z",
+    carried_over: true,
+    ...more,
+  });
+
+  async function open(inputs: BriefingSnapshotDetail["inputs"], overrides?: Partial<FlightDetail>) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-26T09:10:00Z"));
+    mockMatchMedia(true);
+    const detail = makeFlightDetail({
+      latest_snapshot: makeBaseSnapshot({ inputs }),
+      ...overrides,
+    });
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL((input as Request).url);
+        return jsonResponse(url.pathname === "/api/me" ? makeMe() : detail);
+      }),
+    });
+    renderBriefingRoute();
+    return screen.findByRole("region", { name: "Briefing summary" });
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    client.setConfig({ baseUrl: "", fetch: globalThis.fetch });
+  });
+
+  test("are named in the summary and in a card of the latest refresh", async () => {
+    const summary = await open([carried()]);
+
+    expect(within(summary).getByText(LINE)).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Latest refresh" });
+    expect(within(card).getByText(LINE)).toBeInTheDocument();
+  });
+
+  test("name both reports of a station once", async () => {
+    const taf = carried({ id: "in-taf", source: "taf", issued_at: "2026-12-26T05:00:00Z" });
+    const summary = await open([carried(), taf, { ...carried(), id: "in-held", held: true }]);
+
+    expect(
+      within(summary).getByText("LZA2 not fetched. Its 0820Z METAR and 0500Z TAF are used."),
+    ).toBeInTheDocument();
+  });
+
+  test("are added to the changes since the mark", async () => {
+    await open([carried()], {
+      briefed_at: "2026-12-26T08:00:00Z",
+      change_since_mark: [{ subject: "LZA1", label: "Crosswind", from: "GREEN", to: "AMBER" }],
+    });
+
+    const card = screen.getByRole("region", { name: "Change since your mark" });
+    expect(within(card).getByText(LINE)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Latest refresh" })).toBeNull();
+  });
+
+  test("are not named when every report was fetched", async () => {
+    await open([carried({ carried_over: false })]);
+
+    expect(screen.queryByText(/not fetched\./)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Latest refresh" })).toBeNull();
   });
 });

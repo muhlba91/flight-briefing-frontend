@@ -48,6 +48,7 @@ function quickFlight(): FlightDetail {
       id: "00000000-0000-4000-8000-000000000801",
       created_at: "2026-12-26T09:30:00Z",
       trigger: "create",
+      checked_in_time: false,
       overall: { rating: "green" },
       auto_direction: { rating: "green" },
       inputs_status: { degraded_checks: 0, missing_inputs: [], later_phase_count: 0, summary: "" },
@@ -105,8 +106,9 @@ function summary(flight: FlightDetail): FlightSummary {
     latest_snapshot_created_at: snapshot?.created_at ?? null,
     auto_direction: snapshot?.auto_direction,
     oldest_input_at: snapshot?.oldest_input_at ?? null,
-    earliest_green_stale_at: "2026-12-26T11:30:00Z",
+    earliest_stale_at: "2026-12-26T11:30:00Z",
     has_exceeds_red: false,
+    checked_in_time: false,
   };
 }
 

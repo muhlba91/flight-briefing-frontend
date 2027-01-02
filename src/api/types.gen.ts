@@ -925,7 +925,7 @@ export type Finding = {
     exceeds_red: boolean;
     reason: string;
     /**
-     * Check-specific structured values. Ceiling check findings include `ceiling_state`. The `daylight` check of the departure of a route has no sunset margin (`margin_before_sunset_min`, `margin_before_sunset_min_raw` and `margin_display` are absent). It names the latest takeoff with which the departure, destination and alternate are reached in civil daylight in `latest_takeoff_utc` (date-time), when one can be given. The note with `note_id` `latest_report` names the `red` conditions, `VCTS` and hazards of a METAR which does not count for the rating, with `station_icao` and `issued_at_utc` (date-time), and `distance_nm` when the station is not the one of the aerodrome. A finding which a station pinned for its TAF decides names it in `via_station`, with `distance_nm` and `elev_diff_ft`. A check which rests on a TAF of a station with listed issue times names in `next_forecast_due_utc` (date-time) when the next forecast is due, so that a client can tell whether `stale_at` has that cause. A check which rests on a report and was evaluated at or before `etd_utc` minus the departure refresh window names that time in `departure_refresh_utc` (date-time) for the same purpose. The notes with `note_id` `other_station_report` and `other_station_forecast` name what the METAR or the TAF of another station reports and no check rates, and its dangerous weather, which can rate or bar `green`, one per station and kind, with `station_icao`, `distance_nm`, `elev_diff_ft`, `conditions` and, when it can be read, `issued_at_utc` (date-time). `conditions` holds strings; one that applies only after the window starts with `after the window: `. `closing` names the closing sentence of the reason: `not_rated` for "Not part of the rating.", `hazards_only` for "Only hazards count.", and is absent without one. The note with `note_id` `distant_forecast` says that the forecast is the one of a distant pinned station, with `station_icao` and `distance_nm`. The note with `note_id` `after_window_hazard` names the hazards without a rating which are forecast shortly after the departure window, with `station_icao` and `issued_at_utc` (date-time) of the first report named, and `distance_nm` when its station is not the one of the aerodrome.
+     * Check-specific structured values. Ceiling check findings include `ceiling_state`. The `daylight` check of the departure of a route has no sunset margin (`margin_before_sunset_min`, `margin_before_sunset_min_raw` and `margin_display` are absent). It names the latest takeoff with which the departure, destination and alternate are reached in civil daylight in `latest_takeoff_utc` (date-time), when one can be given. The note with `note_id` `latest_report` names the `red` conditions, `VCTS` and hazards of a METAR which does not count for the rating, with `station_icao` and `issued_at_utc` (date-time), and `distance_nm` when the station is not the one of the aerodrome. A check which a station other than the aerodrome decides names it in `via_station`, with `distance_nm` and `elev_diff_ft`. Notes do not, and the reason does not say "via". A check which rests on a TAF of a station with listed issue times names in `next_forecast_due_utc` (date-time) when the next forecast is due, so that a client can tell whether `stale_at` has that cause. A check which rests on a report and was evaluated at or before `etd_utc` minus the departure refresh window names that time in `departure_refresh_utc` (date-time) for the same purpose. The notes with `note_id` `other_station_report` and `other_station_forecast` name what the METAR or the TAF of another station reports and no check rates, and its dangerous weather, which can rate or bar `green`, one per station and kind, with `station_icao`, `distance_nm`, `elev_diff_ft`, `conditions` and, when it can be read, `issued_at_utc` (date-time). `conditions` holds strings; one that applies only after the window starts with `after the window: `. `closing` names the closing sentence of the reason: `not_rated` for "Not part of the rating.", `hazards_only` for "Only hazards count.", and is absent without one. The note with `note_id` `distant_forecast` says that the forecast is the one of a distant pinned station, with `station_icao` and `distance_nm`. The note with `note_id` `overdue_forecast` says that the forecast after a rated one has not arrived when it was due; for a station other than the aerodrome it has `station_icao` and `distance_nm`. The note with `note_id` `off_day_forecast` names the next expected forecast of a station which does not issue before it; for a station other than the aerodrome it has `station_icao` and `distance_nm`. The note with `note_id` `after_window_hazard` names the hazards without a rating which are forecast shortly after the departure window, with `station_icao` and `issued_at_utc` (date-time) of the first report named, and `distance_nm` when its station is not the one of the aerodrome.
      */
     values?: {
         ceiling_state?: CeilingState;
@@ -949,6 +949,14 @@ export type SnapshotInput = {
     station_icao?: string | null;
     station_category?: StationCategory;
     status: InputStatus;
+    /**
+     * true for the report of an earlier briefing, used as the request for a newer one failed; `fetched_at` is the time it was fetched. Left out otherwise
+     */
+    carried_over?: boolean;
+    /**
+     * true for a report kept from the earlier briefing for a check which still rests on it; it is not the report of the station in this run. Left out otherwise
+     */
+    held?: boolean;
     issued_at?: string | null;
     valid_from?: string | null;
     valid_to?: string | null;
@@ -991,6 +999,10 @@ export type SnapshotReference = {
 export type InputsStatusMissingItem = {
     subject: string;
     source: string;
+    /**
+     * what the aerodrome of `subject` is to the flight; left out for a gap of the reference data and in older briefings
+     */
+    subject_role?: SubjectRole;
     status: InputStatus;
     /**
      * with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the issue time of the next routine one which serves the window, which can be past while that TAF is late; null when it is not known
@@ -1059,6 +1071,10 @@ export type BriefingSnapshotDetail = {
     id: string;
     created_at: string;
     trigger: SnapshotTrigger;
+    /**
+     * true when the snapshot was evaluated no earlier than the departure time of the flight minus the refresh window, computed when it is read from the current departure time, and no report carried over by it was fetched before that
+     */
+    checked_in_time: boolean;
     overall: Direction;
     auto_direction: Direction;
     /**
@@ -1258,6 +1274,14 @@ export type FlightSummary = {
      * earliest `stale_at` of the `green` check findings in the latest snapshot
      */
     earliest_green_stale_at?: string | null;
+    /**
+     * earliest `stale_at` of the weather checks of the latest snapshot which have a rating other than `unknown`, so not of the daylight check; null when no check has a weather deadline
+     */
+    earliest_stale_at?: string | null;
+    /**
+     * true when the latest snapshot was evaluated no earlier than the departure time minus the refresh window, computed when it is read from the current departure time; false without a snapshot, and when a report carried over by it was fetched before that
+     */
+    checked_in_time: boolean;
     has_exceeds_red: boolean;
     /**
      * newest briefing run of the flight in any state, null when none exists or it was cleaned up

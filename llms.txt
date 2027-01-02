@@ -22,4 +22,5 @@
   - [`docs/adr/0012-a-changed-flight-drops-its-earlier-briefing.md`](docs/adr/0012-a-changed-flight-drops-its-earlier-briefing.md): changes to 4, 6 and 8, a new ETD, aircraft or alternate drops the earlier briefing
   - [`docs/adr/0013-a-confirmed-failed-refresh-keeps-a-green.md`](docs/adr/0013-a-confirmed-failed-refresh-keeps-a-green.md): changes to 7 and 8, a failed refresh which the server confirms keeps a `GREEN`
   - [`docs/adr/0014-a-listed-failed-refresh-keeps-a-green.md`](docs/adr/0014-a-listed-failed-refresh-keeps-a-green.md): changes to 13, a failed refresh reported by the activity list counts as confirmed
+  - [`docs/adr/0015-expired-and-past-briefings-are-marked.md`](docs/adr/0015-expired-and-past-briefings-are-marked.md): changes to 4, 7, 8, 9 and 11, expired ratings are marked and past flights are grayed
 - [`docs/development.md`](docs/development.md): run, test, release

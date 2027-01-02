@@ -91,7 +91,7 @@ const listed = (job: BriefingJob | null) =>
     latest_snapshot_created_at: new Date(SERVER).toISOString(),
     oldest_input_at: new Date(SERVER).toISOString(),
     auto_direction: { rating: "green" },
-    earliest_green_stale_at: new Date(SERVER + 60 * MINUTE).toISOString(),
+    earliest_stale_at: new Date(SERVER + 60 * MINUTE).toISOString(),
   }) as unknown as FlightSummary;
 
 describe("the latest known time", () => {
@@ -158,7 +158,7 @@ describe("the latest known time", () => {
       ...listed(null),
       latest_snapshot_created_at: new Date(device).toISOString(),
       oldest_input_at: new Date(device).toISOString(),
-      earliest_green_stale_at: new Date(device + 60 * MINUTE).toISOString(),
+      earliest_stale_at: new Date(device + 60 * MINUTE).toISOString(),
     };
 
     const trust = resolveFlightTrust({

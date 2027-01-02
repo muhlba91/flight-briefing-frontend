@@ -57,6 +57,7 @@ interface FlightGroupSectionProps {
   flights: readonly FlightSummary[];
   deviceNow: Date;
   timeDisplay: TimeDisplay;
+  defaultAfterMin?: number | null;
   forceStale?: boolean;
   isSessionExpired: boolean;
   getCachedDetail: (flightId: string) => FlightDetail | undefined;
@@ -78,6 +79,7 @@ function FlightGroupSection({
   flights,
   deviceNow,
   timeDisplay,
+  defaultAfterMin,
   forceStale = false,
   isSessionExpired,
   getCachedDetail,
@@ -99,6 +101,7 @@ function FlightGroupSection({
             deviceNow={deviceNow}
             timeDisplay={timeDisplay}
             cachedDetail={getCachedDetail(flight.id)}
+            defaultAfterMin={defaultAfterMin}
             forceStale={forceStale}
             isSessionExpired={isSessionExpired}
           />
@@ -309,8 +312,8 @@ export function HomePage() {
                     {flights.length === 0
                       ? loadFailure.text
                       : cachedAge && cachedAge !== "device clock behind server"
-                        ? `${failure} Showing cached flights from ${cachedAge}; cached GREEN ratings are shown as stale.`
-                        : `${failure} Showing cached flights; cached GREEN ratings are shown as stale.`}
+                        ? `${failure} Showing cached flights from ${cachedAge}; cached GREEN ratings read "was GREEN".`
+                        : `${failure} Showing cached flights; cached GREEN ratings read "was GREEN".`}
                   </p>
                 </div>
                 {isRefused ? null : (
@@ -337,8 +340,8 @@ export function HomePage() {
                       : `Offline${listTrust.asOfLabel ? `, as of ${listTrust.asOfLabel}` : ""}. Reconnect to update the list.`
                     : listTrust.hasPriorOnlineFailure
                       ? listTrust.asOfLabel
-                        ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached flights are shown as stale until you reconnect.`
-                        : "Offline. The last load of the list failed, so cached flights are shown as stale until you reconnect."
+                        ? `Offline, as of ${listTrust.asOfLabel}. The last load of the list failed, so cached GREEN ratings read "was GREEN" until you reconnect.`
+                        : 'Offline. The last load of the list failed, so cached GREEN ratings read "was GREEN" until you reconnect.'
                       : listTrust.asOfLabel
                         ? `Offline, as of ${listTrust.asOfLabel}. Showing cached flights with live device clock.`
                         : "Offline. Showing cached flights with live device clock."}
@@ -378,6 +381,7 @@ export function HomePage() {
               flights={grouped.today}
               deviceNow={deviceNow}
               timeDisplay={timeDisplay}
+              defaultAfterMin={auth.settings?.etd_after_min_default}
               forceStale={forceStale}
               isSessionExpired={isSessionExpired}
               getCachedDetail={getCachedDetail}
@@ -387,6 +391,7 @@ export function HomePage() {
               flights={grouped.upcoming}
               deviceNow={deviceNow}
               timeDisplay={timeDisplay}
+              defaultAfterMin={auth.settings?.etd_after_min_default}
               forceStale={forceStale}
               isSessionExpired={isSessionExpired}
               getCachedDetail={getCachedDetail}
@@ -396,6 +401,7 @@ export function HomePage() {
               flights={grouped.earlier}
               deviceNow={deviceNow}
               timeDisplay={timeDisplay}
+              defaultAfterMin={auth.settings?.etd_after_min_default}
               forceStale={forceStale}
               isSessionExpired={isSessionExpired}
               getCachedDetail={getCachedDetail}

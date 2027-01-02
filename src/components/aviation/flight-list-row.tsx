@@ -20,9 +20,14 @@ import {
   useFlightFailureState,
   useListFailureState,
 } from "@/lib/briefing-trust";
-import { formatFlightTitle, formatRouteEnds } from "@/lib/flights";
+import { formatFlightTitle, formatRouteEnds, windowEndMs } from "@/lib/flights";
 import { useIsOffline } from "@/lib/online";
-import { type TimeDisplay, tryFormatAviationDateTime, tryFormatAviationTime } from "@/lib/time";
+import {
+  type TimeDisplay,
+  tryFormatAviationDateTime,
+  tryFormatAviationTime,
+  tryFormatFlightTime,
+} from "@/lib/time";
 
 import { DirectionChip } from "./rating-chip";
 import { RefreshFailureRowNote } from "./refresh-failure-note";
@@ -32,6 +37,8 @@ interface FlightListRowProps {
   deviceNow: Date;
   timeDisplay: TimeDisplay;
   cachedDetail?: FlightDetail;
+  // the user's default for the end of the departure window
+  defaultAfterMin?: number | null;
   forceStale?: boolean;
   isSessionExpired?: boolean;
   onDelete?: (flight: FlightSummary) => void;
@@ -49,9 +56,7 @@ const CHANGED_LABELS = {
 function describeStaleness(
   trust: ResolvedFlightTrust,
   hasReadFailed: boolean,
-  hasDeparted: boolean,
   isOffline: boolean,
-  isGreen: boolean,
 ): string | null {
   // an unconfirmed failure or a run in doubt
   if (trust.failureSource === "refresh") {
@@ -68,11 +73,25 @@ function describeStaleness(
   if (trust.isReadDue && trust.bannerMode !== "session_expired") {
     return isOffline ? "Changes not checked" : "Checking changes";
   }
-  // changed data is named first; a confirmed failure comes before "Refresh due"
-  if (trust.refreshFailure) {
-    return "Refresh failed";
+  // changed data is named first
+  return trust.refreshFailure ? "Refresh failed" : null;
+}
+
+// what a past flight still says of its briefing: its rating as text, never as a pill
+function describePast(flight: FlightSummary, isOutdatedByChange: boolean): string {
+  switch (flight.auto_direction?.rating) {
+    case "green":
+      if (isOutdatedByChange) {
+        return "Past";
+      }
+      return flight.checked_in_time ? "Past · was GREEN" : "Past · checked early";
+    case "amber":
+      return "Past · was AMBER";
+    case "red":
+      return "Past · was RED";
+    default:
+      return "Past";
   }
-  return isGreen && trust.isStale && !trust.forceStale && !hasDeparted ? "Refresh due" : null;
 }
 
 export function FlightListRow({
@@ -80,6 +99,7 @@ export function FlightListRow({
   deviceNow,
   timeDisplay,
   cachedDetail: cached,
+  defaultAfterMin,
   forceStale = false,
   isSessionExpired = false,
   onDelete,
@@ -106,7 +126,10 @@ export function FlightListRow({
   // after a save, the list read is the one which would bring the answer
   const hasReadFailed =
     flightFailure?.kind === "error" || (trust.isReadDue && listFailure?.kind === "error");
+  const isPast = serverNowMs(deviceNow.getTime()) >= windowEndMs(flight, defaultAfterMin);
   let runLabel: string | null = null;
+  // of a past flight only a running check and a pending read are still said
+  let isRunShown = true;
   // a succeeded run without a briefing yet is one which is still being read
   if (
     trust.isOutdated ||
@@ -125,18 +148,37 @@ export function FlightListRow({
         ? "Refreshing"
         : "Checking";
   } else if (effective) {
-    runLabel = describeStaleness(
-      trust,
-      hasReadFailed,
-      serverNowMs(deviceNow.getTime()) >= Date.parse(flight.etd_utc),
-      isOffline,
-      flight.auto_direction?.rating === "green",
-    );
+    isRunShown = false;
+    runLabel = describeStaleness(trust, hasReadFailed, isOffline);
   } else if (run.job?.state === "canceled") {
+    isRunShown = false;
     runLabel = "Canceled";
   } else if (isFailedRun(run.job)) {
+    isRunShown = false;
     runLabel = "Could not check";
   }
+  if (isPast && !isRunShown) {
+    runLabel = null;
+  }
+  // "Expired" only for weather data which has passed its end; whatever else ends a rating asks for a refresh
+  let expiryLabel: string | null = null;
+  if (effective && !isPast) {
+    if (effective.expiredAt && effective.isCheckedInTime) {
+      expiryLabel = `Expired ${tryFormatFlightTime(effective.expiredAt, flight.etd_utc, timeDisplay)}`;
+    } else if (
+      effective.expiredAt ||
+      effective.isEndUnknown ||
+      trust.forceStale ||
+      forceStale ||
+      effective.subType === "stale"
+    ) {
+      expiryLabel = "Refresh needed";
+    }
+  }
+  const pastLabel = isPast
+    ? describePast(flight, trust.changedProfiles.length > 0 || trust.isReadDue)
+    : null;
+  const pill = isPast ? null : effective;
   const isSpinning = (runLabel === "Checking" || runLabel === "Refreshing") && !run.paused;
   // what did not work out stands out by weight, without a rating color
   const isProblem =
@@ -144,7 +186,8 @@ export function FlightListRow({
     runLabel === "Could not update" ||
     runLabel === "Could not check" ||
     runLabel === "Result unknown";
-  const refreshFailure = isRunFollowed(run, trust.isRunInDoubt) ? null : trust.refreshFailure;
+  const refreshFailure =
+    isPast || isRunFollowed(run, trust.isRunInDoubt) ? null : trust.refreshFailure;
   const title = formatFlightTitle(flight);
   const etdLabel = tryFormatAviationDateTime(flight.etd_utc, timeDisplay);
   const routeEnds = formatRouteEnds(flight);
@@ -156,10 +199,11 @@ export function FlightListRow({
       className="group block min-w-0 flex-1 bg-card transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-ring"
     >
       <div className="flex min-h-14 items-center gap-3 px-3 py-2.5">
-        {effective ? (
+        {pill ? (
           <span
             className="rating-rail shrink-0 self-stretch"
-            data-rating={effective.rating}
+            data-rating={pill.rating}
+            data-sub-type={pill.subType ?? undefined}
             aria-hidden="true"
           />
         ) : null}
@@ -181,11 +225,16 @@ export function FlightListRow({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <div className="flex flex-col items-end gap-0.5">
-            {effective ? (
+            {pastLabel ? (
+              <span data-slot="past-label" className="text-xs text-muted-foreground">
+                {pastLabel}
+              </span>
+            ) : pill ? (
               <DirectionChip
-                rating={effective.rating}
-                subType={effective.subType}
-                hasExceedsRed={effective.hasExceedsRed}
+                rating={pill.rating}
+                subType={pill.subType}
+                hasExceedsRed={pill.hasExceedsRed}
+                expired={pill.isExpired}
                 variant="compact"
               />
             ) : runLabel ? null : (
@@ -193,6 +242,9 @@ export function FlightListRow({
                 {`ETD ${tryFormatAviationTime(flight.etd_utc, timeDisplay)}`}
               </span>
             )}
+            {expiryLabel ? (
+              <span className="text-xs whitespace-nowrap text-muted-foreground">{expiryLabel}</span>
+            ) : null}
             {runLabel ? (
               <span
                 className={cn(

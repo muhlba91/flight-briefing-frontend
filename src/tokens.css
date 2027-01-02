@@ -73,7 +73,8 @@
   --rating-unknown-fg: #2f3d4a;
   --rating-unknown-border: #5b6b7a;
   --rating-unknown-rail: #aab6c3;
-  --rating-stale-stripe: rgba(0, 0, 0, 0.09);
+  /* stripe strength of an expired UNKNOWN, dashed already while valid; other ratings take 30% */
+  --rating-unknown-expired-stripe: 30%;
 
   --zone-safe: #13783f;
   --zone-amber: #e09b00;
@@ -166,7 +167,7 @@
   --rating-unknown-fg: #d4dde6;
   --rating-unknown-border: #8795a4;
   --rating-unknown-rail: #6b7a8a;
-  --rating-stale-stripe: rgba(255, 255, 255, 0.12);
+  --rating-unknown-expired-stripe: 55%;
 
   --zone-safe: #1a7f4b;
   --zone-amber: #f7b928;

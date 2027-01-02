@@ -10,6 +10,7 @@ interface RatingCountChipsProps {
   deviceNow?: Date;
   isClockBehind?: boolean;
   forceStale?: boolean;
+  isCheckedInTime?: boolean;
   notCheckedCount?: number;
   notCheckedHref?: string;
   onNotCheckedClick?: () => void;
@@ -21,6 +22,7 @@ export function RatingCountChips({
   deviceNow,
   isClockBehind = false,
   forceStale = false,
+  isCheckedInTime = false,
   notCheckedCount = 0,
   notCheckedHref = "#not-checked",
   onNotCheckedClick,
@@ -43,7 +45,7 @@ export function RatingCountChips({
       continue;
     }
     const effective = deviceNow
-      ? resolveEffectiveFindingRating(finding, deviceNow, degradeGreenToStale)
+      ? resolveEffectiveFindingRating(finding, deviceNow, degradeGreenToStale, isCheckedInTime)
       : { rating: finding.rating ?? null, subType: finding.sub_type ?? null, isStale: false };
 
     switch (effective.rating) {

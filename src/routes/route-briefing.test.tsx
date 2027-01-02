@@ -344,10 +344,10 @@ describe("route briefing", () => {
     const { container } = await renderFlight(makeRouteFlight(overrides));
 
     for (const line of lines()) {
-      expect(line).toHaveTextContent("PURPLE · stale");
+      expect(line).toHaveTextContent("was GREEN");
     }
     for (const block of blocks(container)) {
-      expect(trigger(block)).toHaveTextContent("PURPLE · stale");
+      expect(trigger(block)).toHaveTextContent("was GREEN");
       expect(trigger(block)).toHaveAttribute("aria-expanded", "true");
     }
     expect(greens(container)).toBe(0);
@@ -402,7 +402,7 @@ describe("route briefing", () => {
     );
 
     expect(screen.getByRole("region", { name: "Change since your mark" })).toHaveTextContent(
-      "LZB2 visibility (destination): AMBER → PURPLE · stale",
+      "LZB2 visibility (destination): AMBER → was GREEN",
     );
   });
 
@@ -652,7 +652,8 @@ describe("no GREEN where the flight may not be GREEN", () => {
     );
 
     const pill = container.querySelector('[data-testid="ceiling-taf-trend-pill"] rect');
-    expect(pill?.getAttribute("fill")).toContain("purple");
+    expect(pill).toHaveAttribute("fill", "none");
+    expect(pill).toHaveAttribute("stroke", "var(--muted-foreground)");
   });
 
   test("when an aerodrome is GREEN without a GREEN check of its own", async () => {
@@ -664,7 +665,7 @@ describe("no GREEN where the flight may not be GREEN", () => {
       }),
     );
 
-    expect(summary()).toHaveTextContent("PURPLE · stale");
+    expect(summary()).toHaveTextContent("was GREEN");
     expect(greens(container)).toBe(0);
     for (const line of lines()) {
       expect(line).not.toHaveTextContent("● GREEN");
@@ -737,7 +738,7 @@ describe("arrivals of a route on another day", () => {
 
 describe("the TAF trend of a quick check", () => {
   test.each<[string, string, string]>([
-    ["may not be GREEN", "2026-12-26T09:10:00Z", "purple"],
+    ["may not be GREEN", "2026-12-26T09:10:00Z", "none"],
     ["may be GREEN", "2026-12-26T12:00:00Z", "green"],
   ])("when the flight %s", async (_case, end, colour) => {
     const quick = { subject_role: "quick_check" as const };

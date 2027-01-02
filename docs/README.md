@@ -18,3 +18,4 @@
   - `adr/0012-a-changed-flight-drops-its-earlier-briefing.md`: changes to 4, 6 and 8, a new ETD, aircraft or alternate drops the earlier briefing, also offline
   - `adr/0013-a-confirmed-failed-refresh-keeps-a-green.md`: changes to 7 and 8, a failed refresh which the server confirms keeps a `GREEN`
   - `adr/0014-a-listed-failed-refresh-keeps-a-green.md`: changes to 13, a failed refresh reported by the activity list counts as confirmed
+  - `adr/0015-expired-and-past-briefings-are-marked.md`: changes to 4, 7, 8, 9 and 11, expired ratings are marked, "was GREEN" replaces `PURPLE · stale` and past flights are grayed

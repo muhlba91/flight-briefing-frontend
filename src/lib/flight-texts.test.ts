@@ -46,7 +46,7 @@ function detail(overrides?: Partial<FlightDetail>): FlightDetail {
 
 function summary(overrides?: Partial<FlightSummary>): FlightSummary {
   const { change_since_mark: _changes, description: _description, ...flight } = detail();
-  return { ...flight, has_exceeds_red: false, ...overrides };
+  return { ...flight, has_exceeds_red: false, checked_in_time: false, ...overrides };
 }
 
 const list = (): FlightList => ({ has_more: false, items: [summary(), summary({ id: OTHER_ID })] });

@@ -167,6 +167,7 @@ export function makeRouteSnapshot(
     id: "00000000-0000-4000-8000-000000000801",
     created_at: "2026-12-26T09:05:00Z",
     trigger: "create",
+    checked_in_time: false,
     overall: { rating: "green" },
     auto_direction: { rating: "green" },
     aerodromes: [

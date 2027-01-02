@@ -136,6 +136,9 @@ describe("CrosswindScale", () => {
     const safeZone = screen.getByTestId("zone-safe");
     expect(safeZone).not.toHaveAttribute("fill", "var(--zone-safe)");
     expect(safeZone).toHaveAttribute("data-stale", "true");
+    // gray without a fill, as a "was GREEN" pill
+    expect(safeZone).toHaveAttribute("fill", "none");
+    expect(container.innerHTML).not.toContain("purple");
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 });

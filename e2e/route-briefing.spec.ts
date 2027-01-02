@@ -128,7 +128,7 @@ test("opens the last block below the sticky header on the phone", async ({ page 
 });
 
 const PHONE_STATES = [
-  { name: "a stale briefing", label: "PURPLE · stale", exceedsRed: false },
+  { name: "a stale briefing", label: "was GREEN", exceedsRed: false },
   { name: "a value beyond the red limit", label: "▲ AMBER", exceedsRed: true },
 ];
 

@@ -83,7 +83,7 @@ afterEach(() => {
 
 describe("HomePage", () => {
   // the list itself is read fine, so only the session says that nothing can be refreshed
-  test("shows a row as stale, without a due refresh, once the session has expired", async () => {
+  test("shows a row as stale, and asks for a refresh, once the session has expired", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-26T09:15:00Z"));
     const now = "2026-12-26T09:00:00Z";
@@ -106,15 +106,16 @@ describe("HomePage", () => {
       latest_snapshot_created_at: now,
       auto_direction: { rating: "green" },
       oldest_input_at: now,
-      earliest_green_stale_at: now,
+      earliest_stale_at: now,
       has_exceeds_red: false,
+      checked_in_time: false,
     };
     const running: FlightList["items"][number] = {
       ...expired,
       id: "00000000-0000-4000-8000-000000000702",
       title: "Running check",
       briefing_job: makeRun("running"),
-      earliest_green_stale_at: null,
+      earliest_stale_at: null,
     };
     let answerStatus: () => void = () => {};
     client.setConfig({
@@ -134,14 +135,15 @@ describe("HomePage", () => {
 
     renderHome();
     const row = await screen.findByRole("link", { name: /Expired GREEN/ });
-    expect(row).toHaveTextContent("Refresh due");
+    expect(row).toHaveTextContent("Refresh needed");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_500);
       answerStatus();
     });
 
-    await waitFor(() => expect(row).not.toHaveTextContent("Refresh due"));
-    expect(row).toHaveTextContent("PURPLE · stale");
+    // the expired session ends the GREEN as much as the passed end did
+    await waitFor(() => expect(row).toHaveTextContent("was GREEN"));
+    expect(row).toHaveTextContent("Refresh needed");
   });
 
   test("renders recent flights grouped by date with inset rails, compact split chip, and plain ETD HHMMZ when unbriefed", async () => {
@@ -173,6 +175,7 @@ describe("HomePage", () => {
           auto_direction: { rating: "amber" },
           oldest_input_at: "2026-12-26T08:55:00Z",
           has_exceeds_red: true,
+          checked_in_time: false,
         },
         {
           id: "00000000-0000-4000-8000-000000000702",
@@ -192,6 +195,7 @@ describe("HomePage", () => {
           updated_at: "2026-12-26T09:10:00Z",
           latest_snapshot_id: null,
           has_exceeds_red: false,
+          checked_in_time: false,
         },
       ],
     };
@@ -217,6 +221,7 @@ describe("HomePage", () => {
         id: "00000000-0000-4000-8000-000000000801",
         created_at: "2026-12-26T09:00:00Z",
         trigger: "create",
+        checked_in_time: false,
         overall: { rating: "amber" },
         auto_direction: { rating: "amber" },
         inputs_status: {
@@ -369,8 +374,9 @@ describe("HomePage", () => {
           overall: { rating: "green" },
           auto_direction: { rating: "green" },
           oldest_input_at: "2026-12-26T08:55:00Z",
-          earliest_green_stale_at: "2026-12-26T11:00:00Z",
+          earliest_stale_at: "2026-12-26T11:00:00Z",
           has_exceeds_red: false,
+          checked_in_time: false,
         },
       ],
     };
@@ -439,12 +445,13 @@ describe("HomePage", () => {
     await waitFor(() => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(/could not load your flights/i);
+      expect(alert).toHaveTextContent('cached GREEN ratings read "was GREEN".');
       expect(alert).not.toHaveTextContent(/flights backend down/i);
       expect(alert).toHaveTextContent(/Retry/);
     });
     expect(screen.getByText("Quick check: LZA1")).toBeInTheDocument();
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
-    expect(screen.getByText("◆ PURPLE · stale")).toBeInTheDocument();
+    expect(screen.getByText("was GREEN")).toBeInTheDocument();
 
     // Retry while in-flight keeps banner and degraded state
     holdRetry = true;
@@ -526,8 +533,9 @@ describe("HomePage", () => {
           overall: { rating: "green" },
           auto_direction: { rating: "green" },
           oldest_input_at: "2026-12-26T08:55:00Z",
-          earliest_green_stale_at: "2026-12-26T11:00:00Z",
+          earliest_stale_at: "2026-12-26T11:00:00Z",
           has_exceeds_red: false,
+          checked_in_time: false,
         },
       ],
     };
@@ -587,7 +595,9 @@ describe("HomePage", () => {
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/Offline, as of 0915Z/i);
-    expect(screen.getByRole("status")).toHaveTextContent("The last load of the list failed");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      'The last load of the list failed, so cached GREEN ratings read "was GREEN" until you reconnect.',
+    );
     expect(container.querySelectorAll('[data-rating="green"]')).toHaveLength(0);
   });
 
@@ -621,8 +631,9 @@ describe("HomePage", () => {
           overall: { rating: "green" },
           auto_direction: { rating: "green" },
           oldest_input_at: "2026-12-26T08:55:00Z",
-          earliest_green_stale_at: "2026-12-26T11:00:00Z",
+          earliest_stale_at: "2026-12-26T11:00:00Z",
           has_exceeds_red: false,
+          checked_in_time: false,
         },
       ],
     };
@@ -901,8 +912,9 @@ describe("what the list says", () => {
     latest_snapshot_created_at: "2026-12-26T09:00:00Z",
     auto_direction: { rating },
     oldest_input_at: "2026-12-26T09:00:00Z",
-    earliest_green_stale_at: "2026-12-26T09:10:00Z",
+    earliest_stale_at: "2026-12-26T09:10:00Z",
     has_exceeds_red: false,
+    checked_in_time: false,
   });
 
   async function open(list: FlightList) {
@@ -939,10 +951,10 @@ describe("what the list says", () => {
     expect(row).not.toHaveTextContent("ZZ-TST1");
   });
 
-  test("calls no refresh due for a flight which is not GREEN", async () => {
+  test("asks for a refresh of an expired rating of any color", async () => {
     const row = await open({ has_more: false, items: [flight("amber")] });
 
-    expect(row).not.toHaveTextContent("Refresh due");
+    expect(row).toHaveTextContent("Refresh needed");
     expect(screen.queryByText(/are not shown/)).toBeNull();
   });
 });
@@ -961,7 +973,7 @@ describe("a row of a cached route briefing", () => {
       latest_snapshot_id: flight.latest_snapshot?.id,
       latest_snapshot: undefined,
       auto_direction: { rating: "green" },
-      earliest_green_stale_at: "2026-12-26T12:00:00Z",
+      earliest_stale_at: "2026-12-26T12:00:00Z",
     };
     client.setConfig({
       baseUrl: window.location.origin,
@@ -1228,5 +1240,206 @@ describe("the reference seed on Home", () => {
     expect(within(seed).getByText("Expired")).toBeInTheDocument();
     expect(seed).not.toHaveTextContent("Ends");
     expect(seed).not.toHaveTextContent("rated incomplete");
+  });
+});
+
+describe("HomePage with expired and past flights", () => {
+  function makeItem(
+    overrides: Partial<FlightList["items"][number]> = {},
+  ): FlightList["items"][number] {
+    const now = "2026-12-26T09:00:00Z";
+    return {
+      id: "00000000-0000-4000-8000-000000000701",
+      title: "Row under test",
+      target_aerodrome: "LZA1",
+      etd_utc: "2026-12-26T11:00:00Z",
+      etd_after_min: 60,
+      keep: false,
+      briefing_job: null,
+      refreshing: false,
+      refresh_failed: false,
+      refresh_failure: null,
+      changed_profiles: [],
+      briefing_sequence: 1,
+      version_floor: 0,
+      created_at: now,
+      updated_at: now,
+      latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+      latest_snapshot_created_at: now,
+      auto_direction: { rating: "green" },
+      oldest_input_at: now,
+      earliest_stale_at: "2026-12-26T10:20:00Z",
+      checked_in_time: true,
+      has_exceeds_red: false,
+      ...overrides,
+    };
+  }
+
+  async function renderRow(
+    now: string,
+    item: FlightList["items"][number],
+    me: MeResponse = TEST_ME,
+  ) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(now));
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) =>
+        new URL((input as Request).url).pathname === "/api/me"
+          ? jsonResponse(me)
+          : jsonResponse({ has_more: false, items: [item] }),
+      ),
+    });
+    renderHome();
+    return screen.findByRole("link", { name: /Row under test/ });
+  }
+
+  const chip = (row: HTMLElement) => row.querySelector('[data-slot$="chip"]');
+
+  test.each([
+    ["green", undefined, "● GREEN"],
+    ["red", undefined, "■ RED"],
+    ["purple", "judgement", "◆ PURPLE · judgement"],
+  ] as const)("marks an expired %s rating", async (rating, subType, text) => {
+    const row = await renderRow(
+      "2026-12-26T10:25:00Z",
+      makeItem({ auto_direction: { rating, sub_type: subType } }),
+    );
+
+    expect(chip(row)).toHaveTextContent(text);
+    expect(chip(row)).toHaveAttribute("data-expired", "true");
+    expect(row).toHaveTextContent("Expired 1020Z");
+  });
+
+  test("asks for a refresh where the briefing was made too early", async () => {
+    const row = await renderRow("2026-12-26T10:25:00Z", makeItem({ checked_in_time: false }));
+
+    expect(chip(row)).toHaveTextContent("was GREEN");
+    expect(row).toHaveTextContent("Refresh needed");
+    expect(row).not.toHaveTextContent("Expired");
+  });
+
+  test.each([
+    ["green", "was GREEN"],
+    ["amber", "▲ AMBER"],
+  ] as const)("takes no weather deadline of a %s rating as one", async (rating, text) => {
+    const row = await renderRow(
+      "2026-12-26T10:25:00Z",
+      makeItem({ auto_direction: { rating }, earliest_stale_at: null }),
+    );
+
+    expect(chip(row)).toHaveTextContent(text);
+    expect(chip(row)).not.toHaveAttribute("data-expired");
+    expect(row).not.toHaveTextContent("Expired");
+  });
+
+  test("asks for a refresh where only the list says checked in time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-26T10:25:00Z"));
+    const item = makeItem({
+      auto_direction: { rating: "amber" },
+      latest_snapshot_id: "00000000-0000-4000-8000-000000000801",
+    });
+    const cached = makeRouteFlight({
+      latest_snapshot: makeRouteSnapshot({
+        checked_in_time: false,
+        auto_direction: { rating: "amber" },
+        findings: [
+          makeRouteFinding("departure", "LZA1", {
+            rating: "amber",
+            stale_at: "2026-12-26T10:20:00Z",
+          }),
+        ],
+      }),
+    });
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) =>
+        new URL((input as Request).url).pathname === "/api/me"
+          ? jsonResponse(TEST_ME)
+          : jsonResponse({ has_more: false, items: [item] }),
+      ),
+    });
+    renderHome((qc) => {
+      qc.setQueryData(flightDetailQueryKey(item.id), {
+        ...cached,
+        id: item.id,
+        latest_snapshot: { ...cached.latest_snapshot, id: item.latest_snapshot_id },
+      });
+    });
+    const row = await screen.findByRole("link", { name: /Row under test/ });
+
+    expect(row).toHaveTextContent("Refresh needed");
+    expect(row).not.toHaveTextContent("Expired");
+  });
+
+  test("shows a flight as past exactly when its window ends", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-26T12:00:00Z"));
+    client.setConfig({
+      baseUrl: window.location.origin,
+      fetch: vi.fn(async (input: RequestInfo | URL) =>
+        new URL((input as Request).url).pathname === "/api/me"
+          ? jsonResponse(TEST_ME)
+          : jsonResponse({ has_more: false, items: [makeItem()] }),
+      ),
+    });
+    renderHome();
+    const row = await screen.findByRole("link", { name: /Row under test/ });
+
+    expect(row).toHaveTextContent("Past · was GREEN");
+  });
+
+  test.each([undefined, "not-a-timestamp"])(
+    "asks for a refresh where the end of the data is unknown: %s",
+    async (end) => {
+      const row = await renderRow(
+        "2026-12-26T09:10:00Z",
+        makeItem({ auto_direction: { rating: "amber" }, earliest_stale_at: end }),
+      );
+
+      expect(row).toHaveTextContent("Refresh needed");
+      expect(row).not.toHaveTextContent("Expired");
+    },
+  );
+
+  test("shows the row as before one minute before the window ends", async () => {
+    const row = await renderRow("2026-12-26T11:59:00Z", makeItem());
+
+    expect(row).not.toHaveTextContent("Past");
+    expect(row).toHaveTextContent("Expired 1020Z");
+  });
+
+  test.each([
+    [{}, "Past · was GREEN"],
+    [{ auto_direction: { rating: "amber" } }, "Past · was AMBER"],
+    [{ auto_direction: { rating: "red" }, refresh_failed: true }, "Past · was RED"],
+    [{ checked_in_time: false }, "Past · checked early"],
+    [{ changed_profiles: ["personal_minima"] }, "Past"],
+    [{ auto_direction: { rating: "unknown" } }, "Past"],
+  ] as const)("shows a flight past its window: %o", async (overrides, text) => {
+    const row = await renderRow(
+      "2026-12-26T12:01:00Z",
+      makeItem(overrides as Partial<FlightList["items"][number]>),
+    );
+
+    expect(row.querySelector('[data-slot="past-label"]')?.textContent).toBe(text);
+    expect(chip(row)).toBeNull();
+    expect(document.querySelector(".rating-rail")).toBeNull();
+    expect(row).not.toHaveTextContent(/Expired|Refresh|changed/);
+    expect(row).toHaveTextContent("26 Dec 1100Z");
+  });
+
+  test("takes the inherited window, also over midnight", async () => {
+    const me = { ...TEST_ME, settings: { ...TEST_ME.settings, etd_after_min_default: 120 } };
+    const item = makeItem({ etd_utc: "2026-12-26T23:00:00Z", etd_after_min: null });
+
+    const before = await renderRow("2026-12-27T00:59:00Z", item, me);
+    expect(before).not.toHaveTextContent("Past");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(90_000);
+    });
+
+    expect(before).toHaveTextContent("Past · was GREEN");
   });
 });

@@ -1,14 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 
-import { resetServerTime } from "@/lib/api-client";
-
-import { makeAerodrome, makeRouteFinding, makeRouteSnapshot } from "@/test/route";
+import { makeAerodrome, makeRouteFinding } from "@/test/route";
 
 import {
   getEffectiveAutoDirection,
   getEffectiveFindingRating,
-  getEndedDepartureWindowMin,
   hasGreenAerodromeWithoutCheck,
   isSnapshotClockBehind,
   sortFindingsForDisplay,
@@ -46,6 +43,19 @@ describe("getEffectiveFindingRating", () => {
 
     const afterBoundary = getEffectiveFindingRating(finding, new Date("2026-12-26T10:45:00Z"));
     expect(afterBoundary).toEqual({ rating: "purple", subType: "stale", isStale: true });
+  });
+
+  test("keeps an expired GREEN which was checked in time, and marks it as stale", () => {
+    const finding = makeFinding({ rating: "green", stale_at: "2026-12-26T10:30:00Z" });
+    const at = new Date("2026-12-26T10:30:00Z");
+
+    expect(getEffectiveFindingRating(finding, at, false, true)).toEqual({
+      rating: "green",
+      subType: null,
+      isStale: true,
+    });
+    // forced stale is not a matter of time
+    expect(getEffectiveFindingRating(finding, at, true, true).subType).toBe("stale");
   });
 
   test("shows a GREEN without an end as stale", () => {
@@ -157,7 +167,7 @@ describe("getEffectiveAutoDirection", () => {
       { finding: freshGreen, effective: getEffectiveFindingRating(freshGreen, now) },
     ]);
 
-    expect(effective).toEqual({ rating: "purple", subType: "stale", isStale: true });
+    expect(effective).toMatchObject({ rating: "purple", subType: "stale", isStale: true });
   });
 
   test("downgrades GREEN auto_direction to PURPLE stale when device clock is behind", () => {
@@ -174,7 +184,7 @@ describe("getEffectiveAutoDirection", () => {
       true,
     );
 
-    expect(effective).toEqual({ rating: "purple", subType: "stale", isStale: true });
+    expect(effective).toMatchObject({ rating: "purple", subType: "stale", isStale: true });
   });
 
   test("preserves non-GREEN auto_direction verbatim even when findings become stale", () => {
@@ -191,7 +201,7 @@ describe("getEffectiveAutoDirection", () => {
       { finding: staleGreen, effective: getEffectiveFindingRating(staleGreen, now) },
     ]);
 
-    expect(effective).toEqual({ rating: "amber", subType: null, isStale: true });
+    expect(effective).toMatchObject({ rating: "amber", subType: null, isStale: true });
   });
 });
 
@@ -307,6 +317,7 @@ describe("isSnapshotClockBehind", () => {
       id: "snap-1",
       created_at: "2026-12-26T09:10:00Z",
       trigger: "create",
+      checked_in_time: false,
       overall: { rating: "green" },
       auto_direction: { rating: "green" },
       inputs_status: { degraded_checks: 0, missing_inputs: [], later_phase_count: 0, summary: "" },
@@ -331,76 +342,16 @@ describe("isSnapshotClockBehind", () => {
   });
 });
 
-describe("getEndedDepartureWindowMin", () => {
-  const ETD = "2026-12-26T12:00:00Z";
-  const DUE = "2026-12-26T10:00:00Z";
-  const windowOf = (
-    staleAt: Array<string | null>,
-    overrides?: Partial<BriefingSnapshotDetail>,
-    now = DUE,
-    refresh: string | null = DUE,
-  ) => {
-    // each reading stands for itself: the app remembers the latest time it has seen
-    resetServerTime();
-    return getEndedDepartureWindowMin(
-      {
-        created_at: "2026-12-26T09:00:00Z",
-        auto_direction: { rating: "green" },
-        findings: staleAt.map((stale_at) =>
-          makeFinding({
-            stale_at,
-            values: refresh ? { departure_refresh_utc: refresh } : null,
-          }),
-        ),
-        ...overrides,
-      } as BriefingSnapshotDetail,
-      ETD,
-      new Date(now),
-    );
-  };
-
-  const ends = (...args: Parameters<typeof windowOf>) => windowOf(...args) !== null;
-
-  test("takes the window from the findings", () => {
-    const early = "2026-12-26T11:00:00Z";
-    expect(windowOf([DUE])).toBe(120);
-    expect(windowOf([early], {}, early, early)).toBe(60);
-    // a briefing which names no window has none to speak of
-    expect(windowOf([DUE], {}, DUE, null)).toBeNull();
-    expect(windowOf([DUE], {}, DUE, "unreadable")).toBeNull();
-  });
-
-  test("ends at the departure time", () => {
-    expect(ends([DUE], {}, "2026-12-26T11:59:59Z")).toBe(true);
-    expect(ends([DUE], {}, ETD)).toBe(false);
-  });
-
-  test("holds from 2 h before departure for a briefing made earlier", () => {
-    expect(ends([DUE, "2026-12-26T11:00:00Z"])).toBe(true);
-    // a GREEN without an end is stale, which this notice does not explain
-    expect(ends([DUE, null])).toBe(false);
-    expect(ends([DUE], {}, "2026-12-26T09:59:59Z")).toBe(false);
-  });
-
-  test("holds for a run which crossed the 2 h point", () => {
-    // the end is set from the start of the evaluation, `created_at` comes later
-    expect(ends([DUE], { created_at: "2026-12-26T10:00:20Z" }, "2026-12-26T10:01:00Z")).toBe(true);
-  });
-
-  test("does not hold for any other cause", () => {
-    expect(ends([DUE], { auto_direction: { rating: "amber" } })).toBe(false);
-    expect(ends([DUE, "2026-12-26T09:30:00Z"])).toBe(false);
-    expect(ends([DUE, "unreadable"])).toBe(false);
-    expect(ends(["2026-12-26T10:30:00Z"], {}, "2026-12-26T11:00:00Z")).toBe(false);
-    expect(ends([])).toBe(false);
-  });
-});
-
 describe("a GREEN direction without a GREEN check", () => {
   test("is shown as stale", () => {
     const effective = getEffectiveAutoDirection({ rating: "green" }, []);
 
-    expect(effective).toEqual({ rating: "purple", subType: "stale", isStale: true });
+    expect(effective).toEqual({
+      rating: "purple",
+      subType: "stale",
+      isStale: true,
+      isExpired: false,
+    });
   });
 });
 
@@ -419,23 +370,5 @@ describe("an aerodrome of a route rated GREEN without a check", () => {
     ],
   ])("is found when %s: %s", (_case, snapshot, expected) => {
     expect(hasGreenAerodromeWithoutCheck(snapshot)).toBe(expected);
-  });
-
-  test("is not one of which only the two hours before departure ended the GREEN", () => {
-    const due = "2026-12-26T08:00:00Z";
-    const snapshot = makeRouteSnapshot({
-      auto_direction: { rating: "green" },
-      findings: [
-        makeRouteFinding("departure", "LZA1", {
-          stale_at: due,
-          values: { departure_refresh_utc: due },
-        }),
-      ],
-    });
-    const at = new Date("2026-12-26T09:00:00Z");
-    const only = { ...snapshot, aerodromes: snapshot.aerodromes?.slice(0, 1) };
-
-    expect(getEndedDepartureWindowMin(only, "2026-12-26T10:00:00Z", at)).toBe(120);
-    expect(getEndedDepartureWindowMin(snapshot, "2026-12-26T10:00:00Z", at)).toBeNull();
   });
 });

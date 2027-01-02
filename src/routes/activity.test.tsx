@@ -130,6 +130,7 @@ function greenFlight(): FlightDetail {
       id: SNAPSHOT_ID,
       created_at: fromNow(-1),
       trigger: "create",
+      checked_in_time: false,
       overall: { rating: "green" },
       auto_direction: { rating: "green" },
       inputs_status: { degraded_checks: 0, missing_inputs: [], later_phase_count: 0, summary: "" },
@@ -153,8 +154,9 @@ function summary(flight: FlightDetail): FlightSummary {
     latest_snapshot_created_at: snapshot?.created_at ?? null,
     auto_direction: snapshot?.auto_direction,
     oldest_input_at: snapshot?.oldest_input_at ?? null,
-    earliest_green_stale_at: snapshot?.findings[0]?.stale_at ?? fromNow(600),
+    earliest_stale_at: snapshot?.findings[0]?.stale_at ?? fromNow(600),
     has_exceeds_red: false,
+    checked_in_time: false,
   };
 }
 
@@ -1345,7 +1347,7 @@ describe("a refresh request which does not get through", () => {
         "The briefing queue is full, so the refresh was not started. Try again in 30 s.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/shown as stale/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/read "was GREEN"/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 
     publish(view);

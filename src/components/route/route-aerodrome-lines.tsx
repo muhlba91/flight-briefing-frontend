@@ -68,6 +68,7 @@ export function RouteAerodromeLines({
                   rating={direction.rating}
                   subType={direction.subType}
                   hasExceedsRed={hasExceedsRed}
+                  expired={direction.isExpired}
                   variant="compact"
                 />
               </button>

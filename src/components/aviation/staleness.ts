@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { latestNowMs, recheckCorrectedClock, serverNowMs } from "@/lib/api-client";
+import { latestNowMs, recheckCorrectedClock } from "@/lib/api-client";
 import { isDeviceClockBehind } from "@/lib/time";
 
 import {
@@ -22,6 +22,8 @@ export interface EffectiveDirection {
   rating: Rating;
   subType: AppRatingSubType | null;
   isStale: boolean;
+  // a rated check under it has passed its end, or the briefing is forced stale
+  isExpired: boolean;
 }
 
 export function useDeviceClock(intervalMs = 30_000, injectedNow?: Date): Date {
@@ -63,43 +65,72 @@ export function isSnapshotClockBehind(snapshot: BriefingSnapshotDetail, deviceNo
   return snapshot.inputs.some((input) => isDeviceClockBehind(input.fetched_at, deviceNow));
 }
 
+// PURPLE with `stale` is shown as "was GREEN": it is what is left of a GREEN which cannot be trusted
 export function getEffectiveFindingRating(
   finding: Finding,
   deviceNow: Date,
-  isClockBehind = false,
+  isForced = false,
+  // an expired GREEN of a briefing which was checked in time keeps its color
+  isCheckedInTime = false,
 ): EffectiveRating {
   if (finding.kind === "note" || !finding.rating) {
     return { rating: null, subType: null, isStale: false };
   }
 
-  const baseSubType = finding.sub_type ?? null;
-  if (isClockBehind) {
-    if (finding.rating === "green") {
-      return { rating: "purple", subType: "stale", isStale: true };
-    }
-    return { rating: finding.rating, subType: baseSubType, isStale: true };
+  const kept = { rating: finding.rating, subType: finding.sub_type ?? null };
+  const ended: EffectiveRating =
+    finding.rating === "green"
+      ? { rating: "purple", subType: "stale", isStale: true }
+      : { ...kept, isStale: true };
+  if (isForced) {
+    return ended;
   }
 
   if (!finding.stale_at) {
     // a GREEN without an end is not known to hold at any time
-    return finding.rating === "green"
-      ? { rating: "purple", subType: "stale", isStale: true }
-      : { rating: finding.rating, subType: baseSubType, isStale: false };
+    return finding.rating === "green" ? ended : { ...kept, isStale: false };
   }
 
-  const staleAt = new Date(finding.stale_at);
-  const isStale =
-    Number.isNaN(staleAt.getTime()) || latestNowMs(deviceNow.getTime()) >= staleAt.getTime();
-  if (!isStale) {
-    return { rating: finding.rating, subType: baseSubType, isStale: false };
+  const staleAtMs = Date.parse(finding.stale_at);
+  if (Number.isNaN(staleAtMs)) {
+    return ended;
   }
-
-  // only GREEN degrades client-side when stale; worse ratings stand with isStale = true
-  if (finding.rating === "green") {
-    return { rating: "purple", subType: "stale", isStale: true };
+  if (latestNowMs(deviceNow.getTime()) < staleAtMs) {
+    return { ...kept, isStale: false };
   }
+  return isCheckedInTime ? { ...kept, isStale: true } : ended;
+}
 
-  return { rating: finding.rating, subType: baseSubType, isStale: true };
+// whether the pill of a check takes the expired mark; an UNKNOWN one has nothing which could expire
+export function isExpiredCheck(finding: Finding, effective: EffectiveRating): boolean {
+  return effective.isStale && finding.rating !== "unknown";
+}
+
+export interface WeatherEnd {
+  iso: string;
+  ms: number;
+  // whether the next forecast being due is what ends it
+  isForecastDue: boolean;
+}
+
+// the earliest end of the weather checks which have a rating, as the server names it for the list
+export function earliestWeatherEnd(findings: ReadonlyArray<Finding>): WeatherEnd | null {
+  let end = null as WeatherEnd | null;
+  for (const finding of findings) {
+    const { kind, check_code, rating, stale_at } = finding;
+    if (kind !== "check" || check_code === "daylight" || !rating || rating === "unknown") {
+      continue;
+    }
+    const ms = Date.parse(stale_at ?? "");
+    if (!stale_at || Number.isNaN(ms) || (end && ms > end.ms)) {
+      continue;
+    }
+    const isForecastDue =
+      Date.parse(readString(finding.values, "next_forecast_due_utc") ?? "") === ms;
+    const isDueToo: boolean = end?.ms === ms && end.isForecastDue;
+    end = { iso: stale_at, ms, isForecastDue: isForecastDue || isDueToo };
+  }
+  return end;
 }
 
 // a GREEN direction without a GREEN check is not known to hold at any time
@@ -145,55 +176,36 @@ export function getEffectiveAutoDirection(
     autoDirection,
     effectiveFindings.map(({ finding }) => finding),
   );
+  const isExpired =
+    isClockBehind ||
+    effectiveFindings.some(({ finding, effective }) => isExpiredCheck(finding, effective));
   if (
     hasNoGreenCheck ||
     (autoDirection.rating === "green" && (anyTransitionedToStale || isClockBehind))
   ) {
-    return { rating: "purple", subType: "stale", isStale: true };
+    return { rating: "purple", subType: "stale", isStale: true, isExpired };
   }
 
   return {
     rating: autoDirection.rating,
     subType: autoDirection.sub_type ?? null,
     isStale: anyStale,
+    isExpired,
   };
 }
 
-// the departure refresh window of a GREEN briefing, in minutes, when it is stale only because departure is within
-// it and ETD is still ahead; else null
-export function getEndedDepartureWindowMin(
-  snapshot: BriefingSnapshotDetail,
-  etdUtc: string,
-  deviceNow: Date,
-): number | null {
-  const green = snapshot.findings.filter(
-    (finding) => finding.kind === "check" && finding.rating === "green",
-  );
-  // NaN when one end is unreadable or without a GREEN check, which no window equals
-  const firstEndMs = Math.min(...green.map((finding) => Date.parse(finding.stale_at ?? "")));
-  // the backend names the time at which an early briefing ends, so that observations are read before departure
-  const isDepartureEnd = green.some(
-    (finding) =>
-      Date.parse(finding.stale_at ?? "") === firstEndMs &&
-      Date.parse(readString(finding.values, "departure_refresh_utc") ?? "") === firstEndMs,
-  );
-  const isEnded =
-    snapshot.auto_direction.rating === "green" &&
-    !hasGreenAerodromeWithoutCheck(snapshot) &&
-    isDepartureEnd &&
-    latestNowMs(deviceNow.getTime()) >= firstEndMs &&
-    // from ETD on, "Before you go" says that the departure time has passed; it uses the same clock
-    serverNowMs(deviceNow.getTime()) < Date.parse(etdUtc);
-  return isEnded ? Math.round((Date.parse(etdUtc) - firstEndMs) / 60_000) : null;
-}
-
-function displaySortRank(finding: Finding, deviceNow?: Date, isClockBehind = false): number {
+function displaySortRank(
+  finding: Finding,
+  deviceNow?: Date,
+  isForced = false,
+  isCheckedInTime = false,
+): number {
   if (finding.kind === "note") {
     return 8;
   }
 
   const effective = deviceNow
-    ? getEffectiveFindingRating(finding, deviceNow, isClockBehind)
+    ? getEffectiveFindingRating(finding, deviceNow, isForced, isCheckedInTime)
     : { rating: finding.rating ?? null, subType: finding.sub_type ?? null, isStale: false };
 
   switch (effective.rating) {
@@ -218,10 +230,9 @@ function displaySortRank(finding: Finding, deviceNow?: Date, isClockBehind = fal
 export function sortFindingsForDisplay<T extends Finding>(
   findings: readonly T[],
   deviceNow?: Date,
-  isClockBehind = false,
+  isForced = false,
+  isCheckedInTime = false,
 ): T[] {
-  return [...findings].sort(
-    (a, b) =>
-      displaySortRank(a, deviceNow, isClockBehind) - displaySortRank(b, deviceNow, isClockBehind),
-  );
+  const rank = (finding: Finding) => displaySortRank(finding, deviceNow, isForced, isCheckedInTime);
+  return [...findings].sort((a, b) => rank(a) - rank(b));
 }

@@ -33,10 +33,10 @@ describe("RatingChip", () => {
     expect(judgementChips[0]).not.toHaveTextContent("exceeds RED limit");
     expect(judgementChips[1]).toHaveTextContent("exceeds RED limit");
     expect(judgementChips[1].querySelector("svg")).not.toBeNull();
-    expect(screen.getByText("◆ PURPLE · stale")).toBeInTheDocument();
+    expect(screen.getByText("was GREEN")).toBeInTheDocument();
     expect(screen.getByText("? UNKNOWN")).toBeInTheDocument();
 
-    expect(screen.getByText("◆ PURPLE · stale")).toHaveClass("rating-chip-stale");
+    expect(screen.getByText("was GREEN")).toHaveClass("border-dashed", "bg-transparent");
     expect(judgementChips[0]).toHaveClass("rating-chip-judgement");
     expect(screen.getByText("? UNKNOWN")).toHaveClass("rating-chip-unknown");
     expect(container.textContent).not.toContain("\u26a0");

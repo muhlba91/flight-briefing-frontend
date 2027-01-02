@@ -13,6 +13,12 @@ export { LATEST_REPORT_NOTE_ID, LatestReportsCard } from "./latest-reports-card"
 export { DEFAULT_LATER_NOT_CHECKED, NotCheckedCard } from "./not-checked-card";
 export { DirectionChip } from "./rating-chip";
 export { describeProgress, RunNotice, StationProgress } from "./run-state";
-export { getEndedDepartureWindowMin, sortFindingsForDisplay, useDeviceClock } from "./staleness";
+export {
+  earliestWeatherEnd,
+  isExpiredCheck,
+  sortFindingsForDisplay,
+  useDeviceClock,
+  type WeatherEnd,
+} from "./staleness";
 export { type AppNotCheckedItem, readString } from "./types";
 export { YourMarkCard } from "./your-mark-card";

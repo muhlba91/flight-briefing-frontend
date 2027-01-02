@@ -40,11 +40,12 @@ export function isAlternateDestination(
   );
 }
 
-// the TAF trend of a ceiling is a rating of its own, which may be GREEN beside any other
+// the TAF trend of a ceiling is a rating of its own, which may be GREEN beside any other; it is
+// marked as ended and keeps its rating, so that it is drawn as a "was GREEN"
 export function endTrendGreens(findings: readonly Finding[]): Finding[] {
   return findings.map((finding) =>
     finding.values?.taf_trend_rating === "green"
-      ? { ...finding, values: { ...finding.values, taf_trend_rating: "purple" } }
+      ? { ...finding, values: { ...finding.values, taf_trend_ended: true } }
       : finding,
   );
 }
@@ -91,6 +92,7 @@ export function toRouteAerodromeViews(
   forceStale: boolean,
   timeDisplay: TimeDisplay,
   etdUtc: string,
+  isCheckedInTime = false,
 ): RouteAerodromeView[] {
   return aerodromes.map((aerodrome) => {
     const own = findings.filter((finding) => finding.subject_role === aerodrome.role);
@@ -98,7 +100,7 @@ export function toRouteAerodromeViews(
       .filter((finding) => finding.kind === "check")
       .map((finding) => ({
         finding,
-        effective: resolveEffectiveFindingRating(finding, deviceNow, forceStale),
+        effective: resolveEffectiveFindingRating(finding, deviceNow, forceStale, isCheckedInTime),
       }));
     return {
       aerodrome,

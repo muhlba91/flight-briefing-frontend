@@ -174,7 +174,7 @@ describe("FindingDetailDrawer", () => {
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
-  test("renders phone Drawer with accessible Close button and flags stale state", () => {
+  test("renders phone Drawer with accessible Close button and marks the expired rating", () => {
     mockMatchMedia(false);
     const { container } = render(
       <FindingDetailDrawer
@@ -194,7 +194,10 @@ describe("FindingDetailDrawer", () => {
     );
     const closeButton = screen.getByRole("button", { name: "Close" });
     expect(closeButton).toHaveClass("min-h-11", "min-w-11");
-    expect(screen.getByText("stale")).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="rating-chip"]')).toHaveAttribute(
+      "data-expired",
+      "true",
+    );
     const detailBody = document.querySelector('[data-slot="finding-detail-body"]');
     expect(detailBody?.querySelectorAll("[style]")).toHaveLength(0);
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
