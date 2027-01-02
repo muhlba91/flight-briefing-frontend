@@ -122,6 +122,32 @@ function compareValidity(a: SnapshotInput, b: SnapshotInput): number {
   return (Date.parse(a.valid_from ?? "") || 0) - (Date.parse(b.valid_from ?? "") || 0);
 }
 
+// one line per station whose request failed, so that its earlier report was used
+export function describeCarriedOver(
+  inputs: readonly SnapshotInput[],
+  timeDisplay: TimeDisplay,
+  etdUtc: string | null | undefined,
+): string[] {
+  const stations = new Map<string, Map<string, string>>();
+  for (const input of orderTafsByValidity(inputs)) {
+    if (input.carried_over) {
+      const time = tryFormatTime(input.issued_at, timeDisplay, etdUtc);
+      const reports = stations.get(stationOf(input)) ?? new Map<string, string>();
+      // the two ends of a route list the same report each
+      reports.set(`${input.source} ${time}`, `${time} ${input.source.toUpperCase()}`);
+      stations.set(stationOf(input), reports);
+    }
+  }
+  return [...stations].map(([station, reports]) => {
+    const named = [...reports.values()];
+    const [only] = named.length === 1 ? [...reports.keys()] : [];
+    const used = only
+      ? `${only.slice(only.indexOf(" ") + 1)} report is`
+      : `${named.slice(0, -1).join(", ")} and ${named.at(-1)} are`;
+    return `${station} not fetched. Its ${used} used.`;
+  });
+}
+
 export function stationOf(input: SnapshotInput): string {
   return input.station_icao ?? input.subject;
 }

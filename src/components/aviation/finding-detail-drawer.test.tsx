@@ -740,3 +740,28 @@ describe("a report which is expected", () => {
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 });
+
+test("says of a report that it was not fetched now or is from an earlier briefing", () => {
+  mockMatchMedia(false);
+  const input = (id: string, source: string, more: Partial<SnapshotInput>) => ({
+    ...sampleInputs[0],
+    id,
+    source,
+    ...more,
+  });
+  render(
+    <FindingDetailDrawer
+      finding={{ ...sampleFinding, input_ids: ["carried", "held"] }}
+      inputs={[
+        input("carried", "metar", { carried_over: true }),
+        input("held", "taf", { held: true }),
+      ]}
+      open
+      onOpenChange={vi.fn()}
+      deviceNow={new Date("2026-12-26T10:00:00Z")}
+    />,
+  );
+
+  expect(screen.getByText("Not fetched now")).toBeInTheDocument();
+  expect(screen.getByText("Earlier report")).toBeInTheDocument();
+});

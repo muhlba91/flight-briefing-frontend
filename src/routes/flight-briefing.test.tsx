@@ -3124,6 +3124,35 @@ describe("reports carried over from an earlier briefing", () => {
     ).toBeInTheDocument();
   });
 
+  test("lists three reports of a station", async () => {
+    const taf = (id: string, issued_at: string, valid_from: string) =>
+      carried({ id, source: "taf", issued_at, valid_from });
+    const summary = await open([
+      carried(),
+      taf("t1", "2026-12-26T05:00:00Z", "2026-12-26T06:00:00Z"),
+      taf("t2", "2026-12-26T08:00:00Z", "2026-12-26T09:00:00Z"),
+    ]);
+
+    expect(
+      within(summary).getByText(
+        "LZA2 not fetched. Its 0820Z METAR, 0500Z TAF and 0800Z TAF are used.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("do not name an older report which is only held for a check", async () => {
+    const held = carried({
+      id: "in-held",
+      carried_over: false,
+      held: true,
+      issued_at: "2026-12-26T07:20:00Z",
+    });
+    const summary = await open([carried(), held]);
+
+    expect(within(summary).getByText(LINE)).toBeInTheDocument();
+    expect(screen.queryByText(/0720Z METAR/)).toBeNull();
+  });
+
   test("are added to the changes since the mark", async () => {
     await open([carried()], {
       briefed_at: "2026-12-26T08:00:00Z",

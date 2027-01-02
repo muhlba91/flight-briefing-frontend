@@ -219,6 +219,12 @@ export function FindingDetailSources({
                           </div>
                         ) : null}
                         <div className="text-[11px] text-muted-foreground">{reportTime}</div>
+                        {/* never to be taken for the station's current report */}
+                        {input.carried_over || input.held ? (
+                          <div className="font-sans text-[11px] font-semibold text-foreground">
+                            {input.carried_over ? "Not fetched now" : "Earlier report"}
+                          </div>
+                        ) : null}
                         {validity ? (
                           <div className="text-[11px] font-semibold text-muted-foreground">
                             {`Valid ${validity}`}
