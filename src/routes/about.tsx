@@ -129,6 +129,11 @@ export function AboutPage() {
               </ExternalLink>
             </li>
             <li>Aerodromes: reference data loaded by the operator of this app, if any</li>
+            <li>
+              Public holidays:{" "}
+              <ExternalLink href="https://github.com/rickar/cal">rickar/cal</ExternalLink>{" "}
+              (BSD-3-Clause)
+            </li>
           </List>
           <p>
             Data can be wrong, late or incomplete. Each briefing lists the sources it used and what

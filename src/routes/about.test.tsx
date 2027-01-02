@@ -358,6 +358,7 @@ describe("the About page", () => {
     const external = [...container.querySelectorAll('a[href^="https:"]')];
     expect(external.map((link) => link.getAttribute("href"))).toEqual([
       "https://aviationweather.gov/",
+      "https://github.com/rickar/cal",
       "https://www.skydemon.aero/",
       "https://www.gnu.org/licenses/agpl-3.0.html",
       "https://github.com/muhlba91/flight-briefing-backend",
@@ -397,4 +398,15 @@ describe("the ways to the About page", () => {
       "/about",
     );
   });
+});
+
+test("credits the library of the public holidays", async () => {
+  serve();
+  renderAt("/about");
+
+  const link = await screen.findByRole("link", { name: /rickar\/cal/ });
+
+  expect(link).toHaveAttribute("href", "https://github.com/rickar/cal");
+  expect(link.closest("li")).toHaveTextContent("Public holidays: rickar/cal");
+  expect(link.closest("li")).toHaveTextContent("(BSD-3-Clause)");
 });
