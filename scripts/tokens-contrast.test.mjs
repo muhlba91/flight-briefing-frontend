@@ -131,3 +131,23 @@ describe("warning token WCAG 2.1 AA contrast", () => {
     );
   });
 });
+
+describe("rating text token WCAG 2.1 AA contrast", () => {
+  test.each([":root", ".dark"])("meets >= 4.5:1 on the rating tints in %s", (selector) => {
+    const block = extractBlock(TOKENS_CSS, selector);
+    const token = (name) => hexToRgb(readHexToken(block, name));
+
+    for (const rating of ["green", "amber", "red", "purple"]) {
+      const text = token(`--rating-${rating}-text`);
+      for (const tint of ["tint", "tint-subtle"]) {
+        expect(
+          contrastRatio(text, token(`--rating-${rating}-${tint}`)),
+          `${rating} text on ${tint}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(
+      contrastRatio(token("--rating-unknown-fg"), token("--rating-unknown-bg")),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+});

@@ -1,8 +1,6 @@
 import { expect, makeStubFlightDetail, STUB_FLIGHT_ID, summaryRating, test } from "./fixtures.ts";
 import { cutTexts, overflow } from "./layout.ts";
 
-const clean = { violations: [], styles: [], errors: [] };
-
 // the day of the stub briefing
 const NOW = "2026-12-26T09:15:00Z";
 test.use({ stubNow: NOW });
@@ -10,7 +8,6 @@ test.beforeEach(({ page }) => page.clock.setFixedTime(new Date(NOW)));
 
 test("creates a quick check, inspects desktop detail sheet, marks, refreshes and deletes", async ({
   page,
-  findings,
 }) => {
   await page.goto("/quick-check");
   await expect(page.getByRole("heading", { name: "Quick Check", exact: true })).toBeVisible();
@@ -39,8 +36,6 @@ test("creates a quick check, inspects desktop detail sheet, marks, refreshes and
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Delete flight" }).click();
   await expect(page).toHaveURL(/\/quick-check$/);
-
-  expect(findings).toEqual(clean);
 });
 
 test.describe("on a later day", () => {
@@ -55,10 +50,7 @@ test.describe("on a later day", () => {
   });
 });
 
-test("phone viewport opens bottom Drawer for row detail within the policy", async ({
-  page,
-  findings,
-}) => {
+test("phone viewport opens bottom Drawer for row detail within the policy", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/flights/${STUB_FLIGHT_ID}`);
   const titleHeading = page.getByRole("heading", { name: "Quick check: LZA1" });
@@ -88,14 +80,9 @@ test("phone viewport opens bottom Drawer for row detail within the policy", asyn
     page.getByText("METAR LZA2 260900Z 04011G18KT 9999 BKN020 04/M02 Q1022"),
   ).toBeVisible();
   await page.keyboard.press("Escape");
-
-  expect(findings).toEqual(clean);
 });
 
-test("renders partial failure UNKNOWN and unverified aircraft banner cleanly", async ({
-  page,
-  findings,
-}) => {
+test("renders partial failure UNKNOWN and unverified aircraft banner cleanly", async ({ page }) => {
   await page.route(`**/api/flights/${STUB_FLIGHT_ID}`, (route) =>
     route.fulfill({
       json: makeStubFlightDetail({
@@ -111,13 +98,10 @@ test("renders partial failure UNKNOWN and unverified aircraft banner cleanly", a
   await expect(page.getByText("LZA2 METAR unavailable due to upstream timeout.")).toBeVisible();
   await expect(page.getByLabel("Not checked")).toBeVisible();
   await expect(page.getByText(/Advisory only/i)).toBeVisible();
-
-  expect(findings).toEqual(clean);
 });
 
 test("degrades all-GREEN briefing to PURPLE stale and auto-expands block as device clock advances", async ({
   page,
-  findings,
 }) => {
   await page.clock.install({ time: new Date(NOW) });
   await page.route(`**/api/flights/${STUB_FLIGHT_ID}`, (route) =>
@@ -139,14 +123,14 @@ test("degrades all-GREEN briefing to PURPLE stale and auto-expands block as devi
 
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(summary).toContainText("◆ PURPLE · stale");
-  expect(findings).toEqual(clean);
 });
 
 test("shows Connection dropped wording when connection drops mid-Mark and mid-Unmark", async ({
   page,
   context,
-  findings,
+  expectedErrors,
 }) => {
+  expectedErrors.push(/briefing mark: ApiRequestError: Network connection lost/);
   let hangPost = true;
   const hangDelete = true;
   let markStarted: (() => void) | null = null;
@@ -200,6 +184,4 @@ test("shows Connection dropped wording when connection drops mid-Mark and mid-Un
   );
 
   await context.setOffline(false);
-  expect(findings.violations).toEqual([]);
-  expect(findings.styles).toEqual([]);
 });

@@ -4,8 +4,6 @@ import type { Page } from "@playwright/test";
 import { contentSecurityPolicy } from "../csp.ts";
 import { expect, STUB_FLIGHT_ID, test } from "./fixtures.ts";
 
-const clean = { violations: [], styles: [], errors: [] };
-
 async function close(page: Page) {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -33,9 +31,13 @@ test("the detectors catch an injected style element", async ({ page, findings })
   });
   await expect.poll(() => findings.styles).toHaveLength(1);
   await expect.poll(() => findings.violations.join()).toContain("style-src");
+  // provoked here, so they do not fail the test
+  findings.violations.length = 0;
+  findings.styles.length = 0;
+  findings.errors.length = 0;
 });
 
-test("overlays and tabs stay within the policy", async ({ page, findings }) => {
+test("overlays and tabs stay within the policy", async ({ page }) => {
   await page.goto("/profiles");
   await expect(page.getByRole("heading", { name: "Aircraft & Profiles" })).toBeVisible();
 
@@ -52,11 +54,9 @@ test("overlays and tabs stay within the policy", async ({ page, findings }) => {
 
   await page.getByRole("tab", { name: "Pilot Profile" }).click();
   await expect(page.getByLabel("Home base (ICAO)")).toBeVisible();
-
-  expect(findings).toEqual(clean);
 });
 
-test("comboboxes, a form and a toast stay within the policy", async ({ page, findings }) => {
+test("comboboxes, a form and a toast stay within the policy", async ({ page }) => {
   await page.goto("/settings");
   await page.getByRole("combobox", { name: "Distance" }).click();
   await page.getByRole("option").first().click();
@@ -68,11 +68,9 @@ test("comboboxes, a form and a toast stay within the policy", async ({ page, fin
   await page.getByLabel("ETD (UTC)").fill("");
   await page.getByRole("button", { name: "Run quick check" }).click();
   await expect(page.getByRole("alert").first()).toBeVisible();
-
-  expect(findings).toEqual(clean);
 });
 
-test("the map renders within the policy", async ({ page, findings, baseURL }) => {
+test("the map renders within the policy", async ({ page, baseURL }) => {
   const external: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -84,10 +82,9 @@ test("the map renders within the policy", async ({ page, findings, baseURL }) =>
   await page.getByRole("button", { name: "Zoom in" }).click();
 
   expect(external).toEqual([]);
-  expect(findings).toEqual(clean);
 });
 
-test("quick check and briefing view stay within the policy", async ({ page, findings }) => {
+test("quick check and briefing view stay within the policy", async ({ page }) => {
   await page.goto("/quick-check");
   await expect(page.getByRole("heading", { name: "Quick Check", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "LZA1", exact: true }).click();
@@ -106,11 +103,9 @@ test("quick check and briefing view stay within the policy", async ({ page, find
   await page.getByRole("button", { name: "Delete Quick check: LZA1" }).click();
   await expect(page.getByRole("dialog", { name: "Delete Quick check: LZA1?" })).toBeVisible();
   await close(page);
-
-  expect(findings).toEqual(clean);
 });
 
-test("the activity view stays within the policy", async ({ page, findings }) => {
+test("the activity view stays within the policy", async ({ page }) => {
   await page.goto("/activity");
   await page
     .getByRole("button", { name: /stations finished/ })
@@ -120,11 +115,9 @@ test("the activity view stays within the policy", async ({ page, findings }) => 
   await page.getByRole("button", { name: "Retry" }).first().click();
   await expect(page.getByRole("dialog", { name: "Check the weather again?" })).toBeVisible();
   await close(page);
-
-  expect(findings).toEqual(clean);
 });
 
-test("mobile briefing drawer stays within the policy", async ({ page, findings }) => {
+test("mobile briefing drawer stays within the policy", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/flights/${STUB_FLIGHT_ID}`);
   await expect(page.getByRole("heading", { name: "Quick check: LZA1" })).toBeVisible();
@@ -134,11 +127,9 @@ test("mobile briefing drawer stays within the policy", async ({ page, findings }
   await expect(page.getByText("Verbatim source text")).toBeVisible();
   await page.getByRole("button", { name: "Close" }).click();
   await expect(page.locator('[data-slot="drawer-popup"]')).toHaveCount(0);
-
-  expect(findings).toEqual(clean);
 });
 
-test("the About page stays within the policy", async ({ page, findings }) => {
+test("the About page stays within the policy", async ({ page }) => {
   await page.route("**/api/about", (route) =>
     route.fulfill({ json: { operator_text: "Run for tests.\nContact: nobody@example.test" } }),
   );
@@ -146,6 +137,4 @@ test("the About page stays within the policy", async ({ page, findings }) => {
   await expect(page.getByRole("heading", { name: "Operator" })).toBeVisible();
   await page.getByRole("link", { name: "Privacy" }).click();
   await expect(page.getByRole("heading", { name: "Privacy" })).toBeInViewport();
-
-  expect(findings).toEqual(clean);
 });

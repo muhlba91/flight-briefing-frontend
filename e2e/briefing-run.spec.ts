@@ -37,7 +37,7 @@ async function stubFirstCheck(page: Page, job: ReturnType<typeof makeStubRun>) {
   );
 }
 
-test("creates a quick check and follows its progress to a result", async ({ page, findings }) => {
+test("creates a quick check and follows its progress to a result", async ({ page }) => {
   let isFinished = false;
   const running = makeStubRun("running", [
     { icao: "LZA1", status: "done" },
@@ -62,10 +62,9 @@ test("creates a quick check and follows its progress to a result", async ({ page
   await expect(page.getByRole("region", { name: "Briefing summary" })).toBeVisible({
     timeout: 15_000,
   });
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
-test("cancels a first check", async ({ page, findings }) => {
+test("cancels a first check", async ({ page }) => {
   const running = makeStubRun("running");
   await stubFirstCheck(page, running);
   await page.route("**/api/flights/*/briefing-status", (route) =>
@@ -83,10 +82,9 @@ test("cancels a first check", async ({ page, findings }) => {
   await expect(page.getByText("Check canceled")).toBeVisible();
   await expect(page.getByRole("button", { name: "Check weather" })).toBeVisible();
   await expect(page.locator("[data-rating]")).toHaveCount(0);
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
-test("keeps GREEN and notes a failed refresh, also after a reload", async ({ page, findings }) => {
+test("keeps GREEN and notes a failed refresh, also after a reload", async ({ page }) => {
   let flight = greenFlight();
   let isFinished = false;
   await page.route("**/api/flights/*", (route) => route.fulfill({ json: flight }));
@@ -127,10 +125,9 @@ test("keeps GREEN and notes a failed refresh, also after a reload", async ({ pag
   await page.reload();
   await expect(note).toBeVisible();
   await expect(summaryRating(page)).toContainText("● GREEN");
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
-test("shows the run of a listed flight and its failure", async ({ page, findings }) => {
+test("shows the run of a listed flight and its failure", async ({ page }) => {
   let job = makeStubRun("running");
   let isFinished = false;
   await page.route("**/api/flights", (route) => {
@@ -154,7 +151,6 @@ test("shows the run of a listed flight and its failure", async ({ page, findings
   isFinished = true;
   await expect(page.getByText("Could not check")).toBeVisible();
   await expect(page.locator("[data-rating]")).toHaveCount(0);
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
 // a run which was queued this long ago and ends 6 min after that
@@ -176,7 +172,7 @@ async function stubRun(page: Page, job: ReturnType<typeof makeStubRun>) {
   );
 }
 
-test("says that a run takes longer and links to the activity", async ({ page, findings }) => {
+test("says that a run takes longer and links to the activity", async ({ page }) => {
   await stubRun(page, queuedRun(70));
 
   await page.goto(FLIGHT_URL);
@@ -187,10 +183,9 @@ test("says that a run takes longer and links to the activity", async ({ page, fi
   await expect(summaryRating(page)).toContainText("● GREEN");
   await page.getByRole("link", { name: "Open Activity" }).click();
   await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
-test("says that a first check takes longer", async ({ page, findings }) => {
+test("says that a first check takes longer", async ({ page }) => {
   const job = queuedRun(70);
   await stubFirstCheck(page, job);
   await page.route("**/api/flights/*/briefing-status", (route) =>
@@ -204,10 +199,9 @@ test("says that a first check takes longer", async ({ page, findings }) => {
   await expect(page.getByRole("link", { name: "Open Activity" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeEnabled();
   await expect(page.locator("[data-rating]")).toHaveCount(0);
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
-test("says that the result of a silent run is unknown", async ({ page, findings }) => {
+test("says that the result of a silent run is unknown", async ({ page }) => {
   await page.clock.install();
   await stubRun(page, queuedRun(0));
   // the status never answers
@@ -226,10 +220,9 @@ test("says that the result of a silent run is unknown", async ({ page, findings 
     "PURPLE · stale",
   );
   await expect(page.getByText("● GREEN")).toHaveCount(0);
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
 
-test("says that the result of a run past its end is unknown", async ({ page, findings }) => {
+test("says that the result of a run past its end is unknown", async ({ page }) => {
   const job = queuedRun(420);
   await stubRun(page, job);
 
@@ -264,5 +257,4 @@ test("says that the result of a run past its end is unknown", async ({ page, fin
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Check status" })).toBeEnabled();
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });

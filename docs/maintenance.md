@@ -38,7 +38,7 @@ Files in this repository that require manual upkeep when contracts, security hea
 - **Why it matters:** cached service worker responses keep the headers they arrived with. `vite.config.ts` appends an 8-character SHA-256 hash of `contentSecurityPolicy` to precache revisions so a policy change reaches installed clients on update.
 - **Who updates it and when:** the owner or change author updates `csp.ts` only when a deliberate architectural change requires a new directive, paired with a review of `docs/adr/0002-strict-csp-without-nonces.md`.
 - **What to watch out for:** the Vite dev server does not send the CSP header because Vite injects `<style>` elements during development. Libraries that inject runtime styles are banned in `biome.json` (`noRestrictedImports`), and third-party components must not add inline `style` attributes.
-- **What catches mistakes:** `e2e/csp.spec.ts` runs Playwright against the production preview build and fails on any `securitypolicyviolation` event, injected `<style>` element, missing policy hash in `sw.js` or console error. Unit tests also assert zero `[style]` attributes on rendered aviation instruments.
+- **What catches mistakes:** every Playwright test in `e2e/` runs against the production preview build and fails on any `securitypolicyviolation` event, injected `<style>` element, uncaught error or console error, except console errors which it lists in `expectedErrors` (`e2e/fixtures.ts`). `e2e/csp.spec.ts` also fails on a missing policy hash in `sw.js`. Unit tests also assert zero `[style]` attributes on rendered aviation instruments.
 
 ## Design Tokens (`src/tokens.css`)
 

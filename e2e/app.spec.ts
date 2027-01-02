@@ -1,11 +1,10 @@
 import { expect, STUB_CSRF_TOKEN, test } from "./fixtures.ts";
 
-const clean = { violations: [], styles: [], errors: [] };
-
 test("unauthenticated visitors see the login screen within the policy", async ({
   page,
-  findings,
+  expectedErrors,
 }) => {
+  expectedErrors.push(/status of 401/);
   await page.route("**/api/me", (route) =>
     route.fulfill({ status: 401, json: { message: "unauthorized" } }),
   );
@@ -14,14 +13,10 @@ test("unauthenticated visitors see the login screen within the policy", async ({
   await expect(page.getByRole("heading", { name: "Flight Briefing" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   await expect(page.getByText(/Advisory only/i)).toBeVisible();
-
-  expect(findings.violations).toEqual([]);
-  expect(findings.styles).toEqual([]);
 });
 
 test("authenticated shell navigates across home, quick check, settings, and profiles cleanly", async ({
   page,
-  findings,
 }) => {
   let lastSettingsCsrf: string | null = null;
   page.on("request", (request) => {
@@ -78,14 +73,9 @@ test("authenticated shell navigates across home, quick check, settings, and prof
   const ceiling = page.getByLabel("Ceiling minimum (ft AAL)");
   await ceiling.fill("3000");
   await expect(page.getByRole("region", { name: "Diff before saving" })).toContainText("3000");
-
-  expect(findings).toEqual(clean);
 });
 
-test("mobile viewport displays bottom navigation and hides desktop sidebar", async ({
-  page,
-  findings,
-}) => {
+test("mobile viewport displays bottom navigation and hides desktop sidebar", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
 
@@ -98,6 +88,4 @@ test("mobile viewport displays bottom navigation and hides desktop sidebar", asy
     .getByRole("link", { name: "Settings" })
     .click();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-
-  expect(findings).toEqual(clean);
 });

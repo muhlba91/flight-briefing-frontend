@@ -1,5 +1,6 @@
-import type { ChangedProfile } from "../src/api/types.gen.ts";
+import type { ChangedProfile, FlightList } from "../src/api/types.gen.ts";
 import {
+  earliestGreenStaleAt,
   expect,
   makeStubFlightDetail,
   makeStubRun,
@@ -30,13 +31,15 @@ function greenFlight() {
   };
 }
 
-test("shows a GREEN as stale after the minima changed, until a refresh", async ({
-  page,
-  findings,
-}) => {
+test("shows a GREEN as stale after the minima changed, until a refresh", async ({ page }) => {
   let flight = greenFlight();
   await page.route("**/api/flights", (route) => {
-    const { latest_snapshot: snapshot, change_since_mark: _changes, ...summary } = flight;
+    const {
+      latest_snapshot: snapshot,
+      change_since_mark: _changes,
+      description: _description,
+      ...summary
+    } = flight;
     return route.fulfill({
       json: {
         items: [
@@ -47,11 +50,12 @@ test("shows a GREEN as stale after the minima changed, until a refresh", async (
             overall: snapshot.overall,
             auto_direction: snapshot.auto_direction,
             oldest_input_at: snapshot.oldest_input_at,
-            earliest_green_stale_at: null,
+            earliest_green_stale_at: earliestGreenStaleAt(snapshot.findings),
             has_exceeds_red: false,
           },
         ],
-      },
+        has_more: false,
+      } satisfies FlightList,
     });
   });
   await page.route("**/api/flights/*", (route) => route.fulfill({ json: flight }));
@@ -102,5 +106,4 @@ test("shows a GREEN as stale after the minima changed, until a refresh", async (
   await expect(summary).toContainText("● GREEN", { timeout: 15_000 });
   await expect(page.getByText(HINT)).toHaveCount(0);
   expect(flight.briefing_sequence).toBe(3);
-  expect(findings).toEqual({ violations: [], styles: [], errors: [] });
 });
